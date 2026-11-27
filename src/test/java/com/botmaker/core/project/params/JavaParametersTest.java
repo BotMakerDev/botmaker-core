@@ -406,6 +406,19 @@ class JavaParametersTest {
         String field();
     }
 
+    /** A string reaches a plugin as its text, to compare with words a screen shows. */
+    @Test
+    void aDuringARunStringReachesAPluginAsItsText(@TempDir Path root) throws IOException {
+        ProjectConfig config = project(root);
+        writeGroup(config, "bot", "Choices", """
+                    @Param.Shown(changes = Param.Changes.DURING_RUN)
+                    public String app() { return "Brave \\"beta\\""; }
+                """);
+
+        assertEquals("Brave \"beta\"", JavaParameters.duringRun(config, null, TestValues.GRAMMAR).getFirst().value(),
+                "compared with words read off the screen, which carry no quotes");
+    }
+
     /** What a plugin reads is a run's values and their age, and nothing the person set. */
     @Test
     void onlyDuringARunParametersReachAPlugin(@TempDir Path root) throws IOException {

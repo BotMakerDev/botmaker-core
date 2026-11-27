@@ -935,9 +935,18 @@ public final class JavaParameters {
             Optional<Instant> kept = currentSource(state, parameter.file()).flatMap(
                     source -> ParamValues.keptAt(level, source, parameter.className(), parameter.name()));
             out.add(new RunParameter(parameter.className(), parameter.name(), parameter.row().typeName(),
-                    parameter.row().valueText(), kept));
+                    shown(parameter.row()), kept));
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * A value as a plugin shows and compares it: a string's own text, as words read off the screen are, not its
+     * quoted Java ({@code Choices::app}'s {@code "Brave"} matched no row reading Brave, 2026-11-28); any other its Java.
+     */
+    private static String shown(ParameterRow row) {
+        return row.value().map(JavaValue::node).filter(StringLiteral.class::isInstance)
+                .map(node -> ((StringLiteral) node).getLiteralValue()).orElseGet(row::valueText);
     }
 
     /**
