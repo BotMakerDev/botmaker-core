@@ -11,11 +11,14 @@ import com.botmaker.core.project.managed.JavaManagedValues;
 import com.botmaker.core.project.managed.ManagedMethod;
 import com.botmaker.core.project.managed.ManagedSets;
 import com.botmaker.core.project.managed.NestedClasses;
+import com.botmaker.core.project.managed.NestedRecords;
 import com.botmaker.core.project.params.JavaParameterEdits;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.plugin.api.source.ManagedClasses;
 import com.botmaker.plugin.api.source.ParameterWrite;
+import com.botmaker.plugin.api.source.PluginValues;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -102,6 +105,18 @@ final class WritePerformer {
                     .map(classes -> writes.apply(NestedClasses.add(writes.index(), classes.id(), add.member(),
                             classes.type(), classes.setup(), writes.imported(add.setup()), PluginHost.grammar())))
                     .orElseGet(() -> Optional.of(DeclaredValues.notClasses(add.id())));
+            case PluginWrite.AddRecord add -> {
+                if (!DeclaredValues.records(add.id())) yield Optional.of(DeclaredValues.notRecords(add.id()));
+                List<PluginValues.Component> components = new ArrayList<>();
+                for (PluginWrite.AddRecord.Part part : add.components() == null
+                        ? List.<PluginWrite.AddRecord.Part>of() : add.components()) {
+                    if (part == null) yield Optional.of("A component of " + add.name() + " is missing.");
+                    PluginWrite.AddRecord.Part.Result read = part.component();
+                    if (read.refusal() != null) yield Optional.of(read.refusal());
+                    components.add(read.component());
+                }
+                yield writes.apply(NestedRecords.add(writes.index(), add.id(), add.name(), components));
+            }
             case PluginWrite.AddConstant add ->
                     writes.apply(ManagedSets.add(writes.index(), add.id(), add.member(), null, null));
             case PluginWrite.Add add -> {

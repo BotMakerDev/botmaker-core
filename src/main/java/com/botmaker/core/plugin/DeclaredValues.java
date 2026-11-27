@@ -28,6 +28,11 @@ final class DeclaredValues {
         return declared(id).filter(ManagedClasses.class::isInstance).map(value -> (ManagedClasses<?>) value);
     }
 
+    /** Whether a bound plugin declares {@code id} a set of records. */
+    static boolean records(String id) {
+        return declared(id).filter(ManagedOpenSet.OfRecords.class::isInstance).isPresent();
+    }
+
     /** The open set {@code id} among what the plugins declare, or empty. */
     static Optional<ManagedOpenSet<?>> openSet(List<ManagedValue<?>> declared, String id) {
         return declared.stream()
@@ -74,6 +79,11 @@ final class DeclaredValues {
     static String notClasses(String id) {
         return "No plugin in this project declares " + ManagedIds.spelled(id, PluginHost.managedValues())
                 + " as a set of classes.";
+    }
+
+    static String notRecords(String id) {
+        return "No plugin in this project declares " + ManagedIds.spelled(id, PluginHost.managedValues())
+                + " as a set of records.";
     }
 
     static String notGrouped(String id) {

@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A plugin's set of records** (2026-11-27): the core lists and declares the records of a set a plugin declares
+  `ofRecords()` (`PluginValues.records`, `addRecord`), a JDK class or another record of the set per component, alone
+  or as a `List`, the whole bot compiled before it lands (`project.managed.NestedRecords`, the write
+  `PluginWrite.AddRecord`).
+
 - **Remote Pilot is the core's** (2026-11-27, pilot in core): the server, tunnels, token and phone page moved here
   from the SDK plugin. It is started from Studio's 🎮 Pilot window or `botmaker core pilot`, works on any project
   whose plugins name what a run shows (`views(…)`), shows every live run of this PC, and each phone picks its own. A

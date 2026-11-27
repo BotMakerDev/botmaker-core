@@ -47,6 +47,35 @@ public sealed interface PluginWrite {
     record AddClass(String id, String member, JavaValue setup) implements PluginWrite {
     }
 
+    /** A record joining a set of records, with its components in order. */
+    record AddRecord(String id, String name, List<Part> components) implements PluginWrite {
+
+        /** A component as it crosses: the contract's {@code PluginValues.Component}, part by part. */
+        public record Part(String name, String type, boolean record, boolean list) {
+
+            static Part of(PluginValues.Component component) {
+                return new Part(component.name(), component.type(), component.isRecord(), component.isList());
+            }
+
+            /** The component again, or why it is none: a JDK class the host has not got, a blank name or type. */
+            Result component() {
+                try {
+                    PluginValues.Component made = record ? PluginValues.Component.ofRecord(name, type)
+                            : PluginValues.Component.of(name, Class.forName(type == null ? "" : type, false,
+                                    ClassLoader.getPlatformClassLoader()));
+                    return new Result(list ? made.listed() : made, null);
+                } catch (ClassNotFoundException | LinkageError notTheJdks) {
+                    return new Result(null, type + " is no class of the JDK.");
+                } catch (IllegalArgumentException refused) {
+                    return new Result(null, refused.getMessage());
+                }
+            }
+
+            /** A part read back: its component, or the reason it is none. */
+            record Result(PluginValues.Component component, String refusal) {}
+        }
+    }
+
     /** An enum's constant, which is its name alone. */
     record AddConstant(String id, String member) implements PluginWrite {
     }

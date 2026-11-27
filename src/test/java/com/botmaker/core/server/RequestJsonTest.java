@@ -103,6 +103,9 @@ class RequestJsonTest {
                 new PluginWrite.SetSetup("sdk:SCREENS", "Home", value),
                 new PluginWrite.Create("sdk:FLOW"),
                 new PluginWrite.AddClass("sdk:SCREENS", "Shop", value),
+                new PluginWrite.AddRecord("sdk:SHAPES", "RecentApp", List.of(
+                        new PluginWrite.AddRecord.Part("name", "java.lang.String", false, false),
+                        new PluginWrite.AddRecord.Part("badges", "Badge", true, true))),
                 new PluginWrite.AddConstant("sdk:PICTURES", "GOLD"),
                 new PluginWrite.Add("sdk:PICTURES", "GOLD", "com.example.Picture", value),
                 new PluginWrite.Rename("sdk:PICTURES", "GOLD", "SILVER"),

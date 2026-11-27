@@ -21,6 +21,7 @@ import com.botmaker.core.project.managed.BotMethods;
 import com.botmaker.core.project.managed.JavaManagedValues;
 import com.botmaker.core.project.managed.ManagedHolders;
 import com.botmaker.core.project.managed.NestedClasses;
+import com.botmaker.core.project.managed.NestedRecords;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.managed.ManagedIds;
 import com.botmaker.core.project.managed.ManagedMethod;
@@ -411,10 +412,31 @@ public final class HostPluginValues implements PluginValues {
     }
 
     @Override
+    public List<RecordOf> records(ManagedValue<?> set) {
+        if (!(set instanceof ManagedOpenSet.OfRecords)) return List.of();
+        return NestedRecords.all(index(), set.id());
+    }
+
+    @Override
+    public Optional<String> addRecord(ManagedValue<?> set, String name, List<Component> components) {
+        if (!(set instanceof ManagedOpenSet.OfRecords)) {
+            return Optional.of("No plugin in this project declares that set as a set of records.");
+        }
+        if (components == null || components.isEmpty()) return Optional.of(name + " needs at least one component.");
+        return send(new PluginWrite.AddRecord(set.id(), name,
+                components.stream().map(PluginWrite.AddRecord.Part::of).toList()));
+    }
+
+    @Override
     public <E> Optional<String> add(ManagedValue<E> set, Member member, E value) {
         if (set == null || member == null) return Optional.of("No constant was named.");
+        if (set instanceof ManagedOpenSet.OfRecords) return Optional.of(RECORDS_ONLY);
         return add(set.id(), member.toString(), value);
     }
+
+    /** A set of records holds records only: addRecord declares one, and nothing renames, moves or removes one yet. */
+    static final String RECORDS_ONLY = "A set of records holds records only: addRecord declares one, and none is "
+            + "renamed, moved or removed through a plugin yet.";
 
     @Override
     public List<Use> uses(ManagedValue<?> set, Member member) {
@@ -424,24 +446,28 @@ public final class HostPluginValues implements PluginValues {
     @Override
     public Optional<String> rename(ManagedValue<?> set, Member member, String newName) {
         if (set == null || member == null) return Optional.of("No constant was named.");
+        if (set instanceof ManagedOpenSet.OfRecords) return Optional.of(RECORDS_ONLY);
         return rename(set.id(), member.toString(), newName);
     }
 
     @Override
     public Optional<String> repoint(ManagedValue<?> set, Member member, Member replacement, String note) {
         if (set == null || member == null || replacement == null) return Optional.of("No constant was named.");
+        if (set instanceof ManagedOpenSet.OfRecords) return Optional.of(RECORDS_ONLY);
         return repoint(set.id(), member.toString(), replacement.toString(), note);
     }
 
     @Override
     public Optional<String> remove(ManagedValue<?> set, Member member) {
         if (set == null || member == null) return Optional.of("No constant was named.");
+        if (set instanceof ManagedOpenSet.OfRecords) return Optional.of(RECORDS_ONLY);
         return remove(set.id(), member.toString());
     }
 
     @Override
     public Optional<String> moveBefore(ManagedValue<?> set, Member member, Member before) {
         if (set == null || member == null || before == null) return Optional.of("No constant was named.");
+        if (set instanceof ManagedOpenSet.OfRecords) return Optional.of(RECORDS_ONLY);
         return moveBefore(set.id(), member.toString(), before.toString());
     }
 
