@@ -97,6 +97,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A parameter the bot writes during a run is set outside a run too** (2026-11-28, the user's call): the Parameters
+  window and the `params` tool set its value like any other's, and the run starts from it; it was read-only, so a
+  row a map way picks (`way_pick`) could not be chosen before a run.
 - **A plugin's value of a set is set without the bot's whole index** (2026-11-28): `PluginWrite.SetMember` finds its
   member by a syntax-only parse of the one file carrying the set (`ManagedSets.memberBySyntax`), and the index only
   for a set no bound plugin declares. The index, rebuilt after every write, was about 350 ms of a 400 ms map edit
