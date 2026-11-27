@@ -132,7 +132,7 @@ public final class ParameterRow {
         return changes;
     }
 
-    /** Whether the bot writes it during a run, so the window shows it read-only. */
+    /** Whether the bot writes it during a run; set outside a run too, its value is where the run starts from. */
     public boolean duringRun() {
         return changes == Param.Changes.DURING_RUN;
     }

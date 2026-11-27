@@ -848,9 +848,8 @@ public final class JavaParameters {
             rewriteStarting(config, parameter.file(), shown);
         }
         if (!wanted.sameValue(before)) {
-            if (before.duringRun() || !parameter.editable()) {
-                return new Outcome.Refused(parameter.name() + "'s value cannot be set here: "
-                        + (before.duringRun() ? "the bot writes it during a run." : parameter.note()));
+            if (!parameter.editable()) {
+                return new Outcome.Refused(parameter.name() + "'s value cannot be set here: " + parameter.note());
             }
             Optional<JavaValue> value = wanted.value();
             if (value.isEmpty() || !writeValue(config, state, parameter, value.get())) {

@@ -188,8 +188,8 @@ public final class JavaParameterSource {
         boolean readable = value != null && (form instanceof ValueTypes.BotClass declared
                 ? records.partsOf(declared, initializer).isPresent()
                 : grammar.read(form, new SourceNode(value, source), names).isPresent());
-        String note = changes == Param.Changes.DURING_RUN ? DURING_RUN_NOTE
-                : whyNotEditable(grammar, form, records, readable, initializer, value != null);
+        // One the bot writes during a run is set outside a run too, as its starting point (2026-11-28, the user's call).
+        String note = whyNotEditable(grammar, form, records, readable, initializer, value != null);
 
         ParameterRow row = ParameterRow.named(name, ValueTypes.sourceName(form))
                 .value(kept(value, source))
@@ -199,10 +199,6 @@ public final class JavaParameterSource {
                 .build();
         return new JavaParameter(file, group, row, form, initializer, note.isEmpty(), note, "", "", true);
     }
-
-    /** Why a during-a-run parameter's cell is read-only. */
-    public static final String DURING_RUN_NOTE = "the bot writes it during a run; Forget sets it back to its starting"
-            + " value";
 
 
     /**

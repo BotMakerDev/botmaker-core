@@ -180,9 +180,9 @@ class JavaParametersTest {
         assertTrue(Files.readString(starting).contains("return 3;"), Files.readString(starting));
     }
 
-    /** One the bot writes during a run is read-only here; Forget sets it back to its starting value. */
+    /** One the bot writes during a run is set here like any other; Forget sets it back to its starting value. */
     @Test
-    void aDuringARunParameterIsReadOnly(@TempDir Path root) throws IOException {
+    void aDuringARunParameterIsSetLikeAnyOther(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
         writeGroup(config, "bot", "Progress", """
                     @Param.Shown(changes = Param.Changes.DURING_RUN)
@@ -193,11 +193,12 @@ class JavaParametersTest {
         JavaParameter level = only(config);
 
         assertTrue(level.row().duringRun());
-        assertFalse(level.editable(), "the bot writes it");
-        assertTrue(JavaParameters.setValue(config, null, level, java("2"), TestValues.GRAMMAR).isEmpty());
-        assertEquals("7", only(config).row().valueText());
+        assertTrue(level.editable(), "the run starts from what is set");
+        assertTrue(JavaParameters.setValue(config, null, level, java("2"), TestValues.GRAMMAR).isPresent());
+        assertEquals("2", only(config).row().valueText());
 
-        assertEquals("1", JavaParameters.forget(config, null, level, TestValues.GRAMMAR).orElseThrow().valueText());
+        assertEquals("1", JavaParameters.forget(config, null, only(config), TestValues.GRAMMAR).orElseThrow()
+                .valueText());
     }
 
     /**
