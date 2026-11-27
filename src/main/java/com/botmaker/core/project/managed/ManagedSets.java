@@ -20,6 +20,7 @@ import com.botmaker.core.project.params.JavaParameterSource;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.java.index.ValueTypeResolver;
+import com.botmaker.plugin.api.source.ManagedValue;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.Annotation;
@@ -38,6 +39,7 @@ import javax.lang.model.SourceVersion;
 import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -45,6 +47,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 
 /**
  * A plugin's open sets — a class carrying {@code @SdkValue(SdkValue.Id.PICTURES)} whose {@code public static
@@ -121,54 +125,86 @@ public final class ManagedSets {
         if (id == null || id.isBlank()) return List.of();
         // Once per index, set and bind: a block asks it on every render (2026-10-18).
         return index.memo(PluginHost.managedValues(), Arrays.asList(ManagedSets.class, id, grammar), units -> {
-            List<Member> out = new ArrayList<>();
-            units.forEach((file, unit) -> {
-                if (!out.isEmpty()) return;
-                String source = index.sources().get(file);
-                for (Object each : unit.types()) {
-                    if (!(each instanceof AbstractTypeDeclaration declared) || !carries(declared, id)) continue;
-                    String className = declared.getName().getIdentifier();
-                    if (declared instanceof EnumDeclaration enumeration) {
-                        for (Object c : enumeration.enumConstants()) {
-                            SimpleName name = ((EnumConstantDeclaration) c).getName();
-                            out.add(new Member(file, className, name.getIdentifier(), name.getStartPosition(),
-                                    null, null));
-                        }
-                        return;
-                    }
-                    if (!(declared instanceof TypeDeclaration type)) return;
-                    // A set of nested classes: its members are the classes' fields (NestedClasses).
-                    List<NestedClasses.Nested> classes = NestedClasses.of(file, source, type, grammar, null);
-                    if (!classes.isEmpty()) {
-                        classes.forEach(nested -> out.addAll(nested.fields()));
-                        return;
-                    }
-                    // A class of constants may nest a helper enum of its own, which is no member of the set:
-                    // only a class holding no constant of its own is a set of nested enums.
-                    boolean grouped = Arrays.stream(type.getFields()).noneMatch(ManagedSets::isConstant);
-                    if (grouped) for (Group group : nested(file, type)) out.addAll(group.members());
-                    for (FieldDeclaration field : type.getFields()) {
-                        if (!isConstant(field)) continue;
-                        for (Object f : field.fragments()) {
-                            VariableDeclarationFragment fragment = (VariableDeclarationFragment) f;
-                            if (fragment.getInitializer() == null) continue;
-                            out.add(new Member(file, type.getName().getIdentifier(),
-                                    fragment.getName().getIdentifier(), fragment.getName().getStartPosition(),
-                                    ValueTypeResolver.of(grammar, field.getType(), fragment.getExtraDimensions(),
-                                            Set.of()),
-                                    JavaParameterSource.text(source, fragment.getInitializer())));
-                        }
-                    }
-                    return;
-                }
-            });
-            return List.copyOf(out);
+            for (Map.Entry<Path, CompilationUnit> entry : units.entrySet()) {
+                List<Member> carried = carried(entry.getKey(), index.sources().get(entry.getKey()), entry.getValue(),
+                        type -> carries(type, id), grammar);
+                if (!carried.isEmpty()) return carried;
+            }
+            return List.of();
         });
+    }
+
+    /**
+     * The members of the set that {@code file}'s {@code unit} carries, its type told by {@code carrying}; empty when
+     * none of its types carries it. Without bindings, a member's {@code form} is read from the names the grammar
+     * declares.
+     */
+    private static List<Member> carried(Path file, String source, CompilationUnit unit,
+                                        Predicate<AbstractTypeDeclaration> carrying, ValueGrammar grammar) {
+        List<Member> out = new ArrayList<>();
+        for (Object each : unit.types()) {
+            if (!(each instanceof AbstractTypeDeclaration declared) || !carrying.test(declared)) continue;
+            String className = declared.getName().getIdentifier();
+            if (declared instanceof EnumDeclaration enumeration) {
+                for (Object c : enumeration.enumConstants()) {
+                    SimpleName name = ((EnumConstantDeclaration) c).getName();
+                    out.add(new Member(file, className, name.getIdentifier(), name.getStartPosition(), null, null));
+                }
+                break;
+            }
+            if (!(declared instanceof TypeDeclaration type)) break;
+            // A set of nested classes: its members are the classes' fields (NestedClasses).
+            List<NestedClasses.Nested> classes = NestedClasses.of(file, source, type, grammar, null);
+            if (!classes.isEmpty()) {
+                classes.forEach(nested -> out.addAll(nested.fields()));
+                break;
+            }
+            // A class of constants may nest a helper enum of its own, which is no member of the set:
+            // only a class holding no constant of its own is a set of nested enums.
+            boolean grouped = Arrays.stream(type.getFields()).noneMatch(ManagedSets::isConstant);
+            if (grouped) for (Group group : nested(file, type)) out.addAll(group.members());
+            for (FieldDeclaration field : type.getFields()) {
+                if (!isConstant(field)) continue;
+                for (Object f : field.fragments()) {
+                    VariableDeclarationFragment fragment = (VariableDeclarationFragment) f;
+                    if (fragment.getInitializer() == null) continue;
+                    out.add(new Member(file, type.getName().getIdentifier(),
+                            fragment.getName().getIdentifier(), fragment.getName().getStartPosition(),
+                            ValueTypeResolver.of(grammar, field.getType(), fragment.getExtraDimensions(), Set.of()),
+                            JavaParameterSource.text(source, fragment.getInitializer())));
+                }
+            }
+            break;
+        }
+        return List.copyOf(out);
     }
 
     /** The constant {@code name} of the set {@code id} — {@code ORE}, or {@code Collect.WON} — or empty. */
     public static Optional<Member> member(BotIndex index, String id, String name, ValueGrammar grammar) {
         return members(index, id, grammar).stream().filter(m -> m.memberName().equals(name)).findFirst();
+    }
+
+    /**
+     * {@link #member} read off {@code sources} without bindings: only the file that carries the set is parsed, and only
+     * for its syntax. A write that sets one member's value needs where it is, not what its type binds to, and the bot's
+     * whole index, rebuilt after each write, was most of a map edit's time (2026-11-27: 350 ms of a 400 ms write).
+     * {@code sources} walks each file once and stops when its predicate says yes. Without bindings a marker is known
+     * only through {@code known}, the values the bound plugins declare: a set none declares is not found here.
+     */
+    public static Optional<Member> memberBySyntax(Predicate<BiPredicate<Path, String>> sources, String id, String name,
+                                                  ValueGrammar grammar, Collection<ManagedValue<?>> known) {
+        if (id == null || id.isBlank() || name == null) return Optional.empty();
+        // A member's own name is written in its file: a file without it is not parsed.
+        String written = name.substring(name.lastIndexOf('.') + 1);
+        Predicate<AbstractTypeDeclaration> carrying = type -> id.equals(ManagedIds.idOf(ManagedIds.on(type, known), known));
+        List<Member> found = new ArrayList<>();
+        sources.test((file, source) -> {
+            if (source == null || !source.contains(written)) return false;
+            List<Member> carried = carried(file, source, BotParser.syntax(source), carrying, grammar);
+            found.addAll(carried);
+            return !carried.isEmpty();
+        });
+        return found.stream().filter(m -> m.memberName().equals(name)).findFirst();
     }
 
     /** The enums nested in the class carrying {@code id}, in the order they are written; empty when none does. */

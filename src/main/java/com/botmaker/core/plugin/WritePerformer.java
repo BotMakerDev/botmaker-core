@@ -14,6 +14,7 @@ import com.botmaker.core.project.managed.NestedClasses;
 import com.botmaker.core.project.managed.NestedRecords;
 import com.botmaker.core.project.params.JavaParameterEdits;
 import com.botmaker.core.project.params.JavaParameters;
+import com.botmaker.core.services.BotSources;
 import com.botmaker.plugin.api.source.ManagedClasses;
 import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.plugin.api.source.PluginValues;
@@ -91,8 +92,13 @@ final class WritePerformer {
                 yield Optional.empty();
             }
             case PluginWrite.SetMember set -> {
-                Optional<ManagedSets.Member> found = ManagedSets.member(writes.index(), set.id(), set.member(),
-                        PluginHost.grammar()).filter(member -> member.initializer() != null);
+                // Found by syntax: the bot's whole index, rebuilt after each write, is not needed to set one value.
+                // A set no bound plugin declares is known only by its binding: the index answers that one.
+                Optional<ManagedSets.Member> found = ManagedSets.memberBySyntax(
+                        walk -> BotSources.firstMatch(config, state, walk) != null, set.id(), set.member(),
+                        PluginHost.grammar(), PluginHost.managedValues())
+                        .or(() -> ManagedSets.member(writes.index(), set.id(), set.member(), PluginHost.grammar()))
+                        .filter(member -> member.initializer() != null);
                 if (found.isEmpty()) yield Optional.of(DeclaredValues.missing(set.id(), set.member()));
                 sets.setInitializer(found.get(), writes.imported(set.value()));
                 yield Optional.empty();

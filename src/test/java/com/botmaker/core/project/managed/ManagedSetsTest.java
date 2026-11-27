@@ -14,9 +14,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -80,6 +83,30 @@ class ManagedSetsTest {
         assertEquals(List.of("ORE", "GOLD"), ManagedSets.members(index(root), ID,GRAMMAR).stream()
                 .map(ManagedSets.Member::name).toList());
         assertTrue(ManagedSets.members(index(root), "flow", GRAMMAR).isEmpty(), "no class carries that id");
+    }
+
+    @Test
+    void aMemberFoundBySyntaxIsTheOneTheIndexFinds(@TempDir Path root) {
+        Map<Path, String> sources = new LinkedHashMap<>();
+        sources.put(bot(root), BOT);
+        sources.put(pictures(root), PICTURES);
+        List<Path> walked = new ArrayList<>();
+        Predicate<BiPredicate<Path, String>> walk = matches -> sources.entrySet().stream().anyMatch(e -> {
+            walked.add(e.getKey());
+            return matches.test(e.getKey(), e.getValue());
+        });
+        ManagedSets.Member indexed = member(index(root), "GOLD");
+        List<ManagedValue<?>> known = List.of(ManagedValue.openSet(TestValue.Id.PICTURES).of(String.class)
+                .in(TestValue.Holder.PICTURES).because("Mine."));
+        ManagedSets.Member bySyntax = ManagedSets.memberBySyntax(walk, ID, "GOLD", GRAMMAR, known).orElseThrow();
+        assertEquals(indexed.file(), bySyntax.file());
+        assertEquals(indexed.start(), bySyntax.start());
+        assertEquals(indexed.initializer(), bySyntax.initializer());
+        assertEquals(List.of(bot(root), pictures(root)), walked.subList(0, 2), "it stops at the file carrying the set");
+        assertTrue(ManagedSets.memberBySyntax(walk, ID, "HIDDEN", GRAMMAR, known).isEmpty(), "not a public constant");
+        assertTrue(ManagedSets.memberBySyntax(walk, "flow", "ORE", GRAMMAR, known).isEmpty(), "no class carries it");
+        assertTrue(ManagedSets.memberBySyntax(walk, ID, "GOLD", GRAMMAR, List.of()).isEmpty(),
+                "a set no bound plugin declares is left to the index");
     }
 
     @Test
