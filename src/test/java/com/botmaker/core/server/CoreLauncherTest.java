@@ -18,8 +18,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,10 +32,12 @@ class CoreLauncherTest {
     Path dir;
 
     private final List<CoreMain.Running> cores = new CopyOnWriteArrayList<>();
+    private final List<CoreServer> servers = new CopyOnWriteArrayList<>();
 
     @AfterEach
     void stopCores() {
         cores.forEach(CoreMain.Running::close);
+        servers.forEach(CoreServer::close);
     }
 
     @Test
@@ -108,6 +112,74 @@ class CoreLauncherTest {
         IOException failed = assertThrows(IOException.class, () -> CoreLauncher.connect(dir, "1.0", dies));
         assertTrue(failed.getMessage().contains("core.log"), failed.getMessage());
         assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(5), "no wait for a dead core");
+    }
+
+    @Test
+    void aCoreEndingSlowlyIsWaitedOutAndTheNextTakesItsPort() throws Exception {
+        int port = freePort();
+        String token = CoreLauncher.token(dir);
+        CoreFile file = new CoreFile("1.0", ProcessHandle.current().pid(), port);
+        AtomicReference<CoreServer> old = new AtomicReference<>();
+        old.set(CoreServer.start(port, token, "1.0", new CoreServer.Hooks(CoreServer.Idle.DEFAULT, () -> false,
+                channel -> { }, () -> {
+                    try {
+                        Thread.sleep(1500);   // a project closing, a run's files written: the port still held
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    old.get().close();
+                    file.removeFrom(dir);
+                })));
+        servers.add(old.get());
+        file.write(dir);
+        CoreLauncher.Address at = new CoreLauncher.Address(port, token);
+        old.get().quit(false);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!CoreLauncher.info(at).map(CoreServer.Info::ending).orElse(false) && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertTrue(CoreLauncher.info(at).orElseThrow().ending(), "the old core is ending");
+
+        CoreLauncher.Address next = CoreLauncher.connect(dir, "1.0", d -> {
+            try {
+                cores.add(CoreMain.serve(d, port, "1.0", CoreServer.Idle.DEFAULT, OpenProject.Libraries.MAVEN,
+                        () -> { }));
+            } catch (Exception e) {
+                throw new IOException("the next core found the port taken: " + e.getMessage(), e);
+            }
+        });
+        assertEquals(port, next.port());
+        assertTrue(CoreLauncher.info(next).filter(core -> !core.ending()).isPresent());
+    }
+
+    @Test
+    void aReleasedClientUsesTheCheckoutsCore() throws Exception {
+        CoreMain.Running checkout = start(dir, "1.1-SNAPSHOT");
+        CoreLauncher.Address at = CoreLauncher.connect(dir, "1.0", d -> { throw new AssertionError("started"); });
+        assertEquals(checkout.server().port(), at.port());
+        assertEquals("1.1-SNAPSHOT", CoreLauncher.info(at).orElseThrow().version());
+        try (ChannelClient attached = ChannelClient.open(at, "1.0", m -> { }, () -> { })) {
+            assertEquals(1, checkout.server().clients(), "the released client attaches");
+        }
+    }
+
+    @Test
+    void aCheckoutsClientStillQuitsAReleasedCoreNobodyUses() {
+        assertFalse(CoreLauncher.winsOver("1.0", "1.1-SNAPSHOT"));
+        assertFalse(CoreLauncher.winsOver("1.0-SNAPSHOT", "1.1-SNAPSHOT"));
+        assertTrue(CoreLauncher.winsOver("1.1-SNAPSHOT", "1.0"));
+    }
+
+    @Test
+    void theHolderOfThePortIsTheCoreItsFileNamesThere() throws Exception {
+        int other = freePort();
+        assertTrue(CoreMain.holder(dir, other).isEmpty(), "no file");
+        CoreMain.Running core = start(dir, "1.0");
+        int port = core.server().port();
+        assertTrue(CoreMain.holder(dir, port).orElseThrow().contains("1.0"), CoreMain.holder(dir, port).toString());
+        assertTrue(CoreMain.holder(dir, other).isEmpty(), "another port");
+        new CoreFile("1.0", core.file().pid(), other).write(dir);
+        assertTrue(CoreMain.holder(dir, other).isEmpty(), "a killed core's file, its port held by something else");
     }
 
     private CoreMain.Running start(Path d, String version) {

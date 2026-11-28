@@ -95,6 +95,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- One core at a time (2026-11-28, `CoreLauncher`, `CoreMain`): a client that found the core ending started another at
+  once, which found the MCP's port still held and served on a random one no MCP client looks at (five times in a
+  week's log); the ending core is now waited out first. A core that still finds the port held by a live core its
+  `core.json` names says so and ends rather than serve beside it; any other holder keeps the free-port fallback. A
+  released client finding a checkout's core (`-SNAPSHOT`) uses it instead of quitting it: on a PC with a checkout the
+  developer's core wins (the user's call).
 - A Studio gone without a word stops counting (2026-11-28, `Channel`, `CoreServer`): a channel's close ran its handlers
   in a row, so one that threw stopped the rest and reached the heartbeat that closed it, whose schedule then never ran
   again; every client gone after that stayed attached, `quit_core` refused for "Studio is attached (3 windows)" with

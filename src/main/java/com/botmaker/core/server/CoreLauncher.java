@@ -36,7 +36,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * first's.
  *
  * <p>A core of another version is asked to quit when nothing uses it; a core in use is not, and the client is
- * refused with a sentence naming both versions.
+ * refused with a sentence naming both versions. A checkout's core ({@code -SNAPSHOT}) serves a released client
+ * instead, and a core that is ending is waited out before the next one starts.
  */
 public final class CoreLauncher {
 
@@ -49,6 +50,8 @@ public final class CoreLauncher {
     /** How long a start waits for the core it started, or an old core it asked to quit. */
     public static final Duration WAIT = Duration.ofSeconds(30);
     private static final Duration PAUSE = Duration.ofMillis(100);
+    /** The version suffix of a core built from a checkout. */
+    private static final String SNAPSHOT = "-SNAPSHOT";
 
     /** Where a core answers, and the token every request but the hello carries. */
     public record Address(int port, String token) {
@@ -183,19 +186,33 @@ public final class CoreLauncher {
         }).token();
     }
 
-    /** The core the file names, when it answers as ours: of this version, else quit when unused. */
+    /**
+     * The core the file names, when it answers as ours: of this version, else quit when unused. A core that is ending
+     * is waited out, never passed over: one started beside it finds the MCP's port taken and serves where no MCP
+     * client looks. A core built from a checkout ({@code -SNAPSHOT}) is used by a released client, never quit by it:
+     * on a PC with a checkout the developer's core wins (2026-11-28, the user's call).
+     */
     private static Optional<Address> running(Path dir, String token, String version) throws IOException {
         Optional<CoreFile> named = CoreFile.read(dir);
         if (named.isEmpty()) return Optional.empty();
         Address at = new Address(named.get().port(), token);
-        Optional<CoreServer.Info> info = info(at).filter(core -> !core.ending());
+        Optional<CoreServer.Info> info = info(at);
         if (info.isEmpty()) return Optional.empty();
-        if (info.get().version().equals(version)) return Optional.of(at);
+        if (info.get().ending()) {
+            awaitGone(at, info.get().version());
+            return Optional.empty();
+        }
+        if (info.get().version().equals(version) || winsOver(info.get().version(), version)) return Optional.of(at);
         if (info.get().clients() > 0 || info.get().busy()) {
             throw new Refused(inUse(info.get().version(), version));
         }
         quit(at, info.get(), version);
         return Optional.empty();
+    }
+
+    /** Whether a running core of {@code core} serves a client of {@code client}: a checkout's over a release's. */
+    static boolean winsOver(String core, String client) {
+        return core.endsWith(SNAPSHOT) && !client.endsWith(SNAPSHOT);
     }
 
     private static void quit(Address at, CoreServer.Info old, String version) throws IOException {
@@ -205,12 +222,17 @@ public final class CoreLauncher {
         if (status == 409) {
             throw new Refused(inUse(old.version(), version));
         }
+        awaitGone(at, old.version());
+    }
+
+    /** Until the core at {@code at} no longer answers: its port is free for the next one. */
+    private static void awaitGone(Address at, String version) throws IOException {
         long until = System.nanoTime() + WAIT.toNanos();
         while (System.nanoTime() < until) {
             if (!proven(at)) return;
             pause();
         }
-        throw new IOException("BotMaker's core " + old.version() + " did not quit within " + WAIT.toSeconds() + " s.");
+        throw new IOException("BotMaker's core " + version + " did not quit within " + WAIT.toSeconds() + " s.");
     }
 
     private static Address awaitStart(Path dir, String token, String version, Starter starter) throws IOException {

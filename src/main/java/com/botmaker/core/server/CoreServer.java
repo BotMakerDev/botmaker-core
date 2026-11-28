@@ -393,7 +393,7 @@ public final class CoreServer implements AutoCloseable {
                 response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "The core is ending");
                 return;
             }
-            if (!version.equals(theirs)) {
+            if (!version.equals(theirs) && (theirs == null || !CoreLauncher.winsOver(version, theirs))) {
                 response.setStatus(HttpServletResponse.SC_CONFLICT);
                 response.setContentType("text/plain");
                 response.getOutputStream().write(otherVersion(version, theirs).getBytes(StandardCharsets.UTF_8));

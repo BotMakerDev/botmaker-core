@@ -16,6 +16,7 @@ import com.botmaker.shared.tools.UserDirs;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -64,11 +65,27 @@ public final class CoreMain {
             return serve(dir, port, AppVersion.label(), CoreServer.Idle.DEFAULT, OpenProject.Libraries.MAVEN, true,
                     ended);
         } catch (IOException taken) {
+            Optional<String> core = holder(dir, port);
+            if (core.isPresent()) {
+                // A second core beside it would serve where no MCP client looks: the one there is the user's.
+                throw new IOException("Port " + port + " is held by " + core.get() + ", so this core ends.", taken);
+            }
             System.err.println("Port " + port + " is taken, so MCP clients set up for it will not reach the core: "
                     + taken.getMessage());
             return serve(dir, 0, AppVersion.label(), CoreServer.Idle.DEFAULT, OpenProject.Libraries.MAVEN, true,
                     ended);
         }
+    }
+
+    /**
+     * The core that holds {@code port}, as words naming its version and pid: the one {@code dir}'s {@link CoreFile}
+     * names on that port, proven by its hello. Empty for any other holder, a file left by a killed core among them.
+     */
+    static Optional<String> holder(Path dir, int port) {
+        return CoreFile.read(dir)
+                .filter(file -> file.port() == port)
+                .flatMap(file -> CoreLauncher.info(new CoreLauncher.Address(port, CoreLauncher.token(dir))))
+                .map(core -> "BotMaker's core " + core.version() + " (pid " + core.pid() + ")");
     }
 
     /**
