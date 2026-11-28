@@ -91,6 +91,29 @@ class ManagedHoldersTest {
     }
 
     @Test
+    void aHolderWrittenByHandWithoutItsMarkIsMarkedAndKeepsWhatItHolds() {
+        String byHand = """
+                package com.bot.plugins.x;
+
+                public final class Pictures {
+
+                    public static final String HOME = "home";
+
+                    private Pictures() {}
+                }
+                """;
+        ManagedValue<?> pictures = DECLARED.get(2);
+        String marked = ManagedHolders.marked(byHand, pictures).orElseThrow();
+        assertTrue(marked.contains("@TestValue(TestValue.Id.PICTURES)"), marked);
+        assertTrue(marked.contains("public static final String HOME = \"home\";"), marked);
+        assertTrue(marked.contains("import " + TestValue.class.getCanonicalName() + ";"), marked);
+        assertEquals(0, parse(marked).getProblems().length, marked);
+        assertTrue(ManagedHolders.marked(marked, pictures).isEmpty(), "marked already: nothing to do");
+        assertTrue(ManagedHolders.marked(byHand.replace("Pictures", "Other"), pictures).isEmpty(),
+                "no class of the holder's name");
+    }
+
+    @Test
     void aTypeLevelValueIsAnEmptyAnnotatedClass() {
         ManagedHolders.Plan.Write write = assertInstanceOf(ManagedHolders.Plan.Write.class,
                 plan(TestValue.Id.PICTURES));

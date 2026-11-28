@@ -22,6 +22,7 @@ import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.PluginCoordinate;
 
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -78,6 +79,9 @@ final class HolderWrites {
                         PluginHost.grammar());
                 if (plan instanceof ManagedHolders.Plan.Refused refused) return Optional.of(refused.reason());
                 ManagedHolders.Plan.Write write = (ManagedHolders.Plan.Write) plan;
+                if (state.isReaderMode()) return Optional.of("This project is open read-only.");
+                // A class of the holder's name written without its mark (by hand) is marked, not written over.
+                if (Files.exists(write.file())) return markExisting(write, value);
                 try {
                     writes.create(write.file(), write.source(), "Create " + write.relative());
                 } catch (UncheckedIOException e) {
@@ -231,6 +235,31 @@ final class HolderWrites {
         if (step != null) step.typesChanged();
         writes.redraw(changed);
         return changed;
+    }
+
+    /**
+     * Marks the class at {@code write}'s file, which has the holder's name but not its mark, on the live buffer after
+     * one snapshot an undo can return to; refused when it holds no class of that name or is marked already.
+     */
+    private Optional<String> markExisting(ManagedHolders.Plan.Write write, ManagedValue<?> value) {
+        Path file = write.file().toAbsolutePath().normalize();
+        Set<Path> changed = new LinkedHashSet<>();
+        writes.recorded(() -> BotSources.forEach(config, state, (at, source) -> {
+            if (!at.toAbsolutePath().normalize().equals(file)) return null;
+            Optional<String> after = ManagedHolders.marked(source, value);
+            if (after.isEmpty()) return null;
+            writes.snapshot();
+            changed.add(at);
+            return after.get();
+        }));
+        if (changed.isEmpty()) {
+            return Optional.of(write.relative() + " is there but holds no class " + value.holder()
+                    + " BotMaker can mark; it is left as it is.");
+        }
+        WriteSteps.Step step = WriteSteps.open();
+        if (step != null) step.typesChanged();
+        writes.redraw(changed);
+        return Optional.empty();
     }
 
     /**

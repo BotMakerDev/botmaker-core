@@ -5,6 +5,7 @@ package com.botmaker.core.project.managed;
 
 import com.botmaker.core.project.params.JavaParameterEdits;
 import com.botmaker.core.project.params.JavaParameterSource;
+import com.botmaker.java.parse.BotParser;
 import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.PluginState;
 import com.botmaker.plugin.api.params.Param;
@@ -49,6 +50,7 @@ import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.TagElement;
 import org.eclipse.jdt.core.dom.TextElement;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
+import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 
 import javax.lang.model.SourceVersion;
 import java.lang.reflect.Type;
@@ -354,6 +356,29 @@ public final class ManagedHolders {
     /** The simple name of the plugin's annotation {@code value} is marked with. */
     private static String markName(ManagedValue<?> value) {
         return ManagedIds.Typed.of(value).markerSimple();
+    }
+
+    /**
+     * {@code source}, a class named as {@code value}'s holder that carries no mark (written by hand, or a mark lost),
+     * with the mark put on its top-level class and imported (2026-11-28): the plugin then reads and writes what it
+     * holds. Empty when the file has no class of the holder's name, or one marked already.
+     */
+    public static Optional<String> marked(String source, ManagedValue<?> value) {
+        CompilationUnit cu = BotParser.syntax(source);
+        Optional<TypeDeclaration> type = ((List<?>) cu.types()).stream()
+                .filter(TypeDeclaration.class::isInstance).map(TypeDeclaration.class::cast)
+                .filter(t -> t.getName().getIdentifier().equals(value.holder())).findFirst();
+        if (type.isEmpty()) return Optional.empty();
+        String markName = markName(value);
+        boolean already = ((List<?>) type.get().modifiers()).stream().anyMatch(m -> m instanceof Annotation annotation
+                && annotation.getTypeName().getFullyQualifiedName().endsWith(markName));
+        if (already) return Optional.empty();
+        ASTRewrite rewriter = ASTRewrite.create(cu.getAST());
+        Set<String> imports = new TreeSet<>();
+        rewriter.getListRewrite(type.get(), TypeDeclaration.MODIFIERS2_PROPERTY)
+                .insertFirst(mark(cu.getAST(), value, imports), null);
+        imports.forEach(name -> ImportManager.addImport(cu, rewriter, name));
+        return Optional.of(AstRewriteHelper.applyRewrite(rewriter, source));
     }
 
     /** {@code value}'s mark, {@code @SdkValue(SdkValue.Id.SETTINGS)}, its import added to {@code imports}. */
