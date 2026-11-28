@@ -90,6 +90,16 @@ per user.
   tools go with its channel. `CoreLink` is a client's lasting tie: a core that stops is started again and `Rejoin`
   reopens what the client was on. The open-time passes (`ProjectOpenMigrations`) run in the core before it reads the
   sources, and a client hears what they did as `CoreEvent.Opened`. The core binds `McpConfig`'s port, else a free one.
+- One core at a time (2026-11-28, plan `2026-11-28-core-bridge-fixes.md`): `CoreLauncher.running` and the cli's
+  `CoreProcess.start` wait out a core that answers `ending` (gone from the port, its `core.json` removed) and never
+  start beside it; `CoreMain` on a taken port says which pid holds it and exits. A launcher of another version uses a
+  running core of the checkout (`core-command.json`) rather than quitting it. A channel close handler that throws must
+  not end the heartbeat's schedule (`ChannelEndsTest`). An MCP session with no stream and no request for a while is
+  closed (the SDK's `sessionSweepInterval`), so `notifyToolsListChanged` pushes to no dead session. `CoreLink.current`
+  waits out a restart for an ask off the UI thread, so a plugin's tool never writes through the ended client.
+- Every tool added or removed sends its own `notifications/tools/list_changed` (the MCP SDK's): a project switch sends
+  about a hundred, the removals first and the additions some seconds later, all before `open_project` answers. A list
+  taken in between lacks the plugins' tools; one after the answer is whole.
 - A project's runs happen in `OpenProject` since phase 10b (2026-11-05): `Compile`, `Run`, `RunEntry`, `Try` and `Debug`
   are asks on its one thread, which only start the work. A `Try` carries a `run.trial.TrialAsk`, and the core plans it
   and writes its caller (phase 10c). A `Request.Control` (`Stop`,
@@ -125,6 +135,11 @@ per user.
   together (`History.together`, 2026-11-21) turns into a queue (`queued`); the queue goes whole as `Request.Together`
   and `performAll` makes it as one step or, at the first refusal, puts back every file `project.FileJournal` heard. A
   new way a write touches a file (a create, a delete) tells `FileJournal.heard` first, or a refused together leaves it.
+- A rebind closes the outgoing plugin's windows before its loader closes (2026-11-28, `RebindWindowsTest`): a window
+  outliving its loader failed at its next lazy class load. `PluginHost.swap` asks `PluginWindows.closeAll` (Studio's
+  `FxWindows`; `NONE` headless) for each window kept by `Dialogs.keep`, and once the same project is bound again hands
+  each key to the new copy's `reopen` holders (`PluginCalls.reopen`), later on the UI thread; a project switch or close
+  reopens nothing. Keep the close before `closeOutgoing`.
 - `pilot` (2026-11-27, spec `2026-11-26-pilot-in-core-design.md`) is the Remote Pilot, started by `Pilot` (tunnels in
   `pilot.transport`, token and way in `pilot.properties` of `UserDirs.config()`) on `Request.ForPilot`,
   `Reply.Pilot` or `POST /pilot` (bearer only; `botmaker core pilot` reads the cli side by field name of `PilotState`;
