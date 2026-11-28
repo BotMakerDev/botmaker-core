@@ -58,6 +58,49 @@ class CoreServerTest {
     private static final CoreServer.Idle SLOW = new CoreServer.Idle(Duration.ofMinutes(10), Duration.ofSeconds(30));
 
     @Test
+    void anMcpSessionNoClientUsesIsClosedWhileOneInUseStays() throws Exception {
+        try (CoreServer server = CoreServer.start(0, TOKEN, "1.0", hooks(SLOW, () -> { }), Duration.ofSeconds(1))) {
+            CoreLauncher.Address at = new CoreLauncher.Address(server.port(), TOKEN);
+            String left = mcpSession(at);
+            String used = mcpSession(at);
+            // Three sweeps and more: the left one is past at least two, the used one pinged five times a sweep.
+            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3500);
+            while (System.nanoTime() < until) {
+                assertEquals(200, mcp(at, used, "ping").statusCode(), "a session pinged is kept");
+                Thread.sleep(200);
+            }
+            assertEquals(404, mcp(at, left, "ping").statusCode(), "a session left without its DELETE is closed");
+        }
+    }
+
+    /** A new MCP session's id, initialized. */
+    private static String mcpSession(CoreLauncher.Address at) throws Exception {
+        HttpResponse<String> init = mcp(at, null, "initialize");
+        assertEquals(200, init.statusCode(), init.body());
+        String session = init.headers().firstValue("Mcp-Session-Id").orElseThrow();
+        HTTP.send(mcpPost(at, session, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"),
+                HttpResponse.BodyHandlers.discarding());
+        return session;
+    }
+
+    private static HttpResponse<String> mcp(CoreLauncher.Address at, String session, String method) throws Exception {
+        String params = method.equals("initialize")
+                ? ",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\"}}"
+                : "";
+        return HTTP.send(mcpPost(at, session, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\"" + params
+                + "}"), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpRequest mcpPost(CoreLauncher.Address at, String session, String body) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(at.uri(McpEndpoint.PATH))
+                .header("Authorization", "Bearer " + TOKEN).header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (session != null) request.header("Mcp-Session-Id", session).header("MCP-Protocol-Version", "2025-06-18");
+        return request.build();
+    }
+
+    @Test
     void everyPathButTheHelloAsksForTheToken() throws Exception {
         try (CoreServer server = CoreServer.start(0, TOKEN, "1.0", hooks(SLOW, () -> { }))) {
             CoreLauncher.Address at = new CoreLauncher.Address(server.port(), TOKEN);

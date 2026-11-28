@@ -110,6 +110,8 @@ public final class CoreServer implements AutoCloseable {
     public record Info(String version, long pid, int clients, boolean busy, boolean ending) {}
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** How often MCP sessions that no client uses are closed: a bridge's ping keeps its own, every few seconds. */
+    static final Duration SESSION_SWEEP = Duration.ofMinutes(10);
 
     private final Server jetty;
     private final McpSyncServer mcp;
@@ -128,12 +130,15 @@ public final class CoreServer implements AutoCloseable {
     });
     private int port;
 
-    private CoreServer(String token, String version, Hooks hooks) {
+    private CoreServer(String token, String version, Hooks hooks, Duration sweep) {
         this.version = version;
         this.hooks = hooks;
         CoreJars.remember();
+        // A session with no stream open and no request for a whole sweep is a client gone without its DELETE: closed,
+        // so a change of the tools is pushed to the living only (91 sessions kept, 2026-11-28).
         HttpServletStreamableServerTransportProvider transport = HttpServletStreamableServerTransportProvider.builder()
-                .jsonMapper(new JacksonMcpJsonMapper(new ObjectMapper())).mcpEndpoint(McpEndpoint.PATH).build();
+                .jsonMapper(new JacksonMcpJsonMapper(new ObjectMapper())).mcpEndpoint(McpEndpoint.PATH)
+                .sessionSweepInterval(sweep).build();
         this.mcp = McpServer.sync(transport)
                 .serverInfo("botmaker-core", version)
                 .instructions(McpTools.instructions(List.of()))
@@ -169,8 +174,13 @@ public final class CoreServer implements AutoCloseable {
      * @throws Exception when the port is taken or Jetty will not start; nothing is left running
      */
     public static CoreServer start(int port, String token, String version, Hooks hooks) throws Exception {
+        return start(port, token, version, hooks, SESSION_SWEEP);
+    }
+
+    /** As {@link #start(int, String, String, Hooks)}, its idle MCP sessions closed every {@code sweep}. */
+    static CoreServer start(int port, String token, String version, Hooks hooks, Duration sweep) throws Exception {
         Objects.requireNonNull(token, "token");
-        CoreServer server = new CoreServer(token, version, hooks);
+        CoreServer server = new CoreServer(token, version, hooks, sweep);
         server.listen(port);
         return server;
     }

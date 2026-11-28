@@ -137,6 +137,52 @@ class CoreClientTest {
     }
 
     /**
+     * An ask that comes while a stopped core is replaced, as a call the client's tools link passes on before its project
+     * link has reopened the project (2026-11-28), waits for the new core's client instead of failing on the old one.
+     */
+    @Test
+    void anAskDuringARestartGoesToTheNewCore(@TempDir Path cache) throws Exception {
+        CountDownLatch stopped = new CountDownLatch(1);
+        CoreLauncher.Starter starter = dir -> {
+            try {
+                cores.add(CoreMain.serve(dir, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { }));
+            } catch (Exception e) {
+                throw new IOException(e);
+            }
+        };
+        try (CoreLink link = CoreLink.connect(cache, "1.0", starter, event -> { }, call -> { },
+                new CoreLink.Listener() {
+                    @Override
+                    public void stopped() {
+                        stopped.countDown();
+                    }
+
+                    @Override
+                    public void restarted() {
+                    }
+
+                    @Override
+                    public void lost(IOException why) {
+                    }
+                })) {
+            link.rejoin(client -> {
+                try {
+                    Thread.sleep(800);    // a project opening again on the new core
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+            });
+            CoreClient first = link.client();
+            cores.getFirst().close();
+            assertTrue(stopped.await(10, TimeUnit.SECONDS), "the client heard the core stop");
+
+            CoreClient now = link.current(Duration.ofSeconds(30));
+            assertNotSame(first, now, "the new core's client, not the one that stopped");
+            assertTrue(now.isOpen());
+        }
+    }
+
+    /**
      * A client's tools are the core's MCP (plan phase 10d): registered over the channel, listed, and each call forwarded
      * to the client, whose answer is the call's; they go with the client.
      */

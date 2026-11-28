@@ -95,6 +95,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- MCP sessions no client uses are closed (2026-11-28, `CoreServer`): one with no stream open and no request for ten
+  minutes, a client gone without its `DELETE`, so a change of the tools is no longer pushed to dozens of dead sessions.
+- An ask during a restart waits for the new core (2026-11-28, `CoreLink.current`): a client's ask that comes while a
+  stopped core is replaced goes to the new one, instead of failing with "The core stopped." on the old.
 - One core at a time (2026-11-28, `CoreLauncher`, `CoreMain`): a client that found the core ending started another at
   once, which found the MCP's port still held and served on a random one no MCP client looks at (five times in a
   week's log); the ending core is now waited out first. A core that still finds the port held by a live core its

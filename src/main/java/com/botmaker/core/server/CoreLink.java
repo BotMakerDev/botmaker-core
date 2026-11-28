@@ -7,6 +7,8 @@ import com.botmaker.core.event.CoreEvent;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -52,6 +54,9 @@ public final class CoreLink implements AutoCloseable {
     private volatile boolean closed;
     /** The last client whose end was taken up, so one end starts one restart. Under this. */
     private CoreClient handled;
+    /** A core that stopped is being replaced; {@link #current} waits on {@link #turn} meanwhile. */
+    private volatile boolean restarting;
+    private final Object turn = new Object();
 
     private CoreLink(Path dir, String version, CoreLauncher.Starter starter, Consumer<CoreEvent> told,
                      Consumer<Reply.Call> called, Listener listener) {
@@ -90,6 +95,37 @@ public final class CoreLink implements AutoCloseable {
         return client;
     }
 
+    /**
+     * The client of the core tied to now, waiting up to {@code wait} while one that stopped is replaced: an ask from off
+     * the UI thread that comes as the core restarts goes to the new one. Another link of the same client, its tools',
+     * may be on the new core first and pass on a call that writes through this one (2026-11-28: "The core stopped").
+     * The old client when the wait runs out or no core could be had again, whose ask then says why.
+     */
+    public CoreClient current(Duration wait) throws IOException {
+        long until = System.nanoTime() + wait.toNanos();
+        synchronized (turn) {
+            while (!closed && (restarting || !client.isOpen())) {
+                long left = until - System.nanoTime();
+                if (left <= 0) break;
+                try {
+                    TimeUnit.NANOSECONDS.timedWait(turn, left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Interrupted", e);
+                }
+            }
+        }
+        return client;
+    }
+
+    /** The restart is over, with a new client or none. */
+    private void settled() {
+        synchronized (turn) {
+            restarting = false;
+            turn.notifyAll();
+        }
+    }
+
     /** Where the core tied to now answers, its MCP too ({@code McpEndpoint.url}), and the token it takes. */
     public CoreLauncher.Address address() {
         return address;
@@ -107,6 +143,7 @@ public final class CoreLink implements AutoCloseable {
     private synchronized void ended(CoreClient which) {
         if (closed || which == null || which != client || which == handled) return;
         handled = which;
+        restarting = true;
         listener.stopped();
         Thread again = new Thread(this::again, "core-restart");
         again.setDaemon(true);
@@ -122,6 +159,7 @@ public final class CoreLink implements AutoCloseable {
                 // Current only once attached: a new core that ends while it is attached is dialled again here.
                 rejoin.rejoin(next);
                 client = next;
+                settled();
                 listener.restarted();
                 // Its channel may have ended before it was current, which ended() passed over then.
                 if (!next.isOpen()) ended(next);
@@ -131,8 +169,12 @@ public final class CoreLink implements AutoCloseable {
                 if (next != null) next.close();
             }
         }
-        if (closed) return;
+        if (closed) {
+            settled();
+            return;
+        }
         closed = true;
+        settled();
         listener.lost(last == null ? new IOException("the link was closed") : last);
     }
 
@@ -140,6 +182,7 @@ public final class CoreLink implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
+        settled();
         CoreClient now = client;
         if (now != null) now.close();
     }
