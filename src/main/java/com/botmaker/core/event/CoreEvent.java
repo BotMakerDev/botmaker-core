@@ -37,6 +37,7 @@ import java.util.OptionalInt;
         @JsonSubTypes.Type(value = CoreEvent.DebugFollowed.class, name = "debugFollowed"),
         @JsonSubTypes.Type(value = CoreEvent.SourcesChanged.class, name = "sourcesChanged"),
         @JsonSubTypes.Type(value = CoreEvent.InputAsked.class, name = "inputAsked"),
+        @JsonSubTypes.Type(value = CoreEvent.RunWaiting.class, name = "runWaiting"),
         @JsonSubTypes.Type(value = CoreEvent.Status.class, name = "status"),
         @JsonSubTypes.Type(value = CoreEvent.Opened.class, name = "opened"),
         @JsonSubTypes.Type(value = CoreEvent.LibrariesResolved.class, name = "librariesResolved"),
@@ -286,6 +287,22 @@ public sealed interface CoreEvent {
             kind = kind == null ? "" : kind;
             prompt = prompt == null ? "" : prompt;
             choices = choices == null ? List.of() : List.copyOf(choices);
+        }
+    }
+
+    /**
+     * The running bot waits on its user for what {@code words} say, in the bot's own words ("Approve the sign-in on your
+     * phone: 64"); blank once it waits no more (2026-11-28). A client shows them where the user looks and answers
+     * nothing: the run goes on by itself once the user did it. Each new words replace the last.
+     */
+    record RunWaiting(String words) implements CoreEvent {
+        public RunWaiting {
+            words = words == null ? "" : words.strip();
+        }
+
+        /** Whether the run waits on its user no more. */
+        public boolean isOver() {
+            return words.isEmpty();
         }
     }
 

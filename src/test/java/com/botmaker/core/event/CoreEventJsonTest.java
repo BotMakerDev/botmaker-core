@@ -62,6 +62,8 @@ class CoreEventJsonTest {
                     List.of(new CoreEvent.DebugFollowed.Place(FILE, 4), new CoreEvent.DebugFollowed.Place(FILE, 5)), true),
             new CoreEvent.SourcesChanged(List.of("params/bot/Bot.java")),
             new CoreEvent.InputAsked(3, "choice", "Which ore?", List.of("Iron", "Gold"), 12),
+            new CoreEvent.RunWaiting("Approve the sign-in on your phone: 64"),
+            new CoreEvent.RunWaiting(""),
             new CoreEvent.Status("Compiling..."),
             new CoreEvent.Opened(List.of("Restored 1 missing project file: pom.xml")),
             new CoreEvent.LibrariesResolved(List.of("/m2/sdk.jar"),

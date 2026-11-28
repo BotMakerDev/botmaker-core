@@ -103,6 +103,11 @@ final class PluginChannel implements RunChannel {
     }
 
     @Override
+    public void waiting(String words) {
+        run.waiting(words);
+    }
+
+    @Override
     public Optional<Path> folder() {
         return run.folder();
     }

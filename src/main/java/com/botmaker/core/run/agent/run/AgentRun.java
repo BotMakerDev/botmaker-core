@@ -196,6 +196,12 @@ public final class AgentRun implements RunLines {
         if (client != null) client.sendFrame(frame);
     }
 
+    /** What the run waits on its user for, told to the host; with no host, printed as a run with none shows it. */
+    void waiting(String words) {
+        if (client != null) client.send(new TelemetryEvent.Waiting(words));
+        else if (words != null && !words.isBlank()) System.out.println(words.strip());
+    }
+
     /** {@code plugin}'s facts of the run, replacing what it said before; opens the log when it is not yet. */
     synchronized void details(String plugin, Map<String, String> given) {
         if (folder == null || given == null) return;

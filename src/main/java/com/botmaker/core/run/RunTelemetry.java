@@ -105,6 +105,12 @@ public final class RunTelemetry {
             TelemetryEvent.Ask question = ask.get();
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
                     question.choices(), question.line()));
+            return;
+        }
+        Optional<TelemetryEvent.Waiting> waiting = TelemetryFrame.waiting(frame);
+        if (waiting.isPresent()) {
+            // What the run waits on its user for is a client's to show, so it is read here and never relayed.
+            events.accept(new CoreEvent.RunWaiting(waiting.get().words()));
         } else {
             listener.frame(payload(frame));
         }

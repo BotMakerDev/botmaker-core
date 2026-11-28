@@ -36,6 +36,7 @@ import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.ViewedRun;
 import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.PluginCoordinate;
+import com.botmaker.shared.platform.DesktopNotice;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectFile;
 import com.botmaker.core.project.ProjectMode;
@@ -230,6 +231,10 @@ public final class OpenProject implements AutoCloseable {
     private final RunEntries.Companions companions;
     /** What the Remote Pilot shows: the plugins' views, one set per run and one while none goes. */
     private final RunViews views;
+    /** What a run waits on its user for, shown on this computer's desktop; taken back when it waits no more or ends. */
+    private final DesktopNotice notice = DesktopNotice.ofThisDesktop();
+    /** Whether the run told words it waits on its user for and has not taken them back. One run's at a time. */
+    private volatile boolean waiting;
     /** The thread {@link #owner} runs on, so a write made on it is not queued behind itself. */
     private volatile Thread ownerThread;
     /** The batch open now and how many opened it, on the owner thread; null when none is ({@link Request.Batch}). */
@@ -1207,6 +1212,13 @@ public final class OpenProject implements AutoCloseable {
                 runs.ran(false);
                 companions.ended();
                 views.ended();
+                // A run that ends while it waits takes its words back from every client, not just the desktop.
+                if (waiting) tell(new CoreEvent.RunWaiting(""));
+                notice.show("");
+            }
+            case CoreEvent.RunWaiting wait -> {
+                waiting = !wait.isOver();
+                notice.show(wait.words());
             }
             case CoreEvent.RunFrame frame -> runs.telemetry(frame.payload());
             case CoreEvent.RunTraced traced -> runs.trace(traced.traceLine());

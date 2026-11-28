@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **What a run waits on its user for reaches every client** (2026-11-28, the user's call): a run's `Waiting` frame is
+  told as `CoreEvent.RunWaiting(words)`, never relayed as bytes, and the core shows the words as a desktop
+  notification (shared's `DesktopNotice`), taken back when the run waits no more or ends.
+
 - **A holder written by hand is marked, not refused** (2026-11-28): a plugin's `create` of a holder whose class is
   there without its mark (`Goals` written before the SDK knew it) adds the mark and its import and keeps the class's
   constants (`ManagedHolders.marked`), so the plugin's tools can edit it.
