@@ -6,6 +6,7 @@ package com.botmaker.core.plugin;
 import com.botmaker.plugin.api.History;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.PluginValues;
+import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.shared.tools.UserDirs;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Which {@link HostValues} serves each plugin's {@code StudioServices.hostValues()} (2026-11-12, the user's call): the
@@ -42,7 +44,7 @@ public final class HostFolders {
      * The copy that serves one plugin, the version it is, and when its jar was built, which tells two builds of one
      * {@code -SNAPSHOT} apart ({@link #builtAt}).
      */
-    record Served(String version, long builtAt, HostValues values) {
+    record Served(String version, long builtAt, HostValues values, AtomicReference<ValueGrammar> grammar) {
 
         /**
          * Whether a build at {@code version}, its jar written at {@code builtAt}, leaves this copy serving. Any other
@@ -76,12 +78,20 @@ public final class HostFolders {
             long builtAt = builtAt(plugin.jar());
             // The copy serving now stays for the same build: a plugin that kept its PluginValues keeps the one that
             // serves. A build made again under its version (a -SNAPSHOT) may declare other values, so it serves.
-            SERVED.compute(key(folder), (key, now) ->
-                    now != null && now.staysOver(version, builtAt) ? now
-                            : keeps ? new Served(version, builtAt, new HostValues(root(), folder, version, declared,
-                            PluginHost::grammar, HomeServices.BARE, () -> compiled))
-                            // A newer version that keeps nothing of this PC ends the older copy's serving.
-                            : null);
+            // The grammar a copy reads with is its build's of the latest bind that loaded that build (2026-11-28): a
+            // rebind's class loader makes objects the first bind's grammar refuses, and the grammar bound now may be
+            // no project's or a project's without this plugin, while the copy serves on with or without a bot.
+            ValueGrammar grammar = PluginHost.grammar();
+            SERVED.compute(key(folder), (key, now) -> {
+                if (now != null && now.staysOver(version, builtAt)) {
+                    if (now.version().equals(version) && now.builtAt() == builtAt) now.grammar().set(grammar);
+                    return now;
+                }
+                if (!keeps) return null; // a newer version that keeps nothing of this PC ends the older copy's serving
+                AtomicReference<ValueGrammar> reads = new AtomicReference<>(grammar);
+                return new Served(version, builtAt, new HostValues(root(), folder, version, declared, reads::get,
+                        HomeServices.BARE, () -> compiled), reads);
+            });
         }
     }
 
