@@ -81,7 +81,15 @@ public final class Channel {
         } catch (IllegalStateException alreadyDone) {
             // The client went first: its stream is gone already.
         }
-        onClose.forEach(Runnable::run);
+        // Each on its own: one that fails must not keep the others from running, nor reach the heartbeat that closed
+        // this channel, whose schedule a throw would end for good.
+        for (Runnable then : onClose) {
+            try {
+                then.run();
+            } catch (RuntimeException e) {
+                System.err.println("Warning: what channel " + id + " ran as it closed failed: " + e);
+            }
+        }
     }
 
     /** A blank line: a client that has gone fails the write, and the channel closes. */

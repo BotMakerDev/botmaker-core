@@ -244,10 +244,15 @@ public final class CoreServer implements AutoCloseable {
         return Optional.of(Math.max(0, hooks.idle().after().minusNanos(quiet).toMillis()));
     }
 
+    /** Never throws: a scheduled task that throws is never run again, and no gone client would be let go after. */
     private void tick() {
-        List.copyOf(channels.values()).forEach(Channel::heartbeat);
-        long quiet = System.nanoTime() - lastActive.get();
-        if (idle() && quiet >= hooks.idle().after().toNanos()) end();
+        try {
+            List.copyOf(channels.values()).forEach(Channel::heartbeat);
+            long quiet = System.nanoTime() - lastActive.get();
+            if (idle() && quiet >= hooks.idle().after().toNanos()) end();
+        } catch (RuntimeException e) {
+            System.err.println("Warning: the core's heartbeat failed once: " + e);
+        }
     }
 
     private boolean idle() {

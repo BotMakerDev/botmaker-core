@@ -95,6 +95,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A Studio gone without a word stops counting (2026-11-28, `Channel`, `CoreServer`): a channel's close ran its handlers
+  in a row, so one that threw stopped the rest and reached the heartbeat that closed it, whose schedule then never ran
+  again; every client gone after that stayed attached, `quit_core` refused for "Studio is attached (3 windows)" with
+  no Studio running, and the core never ended idle. Each handler runs on its own now, a failure is a warning, and the
+  heartbeat never throws.
 - A plugin's values of this PC read after a rebind (2026-11-28, `HostValues`): the copy serving them kept the grammar of
   the bind that made it, so after Reload plugins, or another bot bound with the same SDK, a value read was an object of
   the old classes and the asker's class refused it; the SDK's account book said "could not be read" and every other
