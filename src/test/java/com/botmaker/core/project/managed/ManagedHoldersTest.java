@@ -109,6 +109,8 @@ class ManagedHoldersTest {
         assertTrue(marked.contains("import " + TestValue.class.getCanonicalName() + ";"), marked);
         assertEquals(0, parse(marked).getProblems().length, marked);
         assertTrue(ManagedHolders.marked(marked, pictures).isEmpty(), "marked already: nothing to do");
+        assertTrue(ManagedHolders.marksHolder(marked, pictures), "a create over it is no refusal");
+        assertFalse(ManagedHolders.marksHolder(byHand, pictures));
         assertTrue(ManagedHolders.marked(byHand.replace("Pictures", "Other"), pictures).isEmpty(),
                 "no class of the holder's name");
     }

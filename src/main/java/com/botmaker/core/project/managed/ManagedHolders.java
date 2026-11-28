@@ -365,20 +365,31 @@ public final class ManagedHolders {
      */
     public static Optional<String> marked(String source, ManagedValue<?> value) {
         CompilationUnit cu = BotParser.syntax(source);
-        Optional<TypeDeclaration> type = ((List<?>) cu.types()).stream()
-                .filter(TypeDeclaration.class::isInstance).map(TypeDeclaration.class::cast)
-                .filter(t -> t.getName().getIdentifier().equals(value.holder())).findFirst();
-        if (type.isEmpty()) return Optional.empty();
-        String markName = markName(value);
-        boolean already = ((List<?>) type.get().modifiers()).stream().anyMatch(m -> m instanceof Annotation annotation
-                && annotation.getTypeName().getFullyQualifiedName().endsWith(markName));
-        if (already) return Optional.empty();
+        Optional<TypeDeclaration> type = holderType(cu, value);
+        if (type.isEmpty() || carriesMark(type.get(), value)) return Optional.empty();
         ASTRewrite rewriter = ASTRewrite.create(cu.getAST());
         Set<String> imports = new TreeSet<>();
         rewriter.getListRewrite(type.get(), TypeDeclaration.MODIFIERS2_PROPERTY)
                 .insertFirst(mark(cu.getAST(), value, imports), null);
         imports.forEach(name -> ImportManager.addImport(cu, rewriter, name));
         return Optional.of(AstRewriteHelper.applyRewrite(rewriter, source));
+    }
+
+    /** Whether {@code source} holds {@code value}'s holder class with its plugin's mark on it already. */
+    public static boolean marksHolder(String source, ManagedValue<?> value) {
+        return holderType(BotParser.syntax(source), value).filter(type -> carriesMark(type, value)).isPresent();
+    }
+
+    private static Optional<TypeDeclaration> holderType(CompilationUnit cu, ManagedValue<?> value) {
+        return ((List<?>) cu.types()).stream()
+                .filter(TypeDeclaration.class::isInstance).map(TypeDeclaration.class::cast)
+                .filter(t -> t.getName().getIdentifier().equals(value.holder())).findFirst();
+    }
+
+    private static boolean carriesMark(TypeDeclaration type, ManagedValue<?> value) {
+        String markName = markName(value);
+        return ((List<?>) type.modifiers()).stream().anyMatch(m -> m instanceof Annotation annotation
+                && annotation.getTypeName().getFullyQualifiedName().endsWith(markName));
     }
 
     /** {@code value}'s mark, {@code @SdkValue(SdkValue.Id.SETTINGS)}, its import added to {@code imports}. */

@@ -244,14 +244,21 @@ final class HolderWrites {
     private Optional<String> markExisting(ManagedHolders.Plan.Write write, ManagedValue<?> value) {
         Path file = write.file().toAbsolutePath().normalize();
         Set<Path> changed = new LinkedHashSet<>();
+        boolean[] markedAlready = {false};
         writes.recorded(() -> BotSources.forEach(config, state, (at, source) -> {
             if (!at.toAbsolutePath().normalize().equals(file)) return null;
+            // Marked already (a value the index did not find there yet): nothing to write, and no refusal.
+            if (ManagedHolders.marksHolder(source, value)) {
+                markedAlready[0] = true;
+                return null;
+            }
             Optional<String> after = ManagedHolders.marked(source, value);
             if (after.isEmpty()) return null;
             writes.snapshot();
             changed.add(at);
             return after.get();
         }));
+        if (markedAlready[0]) return Optional.empty();
         if (changed.isEmpty()) {
             return Optional.of(write.relative() + " is there but holds no class " + value.holder()
                     + " BotMaker can mark; it is left as it is.");
