@@ -91,6 +91,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A plugin's values of this PC read after a rebind (2026-11-28, `HostValues`): the copy serving them kept the grammar of
+  the bind that made it, so after Reload plugins, or another bot bound with the same SDK, a value read was an object of
+  the old classes and the asker's class refused it; the SDK's account book said "could not be read" and every other
+  value fell back to its default. The copy now reads and writes with the grammar bound now.
 - A plugin's `-SNAPSHOT` built again and reloaded serves its values of this PC (`HostFolders`): the first build bound
   kept serving until the core ended, so a value the rebuild added was never written and each run's write of it was
   refused.

@@ -12,6 +12,7 @@ import com.botmaker.plugin.api.slot.ValueContext;
 import com.botmaker.plugin.api.source.ManagedMethod;
 import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedValue;
+import com.botmaker.plugin.api.value.ComponentType;
 import com.botmaker.plugin.host.PluginCoordinate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +27,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,7 +43,7 @@ public class HostValuesTest {
 
         Id value();
 
-        enum Id implements ManagedId<Holder> { GREETING, SPEED, NAMES }
+        enum Id implements ManagedId<Holder> { GREETING, SPEED, NAMES, SPOT }
 
         enum Holder implements HostHolder { EMULATORS, NAMES }
     }
@@ -249,6 +251,33 @@ public class HostValuesTest {
         assertTrue(vcs(first).status().isClean(), "no write is left uncommitted");
         String last = text(first.sourcesDir().resolve("Emulators.java"));
         assertTrue(last.contains("\"g3\"") && last.contains("return 13;"), last);
+    }
+
+    /** A record only a plugin's grammar reads, as the SDK's account book ({@code HostKnown}) is. */
+    public record Spot(String name, int at) {}
+
+    static final ManagedMethod<Spot> SPOT = ManagedValue.method(PcValue.Id.SPOT)
+            .in(PcValue.Holder.EMULATORS).holds(Spot.class, new Spot("home", 1)).because("This PC's spot.");
+
+    /**
+     * The copy serving this PC's values reads with the grammar bound now, not the one of the bind that made it
+     * (2026-11-28): a rebind loads the plugin's classes anew, and a value read with the first bind's grammar was an
+     * object of the old classes, which the asker's class refused, so the SDK's account book "could not be read".
+     */
+    @Test
+    void aValueIsReadWithTheGrammarBoundNow() {
+        ValueGrammar knows = ValueGrammar.of(List.of(), List.of(ComponentType.part(Spot.class).writtenAsRecord()));
+        AtomicReference<ValueGrammar> bound = new AtomicReference<>(knows);
+        HostValues values = new HostValues(root, PLUGIN, "1.0.0", List.of(SPOT), bound::get, null, List::of);
+        assertEquals(Optional.empty(), values.create(SPOT));
+        assertEquals(Optional.of(new Spot("home", 1)), values.open(SPOT).orElseThrow().value(Spot.class));
+
+        bound.set(ValueGrammar.empty());
+        assertEquals(Optional.empty(), values.open(SPOT).flatMap(opened -> opened.value(Spot.class)),
+                "a grammar that no longer knows the record reads nothing");
+        bound.set(knows);
+        assertEquals(Optional.of(new Spot("home", 1)), values.open(SPOT).orElseThrow().value(Spot.class),
+                "the grammar bound again reads it, the file's earlier parse not kept");
     }
 
     @Test

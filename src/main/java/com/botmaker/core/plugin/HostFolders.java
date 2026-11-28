@@ -79,7 +79,7 @@ public final class HostFolders {
             SERVED.compute(key(folder), (key, now) ->
                     now != null && now.staysOver(version, builtAt) ? now
                             : keeps ? new Served(version, builtAt, new HostValues(root(), folder, version, declared,
-                            PluginHost.grammar(), HomeServices.BARE, () -> compiled))
+                            PluginHost::grammar, HomeServices.BARE, () -> compiled))
                             // A newer version that keeps nothing of this PC ends the older copy's serving.
                             : null);
         }

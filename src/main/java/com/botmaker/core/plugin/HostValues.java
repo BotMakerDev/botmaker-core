@@ -98,7 +98,7 @@ public final class HostValues implements PluginValues {
     private final PluginCoordinate plugin;
     private final String version;
     private final List<ManagedValue<?>> declared;
-    private final ValueGrammar grammar;
+    private final Supplier<ValueGrammar> grammar;
     private final StudioServices services;
     private final Supplier<List<Path>> classpath;
     private final HostFolderHistory history;
@@ -125,13 +125,23 @@ public final class HostValues implements PluginValues {
      */
     public HostValues(Path root, PluginCoordinate plugin, String version, List<ManagedValue<?>> declared,
                       ValueGrammar grammar, StudioServices services, Supplier<List<Path>> classpath) {
+        this(root, plugin, version, declared, () -> grammar, services, classpath);
+    }
+
+    /**
+     * @param grammar the grammar bound now, asked at each read and write ({@link PluginHost#grammar}): a rebind loads
+     *                the plugin's classes anew, and the copy serving its values outlives it, so a grammar kept from the
+     *                bind that made it reads objects of classes the asker no longer has (2026-11-28)
+     */
+    public HostValues(Path root, PluginCoordinate plugin, String version, List<ManagedValue<?>> declared,
+                      Supplier<ValueGrammar> grammar, StudioServices services, Supplier<List<Path>> classpath) {
         this.folder = folder(root, plugin);
         this.project = new HostProject(folder, plugin);
         this.plugin = plugin;
         this.version = version == null ? "" : version;
         this.declared = declared == null ? List.of()
                 : declared.stream().filter(Objects::nonNull).filter(ManagedValue::onHost).toList();
-        this.grammar = grammar == null ? ValueGrammar.empty() : grammar;
+        this.grammar = grammar == null ? ValueGrammar::empty : grammar;
         this.services = services;
         this.classpath = classpath == null ? List::of : classpath;
         // A step is refused as a write is: by an older copy, and while this version's repair has failed.
@@ -192,6 +202,7 @@ public final class HostValues implements PluginValues {
     List<ManagedMethod> values() {
         List<ManagedMethod> out = new ArrayList<>();
         List<Path> files = sources();
+        ValueGrammar now = grammar();
         for (Path file : files) {
             String source;
             try {
@@ -200,9 +211,9 @@ public final class HostValues implements PluginValues {
                 continue;
             }
             Parsed last = parsed.get(file);
-            if (last == null || !last.source().equals(source)) {
-                last = new Parsed(source, List.copyOf(JavaManagedSource.read(file, source,
-                        BotParser.SYNTAX.parse(file, source), grammar, BotRecords.none(), declared)));
+            if (last == null || !last.source().equals(source) || last.grammar() != now) {
+                last = new Parsed(source, now, List.copyOf(JavaManagedSource.read(file, source,
+                        BotParser.SYNTAX.parse(file, source), now, BotRecords.none(), declared)));
                 parsed.put(file, last);
             }
             out.addAll(last.methods());
@@ -211,8 +222,14 @@ public final class HostValues implements PluginValues {
         return List.copyOf(out);
     }
 
-    /** One class's text as last read, and the marked methods parsed from it. */
-    private record Parsed(String source, List<ManagedMethod> methods) {}
+    /** One class's text as last read, the grammar it was read with, and the marked methods parsed from it. */
+    private record Parsed(String source, ValueGrammar grammar, List<ManagedMethod> methods) {}
+
+    /** The grammar bound now; empty when the supplier has none. */
+    private ValueGrammar grammar() {
+        ValueGrammar now = grammar.get();
+        return now == null ? ValueGrammar.empty() : now;
+    }
 
     private Optional<ManagedMethod> find(String id) {
         return values().stream().filter(value -> value.id().equals(id)).findFirst();
@@ -241,7 +258,7 @@ public final class HostValues implements PluginValues {
         Optional<ManagedMethod> found = find(value.id());
         if (found.isEmpty() || !found.get().editable()) return Optional.empty();
         ManagedMethod method = found.get();
-        return Optional.of(HostValueContext.of(method.form(), grammar, method.expression(), services,
+        return Optional.of(HostValueContext.of(method.form(), grammar(), method.expression(), services,
                 expression -> set(method, expression).ifPresent(this::warn)));
     }
 
@@ -303,7 +320,7 @@ public final class HostValues implements PluginValues {
         if (Files.exists(file)) {
             try {
                 String before = Files.readString(file);
-                source = ManagedHolders.withMethod(before, value.holder(), method, grammar);
+                source = ManagedHolders.withMethod(before, value.holder(), method, grammar());
                 if (source.equals(before)) {
                     return Optional.of("BotMaker cannot write a starting value for "
                             + ManagedIds.spelled(value.id(), List.of(value)) + " into " + file.getFileName() + ".");
@@ -313,7 +330,7 @@ public final class HostValues implements PluginValues {
             }
         } else {
             ManagedHolders.Plan plan = ManagedHolders.planIn(dir, dir + File.separator, packageOf(plugin),
-                    plugin, value, declared, grammar);
+                    plugin, value, declared, grammar());
             if (plan instanceof ManagedHolders.Plan.Refused refused) return Optional.of(refused.reason());
             source = ((ManagedHolders.Plan.Write) plan).source();
         }
@@ -370,7 +387,7 @@ public final class HostValues implements PluginValues {
         }
         ManagedRepairs.Planned planned;
         try {
-            planned = HostUpgrade.plan(project.classesRoot(), sources, declared, grammar, classpath.get(), plugin, from, version);
+            planned = HostUpgrade.plan(project.classesRoot(), sources, declared, grammar(), classpath.get(), plugin, from, version);
         } catch (RuntimeException e) {
             return Optional.of("This PC's values of " + plugin.artifactId() + " could not be repaired for " + version
                     + ", so they are left as written: " + e);
