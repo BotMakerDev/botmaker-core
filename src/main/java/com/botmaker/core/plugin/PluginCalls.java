@@ -66,4 +66,25 @@ final class PluginCalls {
             }
         }
     }
+
+    /**
+     * Hands each window a rebind closed back to the plugin of its coordinate in {@code bound}, by
+     * {@link StudioPlugin#reopen}; a window kept with no key, or of a plugin no longer bound, stays closed. Total, like
+     * {@link #closeOutgoing}: one plugin that throws costs its own window.
+     */
+    static void reopen(List<PluginWindows.Kept> kept, List<LoadedPlugin> bound, StudioServices services) {
+        for (PluginWindows.Kept window : kept) {
+            if (window.key() == null || window.key().isBlank()) continue;
+            for (LoadedPlugin plugin : bound) {
+                if (!plugin.coordinate().equals(window.plugin())) continue;
+                try {
+                    if (!plugin.plugin().reopen(window.key(), services)) {
+                        PluginLogs.of(plugin).warn("did not reopen its window " + window.key());
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    PluginLogs.of(plugin).error("failed to reopen its window " + window.key(), e);
+                }
+            }
+        }
+    }
 }

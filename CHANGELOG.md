@@ -95,6 +95,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A plugin's window no longer fails after a rebind (2026-11-28, `PluginHost.swap`, `PluginWindows`): the outgoing
+  loader closed under the plugin's open windows, whose next class load threw `NoClassDefFoundError` (2026-11-24:
+  `GoalsView` in the Screens window after a dev Reload). Before the loader closes, every window a plugin kept
+  (`Dialogs.keep`) is asked its key and closed; once the same project is bound again, each key goes to the new
+  copy's `StudioPlugin.reopen`. After a project switch or a close they stay closed. Test: `RebindWindowsTest`.
 - MCP sessions no client uses are closed (2026-11-28, `CoreServer`): one with no stream open and no request for ten
   minutes, a client gone without its `DELETE`, so a change of the tools is no longer pushed to dozens of dead sessions.
 - An ask during a restart waits for the new core (2026-11-28, `CoreLink.current`): a client's ask that comes while a

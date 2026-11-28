@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 /**
@@ -91,6 +92,12 @@ public final class PluginHost {
 
     /** Whether the live set is serving an open project, so {@link StudioPlugin#projectClosing()} is owed. */
     private static boolean serving;
+
+    /** The plugins' open windows; {@link PluginWindows#NONE} until a client with a screen sets them ({@link #windows}). */
+    private static volatile PluginWindows windows = PluginWindows.NONE;
+
+    /** The folder of the project the bound set serves, null with none: a window reopens only on the same project. */
+    private static Path servedDir;
 
     /** The bound set's classes and jars, rebuilt on every bind. */
     private static volatile PluginClasses classes = new PluginClasses(List.of(), PluginHost.class.getClassLoader());
@@ -273,6 +280,7 @@ public final class PluginHost {
         HostFolders.bound(plugins, admitted.loadable());
         // A bind with no project told nobody it opened, so nobody is owed its close.
         serving = services != null;
+        if (OWED.get() != null) windows.later(PluginHost::reopenOwed);
     }
 
     /**
@@ -292,6 +300,15 @@ public final class PluginHost {
      */
     public static void guard(PluginGate checking) {
         gate = checking;
+    }
+
+    /**
+     * Makes every later rebind close the plugins' own windows before their loader closes, and reopen them on the new
+     * copies when the same project binds again ({@link PluginWindows}). Studio calls it once at start; the core has no
+     * window.
+     */
+    public static void windows(PluginWindows open) {
+        windows = open == null ? PluginWindows.NONE : open;
     }
 
     /**
@@ -403,6 +420,14 @@ public final class PluginHost {
             // and said so on stderr alone. Reported rather than printed for the reason `failures()` exists.
             failures = concat(failures, composed.rejected());
         }
+        // The plugins' windows first, while their classes still load: one left open ran them on the closed loader
+        // (2026-11-24, NoClassDefFoundError: GoalsView), and its close handlers are its plugin's own code.
+        // A bind before this one may still owe its windows: they are this one's to reopen now.
+        Owed unopened = OWED.getAndSet(null);
+        List<PluginWindows.Kept> kept = new ArrayList<>(unopened == null ? List.of() : unopened.kept());
+        kept.addAll(windows.closeAll());
+        Path was = servedDir;
+        servedDir = dirOf(opening);
         // Before anything is replaced, and before the outgoing loader is closed at the end of this method:
         // a plugin releasing a port or a nested display has to be able to run its own code to do it.
         if (serving) PluginCalls.closeOutgoing(plugins);
@@ -424,6 +449,30 @@ public final class PluginHost {
         pluginFiles = PluginFiles.holdersOf(bound);
         palette = new PluginPalette(bound);
         if (previous != null) previous.close();
+        // Reopened only on the project they were of: after a switch, a window of the old one has nothing to show.
+        // Asked once the bind is whole (bindAdmitted), so a reopened window reads this bind's folders and jars.
+        if (!kept.isEmpty() && was != null && was.equals(servedDir)) {
+            OWED.set(new Owed(List.copyOf(kept), bound, opening));
+        }
+    }
+
+    /** Windows a rebind closed and owes the set it bound, on the project it served. */
+    private record Owed(List<PluginWindows.Kept> kept, List<LoadedPlugin> bound, StudioServices services) {}
+
+    /** What the last rebind owes, until the UI thread reopens it or the next rebind takes it over. */
+    private static final AtomicReference<Owed> OWED = new AtomicReference<>();
+
+    /** Reopens what is owed, on the UI thread; a bind since has taken it over, and asks again itself. */
+    private static void reopenOwed() {
+        Owed owed = OWED.get();
+        if (owed == null || owed.bound() != plugins || !OWED.compareAndSet(owed, null)) return;
+        PluginCalls.reopen(owed.kept(), owed.bound(), owed.services());
+    }
+
+    /** {@code services}' project folder, absolute and normal, so two binds of one project compare equal. */
+    private static Path dirOf(StudioServices services) {
+        Path dir = services == null ? null : services.projectDir();
+        return dir == null ? null : dir.toAbsolutePath().normalize();
     }
 
     /**
