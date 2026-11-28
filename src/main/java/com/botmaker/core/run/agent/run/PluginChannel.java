@@ -6,6 +6,7 @@ package com.botmaker.core.run.agent.run;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.plugin.api.run.AskKind;
 import com.botmaker.plugin.api.run.RunChannel;
+import com.botmaker.plugin.api.run.RunStatus;
 import com.botmaker.runlog.api.Level;
 import com.botmaker.runlog.api.LogLine;
 
@@ -103,8 +104,8 @@ final class PluginChannel implements RunChannel {
     }
 
     @Override
-    public void waiting(String words) {
-        run.waiting(words);
+    public void status(RunStatus status) {
+        run.waiting(status != null && status.isWaiting() ? status.words() : "");
     }
 
     @Override
