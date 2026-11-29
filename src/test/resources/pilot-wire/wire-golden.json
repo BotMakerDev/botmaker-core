@@ -188,5 +188,27 @@
   },
   "ping": {
     "type": "ping"
+  },
+  "status.waiting": {
+    "type": "status",
+    "runId": "20261127-101500-a1b2",
+    "cards": [
+      {
+        "plugin": "com.github.BotMakerDev:botmaker-sdk",
+        "headline": "Tap 64 on your phone",
+        "done": 2,
+        "total": 5,
+        "facts": [{"name": "Account", "value": "player one"}],
+        "picture": {"data": "iVBORw==", "mime": "image/png", "caption": "the number"},
+        "waits": true
+      }
+    ],
+    "ask": {"id": 7, "kind": "choice", "prompt": "Which number did you tap?", "choices": ["12", "64", "87"]}
+  },
+  "status.cleared": {
+    "type": "status",
+    "runId": "20261127-101730-c3d4",
+    "cards": [],
+    "ask": null
   }
 }

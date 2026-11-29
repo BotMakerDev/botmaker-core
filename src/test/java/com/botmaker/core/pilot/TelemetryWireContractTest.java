@@ -3,16 +3,21 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PilotMessages.RunState;
+import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.plugin.api.TraceLine;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -20,6 +25,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -52,7 +58,7 @@ class TelemetryWireContractTest {
      * The corpus, byte for byte. Update this together with {@code GOLDEN_SHA256} in the pilot repo's
      * {@code wire.test.ts} — and with the copy of the file itself, which must stay byte-identical.
      */
-    private static final String GOLDEN_SHA256 = "082991fdd1cedc38faeb75d6ab14c17656e1f16e5fe6226264da5b91e66daeac";
+    private static final String GOLDEN_SHA256 = "5d018eeb882ab33826e3f34ad0f6f2c9d8b82488d6cb88642d0aad1ee5149bcf";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final JsonNode CORPUS = corpus();
@@ -148,6 +154,23 @@ class TelemetryWireContractTest {
     @Test
     void theHeartbeatSaysNothingButItself() {
         assertWire("ping", PilotMessages.pingJson());
+    }
+
+    @Test
+    void aRunsStatusCarriesEachPluginsCardItsFirstPictureAndItsOpenAsk(@TempDir Path registry) throws IOException {
+        String run = "20261127-101500-a1b2";
+        Files.write(registry.resolve(run + "~0a1b.png"), new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47});
+        StoredStatus waiting = new StoredStatus("Tap 64 on your phone", 2, 5,
+                List.of(new StoredStatus.Fact("Account", "player one")),
+                List.of(new StoredStatus.Shot(run + "~0a1b.png", "the number"),
+                        new StoredStatus.Shot(run + "~ffff.png", "only the first goes")), true, 1000);
+        Map<String, String> made = new PilotStatuses().messages(
+                List.of(new PilotRuns.Listed(run, "Farmer", 1)), run,
+                Map.of(run, Map.of("com.github.BotMakerDev:botmaker-sdk", waiting)), Optional.of(registry),
+                List.of(new CoreEvent.InputAsked(7, "choice", "Which number did you tap?", List.of("12", "64", "87"),
+                        3, "", "", null)));
+        assertWire("status.waiting", made.get(run));
+        assertWire("status.cleared", PilotMessages.statusJson("20261127-101730-c3d4", List.of(), null));
     }
 
     // --- The corpus itself ---

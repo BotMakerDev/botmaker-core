@@ -504,6 +504,10 @@ public final class PilotServer implements AutoCloseable {
             // mid-run opens on context, not blank.
             refreshRuns();
             tell(client);
+            // Each run's status as every other phone holds it: later ones come as they change.
+            synchronized (runsLock) {
+                statusSent.values().forEach(client.out::text);
+            }
         }
 
         @Override
@@ -672,6 +676,10 @@ public final class PilotServer implements AutoCloseable {
             client.overview = node.path("on").asBoolean(false);
             return;
         }
+        if (cmd == PilotCommand.ANSWER) {
+            answer(client, node);
+            return;
+        }
         String other = otherRunOf(client, cmd, named);
         if (other != null) {
             controlOther(client, cmd, other);
@@ -697,7 +705,7 @@ public final class PilotServer implements AutoCloseable {
             }
             case INPUT -> handleInput(client, session, node);
             case HELLO -> handleHello(client, node);
-            case SELECT, OVERVIEW -> { }   // answered above
+            case SELECT, OVERVIEW, ANSWER -> { }   // answered above
         }
     }
 
@@ -947,6 +955,12 @@ public final class PilotServer implements AutoCloseable {
     /** When the registry was last read, by {@link System#nanoTime}. Frame thread only. */
     private long runsReadAt = System.nanoTime();
     private static final int RUNS_SECONDS = 1;
+    /** Builds each run's {@code status} message. Under {@link #runsLock}. */
+    private final PilotStatuses statusMaker = new PilotStatuses();
+    /** Each run's last {@code status} message every phone was sent, by run id. Under {@link #runsLock}. */
+    private Map<String, String> statusSent = Map.of();
+    /** An answer longer than this is not a phone's typing. */
+    private static final int ANSWER_MAX = 500;
 
     private static boolean listed(Snapshot in, String id) {
         return in.live().stream().anyMatch(run -> run.id().equals(id));
@@ -1020,10 +1034,53 @@ public final class PilotServer implements AutoCloseable {
             String viewed = listing.viewed().filter(id -> live.stream().anyMatch(run -> run.id().equals(id)))
                     .orElse(null);
             Snapshot read = new Snapshot(live, viewed, runState.id(), Set.copyOf(listing.paused()));
-            if (read.equals(snapshot)) return;
-            snapshot = read;
-            clients.values().forEach(this::tell);
+            if (!read.equals(snapshot)) {
+                snapshot = read;
+                clients.values().forEach(this::tell);
+            }
+            refreshStatuses();
         }
+    }
+
+    /**
+     * Tells every phone each run's status that changed since the last time, and takes back the status of a run that
+     * ended or told none any more; read from what {@link #refreshRuns} last read of the registry.
+     */
+    private void refreshStatuses() {
+        synchronized (runsLock) {
+            Snapshot now = snapshot;
+            Map<String, String> made;
+            try {
+                made = statusMaker.messages(now.live(), now.viewed(), listing.statuses(), listing.pictures(),
+                        listing.asks());
+            } catch (RuntimeException broken) {
+                Diag.error("[Pilot] run statuses failed: " + broken);
+                return;
+            }
+            made.forEach((run, message) -> {
+                if (!message.equals(statusSent.get(run))) broadcastText(message);
+            });
+            for (String gone : statusSent.keySet()) {
+                if (!made.containsKey(gone)) broadcastText(PilotMessages.statusJson(gone, List.of(), null));
+            }
+            statusSent = made;
+        }
+    }
+
+    /** {@code client} answers ask {@code id}: taken once, whichever client answers first. */
+    private void answer(Client client, JsonNode node) {
+        JsonNode id = node.path("ask");
+        if (!id.canConvertToLong()) return;
+        String value = node.path("value").asText("");
+        if (value.length() > ANSWER_MAX) value = value.substring(0, ANSWER_MAX);
+        Optional<String> why;
+        try {
+            why = listing.answer(id.asLong(), value);
+        } catch (RuntimeException broken) {
+            why = Optional.of("The answer could not be sent.");
+        }
+        why.ifPresent(text -> notice(client, text));
+        refreshStatuses();
     }
 
     /**

@@ -19,7 +19,9 @@ per user.
   request one file's.
 - `event`: what the core tells every client. `CoreEvent` is sealed: `MethodsChanged` (the methods whose source or
   id changed, and the ids removed), `Diagnostics` (a run's check tells them), `RunState`, `RunOutput`, `RunLogged`, `RunTraced`, `RunFrame`, `RunProcess`, `RunsStarted` (what a start of several runs started, 2026-11-16), `DebugSession`,
-  `DebugPaused`, `DebugFollowed`, `SourcesChanged`, `InputAsked` (with its plugin's card), `RunStatus` (a plugin's
+  `DebugPaused`, `DebugFollowed`, `SourcesChanged`, `InputAsked` (with its plugin's card), `InputAnswered` (an ask
+  taken from any client, the Remote Pilot's phone too, so every other drops it; a second answer is refused,
+  2026-11-29), `RunStatus` (a plugin's
   status of a run, by run id, 2026-11-29; kept in the run registry's entry, pictures as files beside it, and shown as
   one desktop notice per waiting run by `server.WaitNotices`), `Status`, `LibrariesResolved`, `Refusal`, and
   `ToolCallStarted`/`ToolCallStep`/`ToolCallProgress`/`ToolCallEnded`, every MCP call and its device steps (shared's
@@ -152,7 +154,9 @@ per user.
   and `TargetCapture`, `PilotVideo` and `PilotInputService` work on it. A missing window or emulator is a
   `PilotRoute.Missing` with its reason, never the desktop: the pilot may be on a public link. The wire is the phone
   app's (`pilot-wire/wire-golden.json`, byte-identical in botmaker-pilot); a `telemetry.` message is the view's, and
-  the SDK keeps its own corpus of those. Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;
+  the SDK keeps its own corpus of those. Each run's cards and open ask go out as `status` (`PilotStatuses`, from the
+  registry's statuses and the project's open asks; the first picture inline, 512 KiB at most), and a phone's
+  `answer` goes through the same `Request.Answer` as Studio's (2026-11-29). Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;
   another process's run gets no picture, and stop, pause and resume are a signal to its pid), each run with a view is
   a `PilotStage`, and each phone picks its own. Nothing may cross from one run to another: `tell` sets the client's
   stage before queueing `runs`, a frame or packet is queued only while the client is still on the stage it was

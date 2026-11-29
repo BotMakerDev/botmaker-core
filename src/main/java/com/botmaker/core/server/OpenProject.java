@@ -83,6 +83,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -237,6 +238,12 @@ public final class OpenProject implements AutoCloseable {
             () -> RunRegistry.ofThisPc().live(), RunRegistry.ofThisPc().folder()).polling();
     /** The plugins whose status this project's run told, by run id: each is told none at the run's end. */
     private final Map<String, Set<String>> toldStatuses = new ConcurrentHashMap<>();
+    /**
+     * The run's questions open now, by id, which the Remote Pilot shows; and those answered, which no second answer
+     * reaches. Both guarded by {@link #openAsks}, cleared at the run's end.
+     */
+    private final Map<Long, CoreEvent.InputAsked> openAsks = new LinkedHashMap<>();
+    private final Set<Long> answeredAsks = new HashSet<>();
     /** The thread {@link #owner} runs on, so a write made on it is not queued behind itself. */
     private volatile Thread ownerThread;
     /** The batch open now and how many opened it, on the owner thread; null when none is ({@link Request.Batch}). */
@@ -404,8 +411,26 @@ public final class OpenProject implements AutoCloseable {
 
     /** The live runs of this PC, the open project's own named as the run the pilot holds a view for. */
     private PilotRuns registryRuns() {
-        return new RegistryRuns(RunRegistry.ofThisPc(), execution::runningBotPid, SideViews.ofThisCore()::of);
+        return new RegistryRuns(RunRegistry.ofThisPc(), execution::runningBotPid, SideViews.ofThisCore()::of,
+                new PilotRuns.Asks() {
+                    @Override
+                    public List<CoreEvent.InputAsked> open() {
+                        synchronized (openAsks) {
+                            return List.copyOf(openAsks.values());
+                        }
+                    }
+
+                    @Override
+                    public Optional<String> answer(long id, String value) {
+                        EditResult result = steer(new Request.Answer(0, id, value));
+                        return result instanceof EditResult.Refused refused ? Optional.of(refused.reason())
+                                : Optional.empty();
+                    }
+                });
     }
+
+    /** Why a second answer to one ask is refused. */
+    static final String ANSWERED_ELSEWHERE = "Answered elsewhere already.";
 
     /** The open project's run as the registry names it, for the views built when it starts; {@code null} until named. */
     private ViewedRun viewedRun() {
@@ -693,10 +718,19 @@ public final class OpenProject implements AutoCloseable {
         switch (request) {
             case Request.Stop stop -> execution.stopRunningProgram();
             case Request.Answer answer -> {
-                if (!execution.answer(answer.asked(), answer.value())
-                        && !debugger.answer(answer.asked(), answer.value())) {
-                    return new EditResult.Refused("No bot is waiting for that answer.");
+                // Once, whichever client answers first: the bar, the Runs window, a plugin's view or a phone.
+                synchronized (openAsks) {
+                    if (answeredAsks.contains(answer.asked())) {
+                        return new EditResult.Refused(ANSWERED_ELSEWHERE);
+                    }
+                    if (!execution.answer(answer.asked(), answer.value())
+                            && !debugger.answer(answer.asked(), answer.value())) {
+                        return new EditResult.Refused("No bot is waiting for that answer.");
+                    }
+                    answeredAsks.add(answer.asked());
+                    openAsks.remove(answer.asked());
                 }
+                tell(new CoreEvent.InputAnswered(answer.asked()));
             }
             case Request.Debugging debugging -> {
                 switch (debugging.step()) {
@@ -1222,6 +1256,15 @@ public final class OpenProject implements AutoCloseable {
                     notices.ended(told.getKey());
                 }
                 toldStatuses.clear();
+                synchronized (openAsks) {
+                    openAsks.clear();
+                    answeredAsks.clear();
+                }
+            }
+            case CoreEvent.InputAsked ask -> {
+                synchronized (openAsks) {
+                    openAsks.put(ask.id(), ask);
+                }
             }
             case CoreEvent.RunStatus status -> {
                 if (status.isNone()) {

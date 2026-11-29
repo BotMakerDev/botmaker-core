@@ -38,6 +38,7 @@ import java.util.OptionalInt;
         @JsonSubTypes.Type(value = CoreEvent.DebugFollowed.class, name = "debugFollowed"),
         @JsonSubTypes.Type(value = CoreEvent.SourcesChanged.class, name = "sourcesChanged"),
         @JsonSubTypes.Type(value = CoreEvent.InputAsked.class, name = "inputAsked"),
+        @JsonSubTypes.Type(value = CoreEvent.InputAnswered.class, name = "inputAnswered"),
         @JsonSubTypes.Type(value = CoreEvent.RunStatus.class, name = "runStatus"),
         @JsonSubTypes.Type(value = CoreEvent.Status.class, name = "status"),
         @JsonSubTypes.Type(value = CoreEvent.Opened.class, name = "opened"),
@@ -302,6 +303,13 @@ public sealed interface CoreEvent {
         public boolean carded() {
             return !card.headline().isEmpty();
         }
+    }
+
+    /**
+     * Ask {@code id} was answered, by whichever client answered first (Studio, the Remote Pilot's phone): every client
+     * drops it, so it is answered once (2026-11-29).
+     */
+    record InputAnswered(long id) implements CoreEvent {
     }
 
     /**

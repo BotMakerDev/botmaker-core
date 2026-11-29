@@ -3,15 +3,20 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.run.claims.StoredStatus;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -50,12 +55,44 @@ public final class RegistryRuns implements PilotRuns {
         this(registry, viewedPid, id -> Optional.empty());
     }
 
+    /** What the open project asks its user. */
+    private final Asks asks;
+    /** Each run's statuses at {@link #live}'s last read. */
+    private volatile Map<String, Map<String, StoredStatus>> statuses = Map.of();
+
     /** As above; {@code sideViews} gives the views of a run this core started beside the open bot. */
     public RegistryRuns(RunRegistry registry, Supplier<OptionalLong> viewedPid,
                         Function<String, Optional<RunViews>> sideViews) {
+        this(registry, viewedPid, sideViews, Asks.NONE);
+    }
+
+    /** As above; {@code asks} are the open project's questions, which a phone may answer. */
+    public RegistryRuns(RunRegistry registry, Supplier<OptionalLong> viewedPid,
+                        Function<String, Optional<RunViews>> sideViews, Asks asks) {
         this.registry = registry;
         this.viewedPid = viewedPid;
         this.sideViews = sideViews;
+        this.asks = asks;
+    }
+
+    @Override
+    public Map<String, Map<String, StoredStatus>> statuses() {
+        return statuses;
+    }
+
+    @Override
+    public Optional<Path> pictures() {
+        return Optional.of(registry.folder());
+    }
+
+    @Override
+    public List<CoreEvent.InputAsked> asks() {
+        return asks.open();
+    }
+
+    @Override
+    public Optional<String> answer(long id, String value) {
+        return asks.answer(id, value);
     }
 
     @Override
@@ -70,6 +107,9 @@ public final class RegistryRuns implements PilotRuns {
         live.forEach(run -> ids.add(run.runId()));
         paused.retainAll(ids);
         ownRuns.retainAll(ids);
+        Map<String, Map<String, StoredStatus>> read = new LinkedHashMap<>();
+        live.forEach(run -> read.put(run.runId(), Map.copyOf(run.statuses())));
+        statuses = Collections.unmodifiableMap(read);
         return live.stream()
                 .sorted(Comparator.comparingLong(LiveRun::startedMillis).thenComparing(LiveRun::runId))
                 .map(run -> new Listed(run.runId(), run.bot(), instanceOf(run), run.startedMillis()))

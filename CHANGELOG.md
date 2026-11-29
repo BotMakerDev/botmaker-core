@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The Remote Pilot's phone sees each run's cards and answers its ask** (2026-11-29): `PilotServer` sends a
+  `status` message per run when it changes (cards from the run registry, the first picture inline up to 512 KiB, the
+  open ask), an ended run's once empty, and every held one on connect; the phone's `answer` command goes through
+  `Request.Answer`. An ask is answered once across clients: the core tells `CoreEvent.InputAnswered(id)` to all,
+  and refuses a second answer with *Answered elsewhere already.*
+
 - **Each plugin's status of each run, kept and told** (2026-11-29, spec `2026-11-29-run-waits-on-you-design.md`,
   replacing the unreleased `RunWaiting` of 2026-11-28): a run's `Status` frame is told as
   `CoreEvent.RunStatus(runId, plugin, status)`, never relayed as bytes, and kept in the run's registry entry

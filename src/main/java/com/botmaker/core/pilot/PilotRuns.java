@@ -3,7 +3,12 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.run.claims.StoredStatus;
+
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -83,5 +88,56 @@ public interface PilotRuns {
     /** {@link #stop}, for resuming a run {@link #pause} paused. */
     default Optional<String> resume(String id) {
         return Optional.of("This run cannot be controlled from here.");
+    }
+
+    /**
+     * Each listed run's status per plugin coordinate, as {@link #live}'s last read of the registry held it (spec
+     * {@code 2026-11-29-run-waits-on-you-design.md}); its pictures are files of {@link #pictures}.
+     */
+    default Map<String, Map<String, StoredStatus>> statuses() {
+        return Map.of();
+    }
+
+    /** The folder a status's pictures are files of, when the list reads a registry. */
+    default Optional<Path> pictures() {
+        return Optional.empty();
+    }
+
+    /**
+     * The asks open now, which only the open project's own run asks; one with an empty {@code runId} is that run's,
+     * held in no registry.
+     */
+    default List<CoreEvent.InputAsked> asks() {
+        return List.of();
+    }
+
+    /**
+     * Answers ask {@code id} with {@code value}, as a phone typed it: once, whichever client answers first.
+     *
+     * @return why it was not taken, or empty when it was
+     */
+    default Optional<String> answer(long id, String value) {
+        return Optional.of("This run's questions are answered on the computer.");
+    }
+
+    /** What the open project asks its user and takes answers through; {@link #NONE} asks nothing. */
+    interface Asks {
+        Asks NONE = new Asks() {
+            @Override
+            public List<CoreEvent.InputAsked> open() {
+                return List.of();
+            }
+
+            @Override
+            public Optional<String> answer(long id, String value) {
+                return Optional.of("Nothing is asked now.");
+            }
+        };
+
+        /** The asks open now. */
+        List<CoreEvent.InputAsked> open();
+
+        /** {@link PilotRuns#answer}. */
+        Optional<String> answer(long id, String value);
     }
 }

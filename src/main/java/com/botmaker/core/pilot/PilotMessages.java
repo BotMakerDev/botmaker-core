@@ -12,8 +12,8 @@ import java.util.Base64;
 import java.util.List;
 
 /**
- * Every text message the core itself sends a pilot's phone — {@code state}, {@code video}, {@code trace},
- * {@code input}, {@code notice} and {@code ping} — as one record per shape, written by one {@link ObjectMapper}.
+ * Every text message the core itself sends a pilot's phone — {@code state}, {@code runs}, {@code thumb},
+ * {@code status}, {@code video}, {@code trace}, {@code input}, {@code notice} and {@code ping} — as one record per shape, written by one {@link ObjectMapper}.
  * What a plugin draws over the picture ({@code telemetry}) is its view's to write
  * ({@link com.botmaker.plugin.api.run.RunView#overlay}), so it has no record here.
  *
@@ -89,6 +89,33 @@ final class PilotMessages {
     record Thumb(String type, String runId, String jpeg) {}
 
     record Ping(String type) {}
+
+    /**
+     * How run {@code runId} goes and what it asks (spec {@code 2026-11-29-run-waits-on-you-design.md}): each plugin's
+     * card, and its open question, {@code null} when none. Sent to every phone when either changes; a run that ends is
+     * sent once with no cards and no ask, which takes it back. {@code runId} is "" for the open project's own run when
+     * the registry lists it nowhere.
+     */
+    record Status(String type, String runId, List<Card> cards, Ask ask) {}
+
+    /**
+     * One plugin's card: its coordinate, headline, progress ({@code total} 0 for none), facts, its first picture
+     * ({@code null} for none) and whether the run waits on its user, the card's amber state.
+     */
+    record Card(String plugin, String headline, int done, int total, List<Fact> facts, Picture picture,
+                boolean waits) {}
+
+    record Fact(String name, String value) {}
+
+    /** A picture's bytes in base64, {@code image/png} or {@code image/jpeg}, and its caption ("" for none). */
+    record Picture(String data, String mime, String caption) {}
+
+    /**
+     * An open question: its id, which the phone's {@code answer} names; its kind (as {@code CoreEvent.InputAsked}
+     * spells it: {@code text}, {@code number}, {@code whole}, {@code yes-no}, {@code choice}; any other is asked as
+     * text); its prompt and its choices.
+     */
+    record Ask(long id, String kind, String prompt, List<String> choices) {}
 
     /**
      * One trace line as a phone shows it: when (the bot's clock, ms), how serious ({@code TraceLine.Level}'s
@@ -171,6 +198,11 @@ final class PilotMessages {
 
     static String noticeJson(String text, String runId) {
         return write(new Notice("notice", text, runId));
+    }
+
+    /** The {@code status} message of run {@code runId}; no cards and a {@code null} ask take it back. */
+    static String statusJson(String runId, List<Card> cards, Ask ask) {
+        return write(new Status("status", runId, cards, ask));
     }
 
     /**

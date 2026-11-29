@@ -70,6 +70,7 @@ class CoreEventJsonTest {
                     new StoredStatus("Approve the sign-in on your phone: 64", 2, 5,
                             List.of(new StoredStatus.Fact("Account", "player one")), List.of(), true, 1000)),
             new CoreEvent.RunStatus("", "com.github.BotMakerDev:botmaker-sdk", CoreEvent.RunStatus.NONE),
+            new CoreEvent.InputAnswered(4),
             new CoreEvent.Status("Compiling..."),
             new CoreEvent.Opened(List.of("Restored 1 missing project file: pom.xml")),
             new CoreEvent.LibrariesResolved(List.of("/m2/sdk.jar"),

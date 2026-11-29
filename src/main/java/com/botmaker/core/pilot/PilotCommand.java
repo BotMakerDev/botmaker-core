@@ -46,7 +46,12 @@ public enum PilotCommand {
      * {@code thumb} of every listed run that has a picture, at most one a second each. A phone that never sends it is
      * sent none.
      */
-    OVERVIEW("overview");
+    OVERVIEW("overview"),
+    /**
+     * The client answering an open question of a {@code status} message: {@code {"cmd":"answer","ask":7,"value":"64"}}.
+     * Taken once, whichever client answers first; a later one is told why in a {@code notice}.
+     */
+    ANSWER("answer");
 
     private final String token;
 
