@@ -50,6 +50,8 @@ class RunAgentJarTest {
     private static final Path AGENT_SOURCES = Path.of("src/main/java/com/botmaker/core/run/agent");
     private static final List<String> INNER_NAMES = List.of("java.", "com.botmaker.runlog.", "com.botmaker.shared.ipc.",
             "com.fasterxml.jackson.", "com.botmaker.plugin.host.", "com.botmaker.plugin.api.",
+            // bot-api is the bot's own, loaded from its class path: the inner loader holds none of it.
+            "com.botmaker.bot.",
             "com.botmaker.core.run.agent.", "com.botmaker.core.run.claims.RunRegistry");
     /** The one class of the claims package in the inner jar. */
     private static final Path REGISTRY_SOURCE = Path.of("src/main/java/com/botmaker/core/run/claims/RunRegistry.java");

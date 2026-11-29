@@ -134,9 +134,11 @@ public final class AgentRun implements RunLines {
                 System.err.println("[BotMaker] this run keeps no log: " + e.getMessage());
             }
         }
-        AgentRun run = new AgentRun(plan.trace(), folder, botFolder, TelemetryClient.fromEnvironment(),
-                debugAtStart(), System.currentTimeMillis());
+        TelemetryClient client = TelemetryClient.fromEnvironment();
+        AgentRun run = new AgentRun(plan.trace(), folder, botFolder, client, debugAtStart(), System.currentTimeMillis());
         run.held = held;
+        // Only a run with a channel to BotMaker can call: the core runs every call.
+        if (client != null) RunCalls.serve(client);
         run.diag = DiagBridge.attach(run);
         BotPlugins.start(run);
         return run;

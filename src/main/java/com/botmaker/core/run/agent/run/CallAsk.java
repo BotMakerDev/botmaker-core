@@ -1,0 +1,179 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.run.agent.run;
+
+import com.botmaker.bot.calls.CallResult;
+import com.botmaker.bot.secrets.Secret;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.lang.reflect.Method;
+import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * A call of another bot as the caller's run asks the host for it (spec {@code 2026-11-29-bot-contract-design.md}
+ * §5.5): the bot, and each value of its parameters this run set, typed, never Java. The core reads the rest of the
+ * caller's values off its {@code params/} by the grammar. It crosses as the prompt of a {@code call} ask, and its
+ * answer is a {@link Answer}.
+ *
+ * @param bot    the called bot, {@code groupId:artifactId}
+ * @param values what this run set (or forgot) of that bot's parameters in its own copy
+ */
+public record CallAsk(String bot, List<Value> values) {
+
+    /** The ask kind a call goes as on the run's channel. */
+    public static final String KIND = "call";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    public CallAsk {
+        Objects.requireNonNull(bot, "bot");
+        values = values == null ? List.of() : List.copyOf(values);
+    }
+
+    /**
+     * One value a caller set, by its group's simple name and its method.
+     *
+     * @param type  {@link Type#id()}
+     * @param value the value in that type's words: a number's digits, a duration's ISO text, an enum's class and
+     *              constant ({@code java.time.DayOfWeek#MONDAY}), a secret's keyring name; empty for {@code starting}
+     */
+    public record Value(String group, String method, String type, String value) {
+
+        public Value {
+            Objects.requireNonNull(group, "group");
+            Objects.requireNonNull(method, "method");
+            Objects.requireNonNull(type, "type");
+            value = value == null ? "" : value;
+        }
+
+        /** {@code parameter}'s value {@code set} in its words, or empty for a type that does not cross. */
+        public static Optional<Value> of(Method parameter, Object set) {
+            String group = parameter.getDeclaringClass().getSimpleName();
+            String method = parameter.getName();
+            return Type.of(set).map(type -> new Value(group, method, type.id(), type.words(set)));
+        }
+
+        /** {@code parameter} back at its starting value. */
+        public static Value starting(Method parameter) {
+            return new Value(parameter.getDeclaringClass().getSimpleName(), parameter.getName(), Type.STARTING.id(),
+                    "");
+        }
+    }
+
+    /** What a value is, as it crosses. A closed set: anything else stays at the caller's file value. */
+    public enum Type {
+        STRING("string"), BOOLEAN("boolean"), CHAR("char"), INT("int"), LONG("long"), DOUBLE("double"),
+        FLOAT("float"), DURATION("duration"), ENUM("enum"), SECRET("secret"),
+        /** The caller forgot it: the called bot's starting value. */
+        STARTING("starting"),
+        /** A kind this build does not know: left out. */
+        UNKNOWN("");
+
+        private final String id;
+
+        Type(String id) {
+            this.id = id;
+        }
+
+        public String id() {
+            return id;
+        }
+
+        public static Type fromId(String id) {
+            for (Type type : values()) if (type.id.equals(id)) return type;
+            return UNKNOWN;
+        }
+
+        static Optional<Type> of(Object value) {
+            return Optional.ofNullable(switch (value) {
+                case String ignored -> STRING;
+                case Boolean ignored -> BOOLEAN;
+                case Character ignored -> CHAR;
+                case Integer ignored -> INT;
+                case Long ignored -> LONG;
+                case Double d when Double.isFinite(d) -> DOUBLE;
+                case Float f when Float.isFinite(f) -> FLOAT;
+                case Duration ignored -> DURATION;
+                // Only what both bots load: the called bot has none of the caller's classes.
+                case Enum<?> constant when constant.getDeclaringClass().getName().startsWith("java.")
+                        || constant.getDeclaringClass().getName().startsWith("com.botmaker.bot.") -> ENUM;
+                case Secret ignored -> SECRET;
+                case null, default -> null;
+            });
+        }
+
+        String words(Object value) {
+            return switch (this) {
+                case ENUM -> ((Enum<?>) value).getDeclaringClass().getName() + "#" + ((Enum<?>) value).name();
+                case SECRET -> ((Secret) value).name();
+                default -> String.valueOf(value);
+            };
+        }
+    }
+
+    /**
+     * How a call ended, the ask's answer.
+     *
+     * @param ending {@code done}, {@code failed} or {@code stopped}
+     * @param why    a failure's words; empty otherwise
+     */
+    public record Answer(String ending, String why) {
+
+        public Answer {
+            Objects.requireNonNull(ending, "ending");
+            why = why == null ? "" : why;
+        }
+
+        public static Answer of(CallResult result) {
+            return switch (result) {
+                case CallResult.Done ignored -> new Answer("done", "");
+                case CallResult.Failed failed -> new Answer("failed", failed.why());
+                case CallResult.Stopped ignored -> new Answer("stopped", "");
+            };
+        }
+
+        /** The result it says; one this build cannot read is a failure saying so. */
+        public CallResult result() {
+            return switch (ending) {
+                case "done" -> new CallResult.Done();
+                case "stopped" -> new CallResult.Stopped();
+                case "failed" -> new CallResult.Failed(why);
+                default -> new CallResult.Failed("the host answered the call with " + ending);
+            };
+        }
+
+        public String json() {
+            return write(this);
+        }
+
+        public static Answer read(String json) {
+            try {
+                return JSON.readValue(json, Answer.class);
+            } catch (JsonProcessingException e) {
+                return new Answer("failed", "the host's answer could not be read: " + e.getOriginalMessage());
+            }
+        }
+    }
+
+    public String json() {
+        return write(this);
+    }
+
+    /** The ask {@code json} carries. */
+    public static CallAsk read(String json) throws JsonProcessingException {
+        return JSON.readValue(json, CallAsk.class);
+    }
+
+    private static String write(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

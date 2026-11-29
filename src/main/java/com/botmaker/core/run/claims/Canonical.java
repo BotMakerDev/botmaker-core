@@ -153,6 +153,16 @@ public final class Canonical {
         return isLong ? value.longValueExact() + "L" : Integer.toString(value.intValueExact());
     }
 
+    /** {@code value} as a string literal, written as {@link #of} writes one: what a typed value crosses as. */
+    public static String string(String value) {
+        return quoted(value, '"');
+    }
+
+    /** {@code value} as a char literal. */
+    public static String character(char value) {
+        return quoted(String.valueOf(value), '\'');
+    }
+
     private static String quoted(String value, char quote) {
         StringBuilder out = new StringBuilder().append(quote);
         for (char c : value.toCharArray()) {

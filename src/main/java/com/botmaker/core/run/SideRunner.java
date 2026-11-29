@@ -4,6 +4,8 @@
 package com.botmaker.core.run;
 
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.run.agent.RunEnd;
+import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
@@ -23,17 +25,25 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 
 /**
@@ -136,6 +146,186 @@ public final class SideRunner implements SideRuns {
         return new Running(process);
     }
 
+    /** Where a called bot's jars come from: Maven's resolve, or a test's own. */
+    @FunctionalInterface
+    public interface Libraries {
+
+        /** Maven's resolve of the bot's pom. */
+        Libraries MAVEN = dir -> {
+            MavenService.Resolution resolved = MavenService.resolve(dir, ProgressReporter.NONE);
+            if (!resolved.problems().isEmpty()) {
+                throw new IOException("Its libraries did not resolve: " + resolved.problems().getFirst());
+            }
+            return resolved.jars();
+        };
+
+        List<String> jars(Path dir) throws IOException;
+    }
+
+    /**
+     * A called bot compiled for calls (spec {@code 2026-11-29-bot-contract-design.md} §5.5): its classes, a folder of
+     * their own below {@code target/botmaker-calls/}, named by what they were compiled from, and the class path to run
+     * them on. {@code target/classes} and the bot's {@code params/} are never touched: a folder open in Studio keeps
+     * its own compile and its runner's values.
+     */
+    public record CallBuild(ProjectConfig config, Path classes, List<String> classpath) {
+
+        public CallBuild {
+            classpath = List.copyOf(classpath);
+        }
+    }
+
+    /** Where calls are compiled to, below a bot's {@code target/}. */
+    static final String CALL_BUILDS = "botmaker-calls";
+    private static final String BUILT = "built";
+    private static final Map<Path, ReentrantLock> CALL_LOCKS = new ConcurrentHashMap<>();
+    /** How many call compiles ran in this JVM: what a test reads to see two calls compile once. */
+    static final AtomicInteger CALL_COMPILES = new AtomicInteger();
+    /** A build of a bot's calls nothing used for this long is removed at its next compile. */
+    private static final Duration CALL_BUILD_KEPT = Duration.ofDays(1);
+    /** Each build a live call runs on, and how many: never pruned, however old its last start. */
+    private static final Map<Path, Integer> CALL_BUILDS_IN_USE = new ConcurrentHashMap<>();
+
+    /**
+     * {@code bot} compiled for a call: its sources without its {@code params} package, with its whole
+     * {@code starting-params/} (the caller's values reach it by the agent, never by a file). Two calls of one folder
+     * compile once, one at a time.
+     *
+     * @throws IOException with {@code "The bot does not compile: <first error>"} when javac refuses it
+     */
+    public static CallBuild buildForCall(Path bot, Libraries libraries) throws IOException {
+        Path dir = bot.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(dir.resolve("pom.xml")) && UnpackedBots.at(dir).isEmpty()) {
+            throw new IOException("There is no bot in " + ProjectConfig.displayDirectory(dir) + ".");
+        }
+        ProjectConfig config = ProjectConfig.forDirectory(dir);
+        ReentrantLock lock = CALL_LOCKS.computeIfAbsent(dir, any -> new ReentrantLock());
+        lock.lock();
+        try {
+            List<String> jars = libraries.jars(dir);
+            List<String> sources = callSources(config);
+            if (sources.isEmpty()) throw new IOException("The bot has no sources.");
+            List<String> deps = new ArrayList<>(List.of(config.resourcesRoot().toString()));
+            deps.addAll(jars);
+            String stamped = config.javacExecutable() + ' ' + JavacRelease.args(config.projectPath()) + '\n'
+                    + stamp(sources, deps);
+            Path builds = config.compiledOutputPath().resolveSibling(CALL_BUILDS);
+            Path build = builds.resolve(hash(stamped));
+            Path classes = build.resolve("classes");
+            Path built = build.resolve(BUILT);
+            if (!Files.isRegularFile(built)) {
+                clear(build);
+                Files.createDirectories(classes);
+                javac(config, deps, classes, sources);
+                CALL_COMPILES.incrementAndGet();
+                Files.writeString(built, stamped);
+                prune(builds, build);
+            } else {
+                Files.setLastModifiedTime(built, FileTime.from(Instant.now()));
+            }
+            List<String> classpath = new ArrayList<>(List.of(classes.toString()));
+            classpath.addAll(deps);
+            return new CallBuild(config, classes, classpath);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Stopped while it compiled.");
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Starts {@code build} as a called run held as {@code held}: the agent rewrites each of {@code pooled} to return
+     * the caller's value, and the bot's end words go to {@code endWords} when its {@code main} throws. Its output is
+     * appended to the bot's {@link #OUTPUT}.
+     */
+    public static Process startCall(CallBuild build, HeldRun held, List<RunPlan.Pooled> pooled, Path endWords,
+                                    Map<String, String> environment) throws IOException {
+        ProjectConfig config = build.config();
+        List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
+        command.addAll(BotJvm.options(Map.of(RunEnd.PROPERTY, endWords.toString())));
+        command.addAll(BotJvm.callAgent(config, build.classes(), held, pooled));
+        command.addAll(List.of("-cp", String.join(File.pathSeparator, build.classpath()), config.entryClassName()));
+        ProcessBuilder builder = new ProcessBuilder(command).directory(config.projectPath().toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(config.compiledOutputPath().resolveSibling(OUTPUT)
+                        .toFile()));
+        Files.createDirectories(config.compiledOutputPath().getParent());
+        environment.forEach((name, value) -> {
+            if (name != null && !name.isBlank() && value != null) builder.environment().put(name, value);
+        });
+        Process process = builder.start();
+        held.movedTo(process.toHandle());
+        LIVE.add(process);
+        process.onExit().thenRun(() -> LIVE.remove(process));
+        keep(build.classes().getParent(), process.onExit());
+        return process;
+    }
+
+    /** Keeps {@code build} from {@link #prune} until {@code until} completes: a live call loads its classes lazily. */
+    static void keep(Path build, CompletableFuture<?> until) {
+        CALL_BUILDS_IN_USE.merge(build, 1, Integer::sum);
+        until.whenComplete((any, error) -> CALL_BUILDS_IN_USE.computeIfPresent(build,
+                (path, count) -> count > 1 ? count - 1 : null));
+    }
+
+    /** The bot's sources for a call: every source but its {@code params} package's, then its starting copies. */
+    static List<String> callSources(ProjectConfig config) {
+        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
+        List<String> out = new ArrayList<>();
+        for (String file : ClassPathManager.findJavaFiles(config.sourceRoot())) {
+            if (!Path.of(file).toAbsolutePath().normalize().startsWith(params)) out.add(file);
+        }
+        Path starting = config.projectPath().resolve(ParamsFitter.STARTING);
+        if (Files.isDirectory(starting)) out.addAll(ClassPathManager.findJavaFiles(starting));
+        return out;
+    }
+
+    private static void javac(ProjectConfig config, List<String> classpath, Path classes, List<String> sources)
+            throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of(config.javacExecutable(),
+                "-cp", String.join(File.pathSeparator, classpath),
+                "-d", classes.toString(), "-encoding", "UTF-8", "-nowarn"));
+        command.addAll(JavacRelease.args(config.projectPath()));
+        command.addAll(sources);
+        Process javac = new ProcessBuilder(command).directory(config.projectPath().toFile())
+                .redirectErrorStream(true).start();
+        String output = new String(javac.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (javac.waitFor() != 0) {
+            List<String> errors = TreeCompile.errorLines(output, config.projectPath());
+            throw new IOException("The bot does not compile: "
+                    + (errors.isEmpty() ? output.strip() : errors.getFirst()));
+        }
+    }
+
+    /**
+     * Removes each build of {@code builds} but {@code kept} that no call started on for {@link #CALL_BUILD_KEPT} and
+     * no live call runs on.
+     */
+    private static void prune(Path builds, Path kept) {
+        try (Stream<Path> each = Files.list(builds)) {
+            Instant before = Instant.now().minus(CALL_BUILD_KEPT);
+            for (Path build : each.filter(path -> !path.equals(kept) && !CALL_BUILDS_IN_USE.containsKey(path))
+                    .toList()) {
+                Path built = build.resolve(BUILT);
+                if (!Files.isRegularFile(built) || Files.getLastModifiedTime(built).toInstant().isBefore(before)) {
+                    clear(build);
+                }
+            }
+        } catch (IOException e) {
+            // an old build stays; the next compile tries again
+        }
+    }
+
+    private static String hash(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 12);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Through {@link CatalogCopies#live()}: the bot list's own copies, an official bot only. */
     @Override
     public Path catalogCopy(String repo) throws IOException {
@@ -175,19 +365,7 @@ public final class SideRunner implements SideRuns {
         // a class whose source is gone must not stay on the run's classpath
         clear(config.compiledOutputPath());
         Files.createDirectories(config.compiledOutputPath());
-        List<String> command = new ArrayList<>(List.of(config.javacExecutable(),
-                "-cp", String.join(File.pathSeparator, classpath),
-                "-d", config.compiledOutputPath().toString(), "-encoding", "UTF-8", "-nowarn"));
-        command.addAll(JavacRelease.args(config.projectPath()));
-        command.addAll(sources);
-        Process javac = new ProcessBuilder(command).directory(config.projectPath().toFile())
-                .redirectErrorStream(true).start();
-        String output = new String(javac.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (javac.waitFor() != 0) {
-            List<String> errors = TreeCompile.errorLines(output, config.projectPath());
-            throw new IOException("The bot does not compile: "
-                    + (errors.isEmpty() ? output.strip() : errors.getFirst()));
-        }
+        javac(config, classpath, config.compiledOutputPath(), sources);
         Files.writeString(stamp, stamped);
     }
 

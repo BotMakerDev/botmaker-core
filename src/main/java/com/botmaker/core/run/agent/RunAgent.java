@@ -48,6 +48,7 @@ public final class RunAgent {
     /** The agent's entry point: reads the plan Studio wrote, starts the run's host, and traces calls. */
     public static void premain(String planFile, Instrumentation instrumentation) {
         if (planFile == null || planFile.isBlank()) return;
+        RunEnd.install();
         RunPlan plan;
         try {
             plan = RunPlan.read(Path.of(planFile));

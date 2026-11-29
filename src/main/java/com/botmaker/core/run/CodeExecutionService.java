@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run;
 
+import com.botmaker.core.calls.CallRunner;
 import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.calls.ChainParams;
 import com.botmaker.core.event.CoreEvent;
@@ -903,7 +904,7 @@ public class CodeExecutionService {
      */
     private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held) {
         stopTelemetry();
-        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held);
+        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()));
     }
 
     private void stopTelemetry() {

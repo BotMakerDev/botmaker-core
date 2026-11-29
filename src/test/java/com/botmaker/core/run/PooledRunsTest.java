@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run;
 
+import com.botmaker.bot.pools.Claims;
 import com.botmaker.core.run.agent.RunAgent;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.TracePlan;
@@ -230,7 +231,8 @@ class PooledRunsTest {
                 new RunPlan(new TracePlan(Set.of(tests), Set.of(), Set.of()), Optional.of(dir.resolve(RunLog.FOLDER)),
                         jars.inner(), pooled, Optional.of(runId), Optional.of(registry.folder())).write(plan);
                 String classpath = String.join(File.pathSeparator, tests.toString(),
-                        location(StudioPlugin.class).toString(), location(Diag.class).toString(),
+                        location(StudioPlugin.class).toString(), location(Claims.class).toString(),
+                        location(Diag.class).toString(),
                         location(RunLog.class).toString());
                 List<String> command = new ArrayList<>(List.of(
                         Path.of(System.getProperty("java.home"), "bin", "java").toString(),

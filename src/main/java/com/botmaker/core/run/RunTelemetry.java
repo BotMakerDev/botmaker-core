@@ -9,6 +9,7 @@ import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryFrame;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.StoredStatus;
 
@@ -23,6 +24,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.OptionalInt;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -92,11 +94,21 @@ public final class RunTelemetry {
      */
     public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
                                         Optional<HeldRun> held) {
-        Relay relay = new Relay(held);
+        return start(events, listener, pb, held, CallHost.NONE);
+    }
+
+    /**
+     * {@link #start(Consumer, Listener, ProcessBuilder, Optional)} whose calls of another bot {@code calls} runs
+     * (2026-11-29): a {@link CallAsk#KIND} ask is answered by the call's end, never shown to a client.
+     */
+    public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
+                                        Optional<HeldRun> held, CallHost calls) {
+        Relay relay = new Relay(held, calls);
         try {
             String token = UUID.randomUUID().toString();
             TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, relay, frame),
                     null);
+            relay.server.set(server);
             pb.environment().put(IpcEnv.PORT, String.valueOf(server.port()));
             pb.environment().put(IpcEnv.TOKEN, token);
             return server;
@@ -120,6 +132,10 @@ public final class RunTelemetry {
         if (ask.isPresent()) {
             // A question is a client's to answer (it draws the dialog), so it is read here and never relayed.
             TelemetryEvent.Ask question = ask.get();
+            if (CallAsk.KIND.equals(question.kind())) {
+                relay.call(question, events);
+                return;
+            }
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
                     question.choices(), question.line(), relay.runId(), question.plugin(),
                     relay.card(question.plugin())));
@@ -141,10 +157,37 @@ public final class RunTelemetry {
      */
     static final class Relay {
         private final Optional<HeldRun> held;
+        private final CallHost calls;
         private final Map<String, StoredStatus> last = new ConcurrentHashMap<>();
+        /** The run's server, to answer a call on; set once it is bound. */
+        final AtomicReference<TelemetryServer> server = new AtomicReference<>();
 
         Relay(Optional<HeldRun> held) {
+            this(held, CallHost.NONE);
+        }
+
+        Relay(Optional<HeldRun> held, CallHost calls) {
             this.held = held;
+            this.calls = calls;
+        }
+
+        /**
+         * Runs the call {@code ask} carries on a thread of its own, the server's going on with the run's frames, and
+         * answers the run with its end. The call's card is this run's own status, kept and told like a plugin's.
+         */
+        void call(TelemetryEvent.Ask ask, Consumer<CoreEvent> events) {
+            Thread.ofVirtual().name("call-" + ask.id()).start(() -> {
+                CallAsk.Answer answer;
+                try {
+                    answer = calls.call(ask.prompt(), held, status -> events.accept(told(status)), events);
+                } catch (RuntimeException e) {
+                    answer = new CallAsk.Answer("failed", "BotMaker could not run the call: " + e.getMessage());
+                }
+                TelemetryServer to = server.get();
+                if (to == null || !to.reply(new TelemetryEvent.Answer(ask.id(), answer.json()))) {
+                    System.err.println("A call ended after its caller: " + answer.ending());
+                }
+            });
         }
 
         String runId() {

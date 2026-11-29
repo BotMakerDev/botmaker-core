@@ -38,9 +38,14 @@ public final class HeldRun implements AutoCloseable {
      * registry cannot be written, and the run then goes with its claims granted, as it did before every run was held.
      */
     public static Optional<HeldRun> open(RunRegistry registry, String bot) {
+        return open(registry, bot, "");
+    }
+
+    /** {@link #open(RunRegistry, String)} for a run the run {@code parent} called: its claims are lent to it. */
+    public static Optional<HeldRun> open(RunRegistry registry, String bot, String parent) {
         String runId = RunRegistry.newRunId();
         try {
-            registry.hold(LiveRun.ofThisProcess(runId, bot, List.of()));
+            registry.hold(LiveRun.calledBy(runId, bot, List.of(), List.of(), parent));
             return Optional.of(new HeldRun(registry, runId));
         } catch (UncheckedIOException | IllegalStateException e) {
             System.err.println("This run's claims are not checked against other runs: " + e.getMessage());

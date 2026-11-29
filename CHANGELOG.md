@@ -9,6 +9,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A bot calls another at run time** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 7): bot-api's
+  `Calls.bot(...).run()` in a run the core started goes to the core as a `call` ask (`run.agent.run.RunCalls`,
+  `CallAsk`), and `calls.CallRunner` runs the linked bot as its own process: compiled for calls into
+  `target/botmaker-calls/<hash>/` (`SideRunner.buildForCall`, one compile per folder at a time, its `params/` and
+  `target/classes` untouched), on the caller's values read off its `params/` by the grammar plus what its run set,
+  typed (a `Secret` by name). The call is live under its caller (`RunRegistry.LiveRun.parent`), lent what its callers
+  claim or hold, stopped when the caller's process ends, and shown on the caller's card as `waiting on <bot>`. Its end
+  is the call's: done, `Ending.fail`'s words or an exception's (`run.agent.RunEnd`), stopped, or a compile's first
+  error.
+
 - **A caller keeps the parameters of the bots it calls** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 6):
   before each compile `calls.ChainParams` copies each chain bot's `starting-params/bot/` `@Param` groups, from its
   folder in dev mode or its `.bmk`, into the caller's `starting-params/<group>/<artifact>/` under the caller's

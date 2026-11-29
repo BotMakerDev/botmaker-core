@@ -120,12 +120,31 @@ public final class BotJvm {
         }
     }
 
+    /**
+     * {@link #runAgent} for a call (spec {@code 2026-11-29-bot-contract-design.md} §5.5): the called bot's classes are
+     * {@code classes}, its own compile, not {@code target/classes}, and the agent rewrites each of its parameters
+     * {@code pooled} lists to return the caller's value. Held as {@code held}, it throws when the agent cannot be
+     * written: a call without it would run on the called bot's starting values.
+     */
+    public static List<String> callAgent(ProjectConfig config, Path classes, HeldRun held, List<RunPlan.Pooled> pooled)
+            throws IOException {
+        Path plan = held.forgetsAtEnd(runPlan(config, held.runId()));
+        return agent(config, null, classes, plan, pooled, false, Optional.of(held.runId()),
+                Optional.of(held.registry()), Optional.empty());
+    }
+
     private static List<String> agent(ProjectConfig config, StudioProjectSettings settings, Path plan,
+                                      List<RunPlan.Pooled> pooled, boolean several, Optional<String> runId,
+                                      Optional<Path> registry, Optional<Path> hostValues) throws IOException {
+        return agent(config, settings, config.compiledOutputPath(), plan, pooled, several, runId, registry, hostValues);
+    }
+
+    private static List<String> agent(ProjectConfig config, StudioProjectSettings settings, Path classes, Path plan,
                                       List<RunPlan.Pooled> pooled, boolean several, Optional<String> runId,
                                       Optional<Path> registry, Optional<Path> hostValues) throws IOException {
         List<String> offered = PluginHost.menuFacades().stream().map(f -> f.type().getName()).toList();
         RunAgentJar.Jars jars = RunAgentJar.jars();
-        TracePlan trace = new TracePlan(Set.of(config.compiledOutputPath()), Set.copyOf(offered),
+        TracePlan trace = new TracePlan(Set.of(classes), Set.copyOf(offered),
                 settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()));
         new RunPlan(trace, Optional.of(config.projectPath().resolve(RunLog.FOLDER)), jars.inner(), pooled, runId,
                 registry, hostValues, several).write(plan);
