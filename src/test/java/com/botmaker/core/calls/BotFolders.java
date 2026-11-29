@@ -8,7 +8,9 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -33,6 +35,12 @@ final class BotFolders {
     /** {@code m2/<g>/<a>/<v>/<a>-<v>.bmk} holding that pom and main. */
     static Path bmk(Path root, String groupId, String name, String version, String pkg, String... links)
             throws IOException {
+        return bmk(root, groupId, name, version, pkg, Map.of(), links);
+    }
+
+    /** {@code m2/<g>/<a>/<v>/<a>-<v>.bmk} holding that pom and main, and each of {@code files} by its entry name. */
+    static Path bmk(Path root, String groupId, String name, String version, String pkg, Map<String, String> files,
+                    String... links) throws IOException {
         Path file = root.resolve("m2").resolve(groupId.replace('.', '/')).resolve(name).resolve(version)
                 .resolve(name + "-" + version + ".bmk");
         Files.createDirectories(file.getParent());
@@ -41,6 +49,10 @@ final class BotFolders {
             zip.write(pom(groupId, name, links).getBytes(StandardCharsets.UTF_8));
             zip.putNextEntry(new ZipEntry("src/main/java/com/" + pkg + "/Main.java"));
             zip.write(main(pkg).getBytes(StandardCharsets.UTF_8));
+            for (Map.Entry<String, String> each : new TreeMap<>(files).entrySet()) {
+                zip.putNextEntry(new ZipEntry(each.getKey()));
+                zip.write(each.getValue().getBytes(StandardCharsets.UTF_8));
+            }
         }
         return file;
     }

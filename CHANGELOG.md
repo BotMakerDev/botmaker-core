@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Updating a called bot** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 9, spec §5.6):
+  `calls.ChainUpdate.plan` lists what moving a link to another version does to the caller's copy of its parameters
+  (`Added`; `Carried` by the called bot's own `@Migrate` rule, which the copy now keeps; `Gone` with its candidates),
+  and `apply` moves the pin and keeps each answer in the copy's `.called-bot`: *becomes* writes the caller's rename
+  rule, which wins over the bot's, *drop* lets it go with its value, and left unanswered the method stays while the
+  caller's code names it (a method reference or a call on its class), noted *no longer used by <bot> <version>*. Each
+  pre-compile fit applies them again. No cli command yet: the cli cannot reach the core.
 - **A plugin calls a bot** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 8): `calls.HostCalls` serves the
   contract's `StudioServices.calls()` (installed by `CoreMain` and Studio, `HostServices.serveCalls`). Only a bot the
   calling plugin's jar pom links (`CalledBots.pluginLinks`); a `-SNAPSHOT` link runs its folder. The values are checked

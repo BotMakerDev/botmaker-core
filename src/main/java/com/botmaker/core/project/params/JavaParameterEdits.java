@@ -35,8 +35,6 @@ import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.NormalAnnotation;
 import org.eclipse.jdt.core.dom.ReturnStatement;
-import org.eclipse.jdt.core.dom.SingleMemberAnnotation;
-import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.TypeLiteral;
@@ -381,45 +379,12 @@ public final class JavaParameterEdits {
                 rewrite.set(returned.getExpression(), MethodInvocation.NAME_PROPERTY, ast.newSimpleName(now), null);
             }
         }
-        members.insertLast(renameRule(ast, group, from, to, parameter.getReturnType2()), null);
+        members.insertLast(ParamsFitter.renameRule(ast, group, from, to, parameter.getReturnType2()), null);
         String renamed = SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
         CompilationUnit reparsed = BotParser.syntax(renamed);
         ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
         addImports(reparsed, importing, List.of(Migrate.class.getCanonicalName()));
         return AstRewriteHelper.applyRewrite(importing, renamed);
-    }
-
-    /** {@code @Migrate(Group.class) static <type> from(@Migrate.Self Group self) { return self.to(); }} */
-    @SuppressWarnings("unchecked")
-    private static MethodDeclaration renameRule(AST ast, String group, String from, String to,
-                                                org.eclipse.jdt.core.dom.Type type) {
-        String migrate = Migrate.class.getSimpleName();
-        SingleMemberAnnotation mark = ast.newSingleMemberAnnotation();
-        mark.setTypeName(ast.newSimpleName(migrate));
-        TypeLiteral owner = ast.newTypeLiteral();
-        owner.setType(ast.newSimpleType(ast.newSimpleName(group)));
-        mark.setValue(owner);
-        MarkerAnnotation selfMark = ast.newMarkerAnnotation();
-        selfMark.setTypeName(ast.newName(migrate + "." + Migrate.Self.class.getSimpleName()));
-        SingleVariableDeclaration self = ast.newSingleVariableDeclaration();
-        self.modifiers().add(selfMark);
-        self.setType(ast.newSimpleType(ast.newSimpleName(group)));
-        self.setName(ast.newSimpleName("self"));
-        MethodInvocation call = ast.newMethodInvocation();
-        call.setExpression(ast.newSimpleName("self"));
-        call.setName(ast.newSimpleName(to));
-        ReturnStatement returned = ast.newReturnStatement();
-        returned.setExpression(call);
-        Block body = ast.newBlock();
-        body.statements().add(returned);
-        MethodDeclaration rule = ast.newMethodDeclaration();
-        rule.modifiers().add(mark);
-        rule.modifiers().add(ast.newModifier(Modifier.ModifierKeyword.STATIC_KEYWORD));
-        rule.setReturnType2((org.eclipse.jdt.core.dom.Type) JavaLevel.copy(ast, type));
-        rule.setName(ast.newSimpleName(from));
-        rule.parameters().add(self);
-        rule.setBody(body);
-        return rule;
     }
 
     /** Whether the group {@code group} in {@code source} has the parameter {@code name}; a rule of that name is none. */

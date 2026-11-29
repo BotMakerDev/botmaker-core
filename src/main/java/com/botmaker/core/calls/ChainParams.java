@@ -12,19 +12,26 @@ import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.PluginState;
+import com.botmaker.plugin.api.meta.Migrate;
+import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Annotation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.ExpressionMethodReference;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.NameQualifiedType;
 import org.eclipse.jdt.core.dom.PackageDeclaration;
+import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SimpleType;
 import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
+import org.eclipse.jdt.core.dom.TypeMethodReference;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
+import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
 import javax.lang.model.SourceVersion;
 
@@ -57,6 +64,9 @@ import java.util.zip.ZipFile;
  * out, a parameter so left with a {@link CopyNote}. Each copied folder holds a {@link #MARK} file, its bot's coordinate
  * and those notes, which is how a folder of a bot that left the chain is told from a plugin's and removed, the
  * {@code params/} copy backed up first. A bot of the chain that is not found keeps the folder it had.
+ *
+ * <p>The bot's own {@code @Migrate} rename rules cross, so a rename keeps the caller's value; the mark also keeps the
+ * caller's {@link Decision}s of an update ({@link ChainUpdate}), applied again at each fit.
  */
 public final class ChainParams {
 
@@ -71,9 +81,60 @@ public final class ChainParams {
 
     private static final String BOT_GROUPS = ParamsFitter.STARTING + "/bot/";
     private static final String BACKUPS = ".botmaker/values-removed";
+    private static final String MIGRATE = Migrate.class.getName();
+    private static final String SOURCES = "src/main/java";
+    private static final String DECISION = ">";
 
     /** A parameter of {@code bot} ({@code Group.method}) the caller's copy lacks, and why. */
     public record CopyNote(CalledBot bot, String parameter, String why) {}
+
+    /**
+     * What the caller decided, at an update, of a parameter its bot no longer has ({@code Group.method}), kept in the
+     * copy's {@link #MARK} so each fit applies it again (spec §5.6): {@link Decided#BECOMES} writes the caller's rename
+     * rule to {@code value}, a parameter of the same group, which wins over the bot's own; {@link Decided#KEPT} keeps the
+     * method while the caller's code names it, {@code value} its note.
+     */
+    record Decision(Decided kind, String parameter, String value) {
+
+        enum Decided {
+            BECOMES("becomes"), KEPT("kept"), UNKNOWN("unknown");
+
+            private final String id;
+
+            Decided(String id) {
+                this.id = id;
+            }
+
+            String id() {
+                return id;
+            }
+
+            static Decided fromId(String id) {
+                for (Decided each : values()) if (each.id.equals(id)) return each;
+                return UNKNOWN;
+            }
+        }
+
+        String group() {
+            return parameter.substring(0, parameter.indexOf('.'));
+        }
+
+        String method() {
+            return parameter.substring(parameter.indexOf('.') + 1);
+        }
+
+        private String line() {
+            return DECISION + kind.id() + '\t' + parameter + '\t' + value;
+        }
+
+        private static Optional<Decision> read(String line) {
+            if (!line.startsWith(DECISION)) return Optional.empty();
+            String[] parts = line.substring(DECISION.length()).split("\t", 3);
+            if (parts.length != 3 || parts[1].indexOf('.') <= 0) return Optional.empty();
+            Decided kind = Decided.fromId(parts[0]);
+            return kind == Decided.UNKNOWN ? Optional.empty() : Optional.of(new Decision(kind, parts[1], parts[2]));
+        }
+    }
 
     /** What a fit changed, each file relative to the project, and every note of the chain's copies. */
     public record Fitted(List<Path> changed, List<CopyNote> notes) {
@@ -115,12 +176,35 @@ public final class ChainParams {
             List<CopyNote> mine = new ArrayList<>();
             groupsOf(linked.source()).forEach((name, source) ->
                     copy(level, source, pkg, linked.bot(), mine).ifPresent(text -> wanted.put(name, text)));
+            Path target = startingRoot.resolve(folder);
+            List<Decision> decided = new ArrayList<>();
+            for (Decision decision : decisionsIn(target)) {
+                String file = decision.group() + ".java";
+                Path had = target.resolve(file);
+                if (!wanted.containsKey(file) || !Files.isRegularFile(had)) continue;
+                Optional<String> applied = switch (decision.kind()) {
+                    case BECOMES -> withRule(level, wanted.get(file), Files.readString(had), decision);
+                    case KEPT -> namedBy(level, project.resolve(SOURCES), paramsRoot, pkg + "." + decision.group(),
+                            decision.method())
+                            ? withKept(level, wanted.get(file), Files.readString(had), decision) : Optional.empty();
+                    case UNKNOWN -> Optional.empty();
+                };
+                if (applied.isEmpty()) {
+                    // a rename rule stays the caller's for good, as a committed one does; a kept method goes with its use
+                    if (decision.kind() == Decision.Decided.BECOMES) decided.add(decision);
+                    continue;
+                }
+                wanted.put(file, applied.get());
+                decided.add(decision);
+                if (decision.kind() == Decision.Decided.KEPT) {
+                    mine.add(new CopyNote(linked.bot(), decision.parameter(), decision.value()));
+                }
+            }
             if (wanted.isEmpty() && mine.isEmpty()) {
                 kept.remove(folder);
                 continue;
             }
             notes.addAll(mine);
-            Path target = startingRoot.resolve(folder);
             Files.createDirectories(target);
             for (Map.Entry<String, String> file : wanted.entrySet()) {
                 changed.addAll(writeIfDiffers(project, target.resolve(file.getKey()), file.getValue()));
@@ -130,7 +214,7 @@ public final class ChainParams {
                 Files.delete(old);
                 changed.add(project.relativize(old));
             }
-            changed.addAll(writeIfDiffers(project, target.resolve(MARK), markOf(linked.bot(), mine)));
+            changed.addAll(writeIfDiffers(project, target.resolve(MARK), markOf(linked.bot(), mine, decided)));
         }
         for (Path folder : whole ? markedFolders(startingRoot) : List.<Path>of()) {
             if (!kept.contains(folder)) changed.addAll(drop(project, paramsRoot, folder));
@@ -190,11 +274,14 @@ public final class ChainParams {
         List<ImportDeclaration> imports = new ArrayList<>();
         for (Object each : unit.imports()) {
             ImportDeclaration imp = (ImportDeclaration) each;
-            if (crosses(imp.getName().getFullyQualifiedName())) imports.add(imp);
+            String name = imp.getName().getFullyQualifiedName();
+            if (crosses(name) || name.equals(MIGRATE)) imports.add(imp);
             else rewrite.remove(imp, null);
         }
         for (MethodDeclaration method : group.getMethods()) {
             if (namesOnlyCrossing(method, imports)) continue;
+            // the bot's own rename rule, which carries the caller's value across its rename (spec §5.6)
+            if (ParamsFitter.renameTarget(method).isPresent() && returnCrosses(method, imports)) continue;
             rewrite.remove(method, null);
             if (ParamsFitter.isParameter(method)) {
                 notes.add(new CopyNote(bot, group.getName().getIdentifier() + "." + method.getName().getIdentifier(),
@@ -209,10 +296,15 @@ public final class ChainParams {
         return qualified.startsWith("java.") || qualified.startsWith("com.botmaker.bot.");
     }
 
-    /** Whether every type {@code method}'s signature and annotations name crosses, by {@code imports}. */
-    private static boolean namesOnlyCrossing(MethodDeclaration method, List<ImportDeclaration> imports) {
+    /** Whether every type {@code method}'s return type names crosses, by {@code imports}. */
+    private static boolean returnCrosses(MethodDeclaration method, List<ImportDeclaration> imports) {
         List<Name> names = new ArrayList<>();
-        ASTVisitor collect = new ASTVisitor() {
+        method.getReturnType2().accept(typeNames(names));
+        return names.stream().allMatch(name -> resolvesCrossing(name.getFullyQualifiedName(), imports));
+    }
+
+    private static ASTVisitor typeNames(List<Name> names) {
+        return new ASTVisitor() {
             @Override
             public boolean visit(SimpleType node) {
                 names.add(node.getName());
@@ -225,6 +317,12 @@ public final class ChainParams {
                 return true;
             }
         };
+    }
+
+    /** Whether every type {@code method}'s signature and annotations name crosses, by {@code imports}. */
+    private static boolean namesOnlyCrossing(MethodDeclaration method, List<ImportDeclaration> imports) {
+        List<Name> names = new ArrayList<>();
+        ASTVisitor collect = typeNames(names);
         if (method.getReturnType2() != null) method.getReturnType2().accept(collect);
         for (Object each : method.parameters()) ((SingleVariableDeclaration) each).getType().accept(collect);
         for (Object each : method.modifiers()) {
@@ -289,9 +387,10 @@ public final class ChainParams {
         }
     }
 
-    private static String markOf(CalledBot bot, List<CopyNote> notes) {
+    private static String markOf(CalledBot bot, List<CopyNote> notes, List<Decision> decisions) {
         StringBuilder out = new StringBuilder(bot.coordinate()).append('\n');
         for (CopyNote note : notes) out.append(note.parameter()).append('\t').append(note.why()).append('\n');
+        for (Decision decision : decisions) out.append(decision.line()).append('\n');
         return out.toString();
     }
 
@@ -304,9 +403,192 @@ public final class ChainParams {
         List<CopyNote> out = new ArrayList<>();
         for (String line : lines.subList(1, lines.size())) {
             int tab = line.indexOf('\t');
-            if (tab > 0) out.add(new CopyNote(bot, line.substring(0, tab), line.substring(tab + 1)));
+            if (tab > 0 && !line.startsWith(DECISION)) {
+                out.add(new CopyNote(bot, line.substring(0, tab), line.substring(tab + 1)));
+            }
         }
         return out;
+    }
+
+    /** The decisions {@code folder}'s {@link #MARK} keeps. */
+    private static List<Decision> decisionsIn(Path folder) throws IOException {
+        Path mark = folder.resolve(MARK);
+        if (!Files.isRegularFile(mark)) return List.of();
+        List<String> lines = Files.readAllLines(mark);
+        return lines.stream().skip(1).map(Decision::read).flatMap(Optional::stream).toList();
+    }
+
+    /** Whether {@code project}'s {@code starting-params/} holds a copy of {@code bot}'s, marked as its own. */
+    static boolean holdsCopy(Path project, CalledBot bot) throws IOException {
+        Path mark = project.resolve(ParamsFitter.STARTING).resolve(folderOf(bot)).resolve(MARK);
+        if (!Files.isRegularFile(mark)) return false;
+        List<String> lines = Files.readAllLines(mark);
+        return !lines.isEmpty() && lines.getFirst().trim().equals(bot.coordinate());
+    }
+
+    /**
+     * Keeps {@code decisions} in the copy of {@code bot} in {@code project}, each in place of any earlier one on its
+     * parameter, and forgets the earlier ones on {@code forgotten}; the next fit applies them. False when the project
+     * holds no copy of {@code bot}.
+     */
+    static boolean decide(Path project, CalledBot bot, List<Decision> decisions, Set<String> forgotten)
+            throws IOException {
+        if (!holdsCopy(project, bot)) return false;
+        Path mark = project.resolve(ParamsFitter.STARTING).resolve(folderOf(bot)).resolve(MARK);
+        List<String> lines = Files.readAllLines(mark);
+        Set<String> replaced = new HashSet<>(forgotten);
+        decisions.forEach(decision -> replaced.add(decision.parameter()));
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) {
+            Optional<Decision> had = Decision.read(line);
+            if (had.isEmpty() || !replaced.contains(had.get().parameter())) out.append(line).append('\n');
+        }
+        for (Decision decision : decisions) out.append(decision.line()).append('\n');
+        Files.writeString(mark, out.toString());
+        return true;
+    }
+
+    /**
+     * {@code text}, a group as its bot now gives it, with the caller's rule that {@code decision}'s parameter became
+     * its value, at the type {@code had} (the caller's copy before) gave it, in place of any rule of the bot's on that
+     * name. Empty when the group lacks the new parameter, still has the old, or {@code had} lacks the old name.
+     */
+    private static Optional<String> withRule(JavaLevel level, String text, String had, Decision decision) {
+        CompilationUnit unit = SourceParser.parse(level, text);
+        TypeDeclaration group = groupNamed(unit, decision.group());
+        String to = decision.value().substring(decision.value().indexOf('.') + 1);
+        CompilationUnit before = SourceParser.parse(level, had);
+        Optional<MethodDeclaration> old = methodNamed(groupNamed(before, decision.group()), decision.method());
+        if (group == null || old.isEmpty() || parameterNamed(group, to).isEmpty()
+                || parameterNamed(group, decision.method()).isPresent()) {
+            return Optional.empty();
+        }
+        AST ast = unit.getAST();
+        ASTRewrite rewrite = ASTRewrite.create(ast);
+        ListRewrite body = rewrite.getListRewrite(group, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
+        for (MethodDeclaration each : group.getMethods()) {
+            if (each.getName().getIdentifier().equals(decision.method())) body.remove(each, null);
+        }
+        body.insertLast(ParamsFitter.renameRule(ast, decision.group(), decision.method(), to,
+                old.get().getReturnType2()), null);
+        addImports(rewrite, unit, before, true);
+        return Optional.of(AstRewriteHelper.applyRewrite(rewrite, text));
+    }
+
+    /**
+     * {@code text}, a group as its bot now gives it, with {@code decision}'s parameter copied back from {@code had},
+     * the caller's copy before, value and all. Empty when the group has a method of that name or {@code had} lacks the
+     * parameter.
+     */
+    private static Optional<String> withKept(JavaLevel level, String text, String had, Decision decision) {
+        CompilationUnit unit = SourceParser.parse(level, text);
+        TypeDeclaration group = groupNamed(unit, decision.group());
+        CompilationUnit before = SourceParser.parse(level, had);
+        Optional<MethodDeclaration> old = parameterNamed(groupNamed(before, decision.group()), decision.method());
+        if (group == null || old.isEmpty() || methodNamed(group, decision.method()).isPresent()) return Optional.empty();
+        AST ast = unit.getAST();
+        ASTRewrite rewrite = ASTRewrite.create(ast);
+        rewrite.getListRewrite(group, TypeDeclaration.BODY_DECLARATIONS_PROPERTY)
+                .insertLast(JavaLevel.copy(ast, old.get()), null);
+        addImports(rewrite, unit, before, false);
+        return Optional.of(AstRewriteHelper.applyRewrite(rewrite, text));
+    }
+
+    /** Adds to {@code unit} each single-type import of {@code before} that crosses and it lacks, and the rule's own. */
+    private static void addImports(ASTRewrite rewrite, CompilationUnit unit, CompilationUnit before, boolean rule) {
+        Set<String> has = new HashSet<>();
+        for (Object each : unit.imports()) has.add(((ImportDeclaration) each).getName().getFullyQualifiedName());
+        ListRewrite imports = rewrite.getListRewrite(unit, CompilationUnit.IMPORTS_PROPERTY);
+        AST ast = unit.getAST();
+        for (Object each : before.imports()) {
+            ImportDeclaration imp = (ImportDeclaration) each;
+            String name = imp.getName().getFullyQualifiedName();
+            if (imp.isStatic() || imp.isOnDemand() || !crosses(name) || !has.add(name)) continue;
+            imports.insertLast(JavaLevel.copy(ast, imp), null);
+        }
+        if (rule && has.add(MIGRATE)) {
+            ImportDeclaration migrate = ast.newImportDeclaration();
+            migrate.setName(ast.newName(MIGRATE));
+            imports.insertLast(migrate, null);
+        }
+    }
+
+    private static TypeDeclaration groupNamed(CompilationUnit unit, String name) {
+        for (Object each : unit.types()) {
+            if (each instanceof TypeDeclaration type && type.getName().getIdentifier().equals(name)) return type;
+        }
+        return null;
+    }
+
+    private static Optional<MethodDeclaration> methodNamed(TypeDeclaration group, String name) {
+        if (group == null) return Optional.empty();
+        return Stream.of(group.getMethods()).filter(m -> m.getName().getIdentifier().equals(name)).findFirst();
+    }
+
+    private static Optional<MethodDeclaration> parameterNamed(TypeDeclaration group, String name) {
+        return methodNamed(group, name).filter(ParamsFitter::isParameter);
+    }
+
+    /**
+     * Whether a source under {@code sources}, outside {@code paramsRoot}, names {@code method} of the class
+     * {@code qualified}: by a method reference or a call on that class, imported or written in full.
+     */
+    private static boolean namedBy(JavaLevel level, Path sources, Path paramsRoot, String qualified, String method)
+            throws IOException {
+        if (!Files.isDirectory(sources)) return false;
+        String simple = qualified.substring(qualified.lastIndexOf('.') + 1);
+        String pkg = qualified.substring(0, qualified.lastIndexOf('.'));
+        Path params = paramsRoot.toAbsolutePath().normalize();
+        List<Path> files;
+        try (Stream<Path> walk = Files.walk(sources)) {
+            files = walk.filter(f -> Files.isRegularFile(f) && f.toString().endsWith(".java"))
+                    .filter(f -> !f.toAbsolutePath().normalize().startsWith(params)).sorted().toList();
+        }
+        for (Path file : files) {
+            CompilationUnit unit = SourceParser.parse(level, Files.readString(file));
+            boolean imported = false;
+            for (Object each : unit.imports()) {
+                ImportDeclaration imp = (ImportDeclaration) each;
+                String name = imp.getName().getFullyQualifiedName();
+                if (!imp.isStatic() && (imp.isOnDemand() ? name.equals(pkg) : name.equals(qualified))) imported = true;
+            }
+            boolean simpleNames = imported;
+            boolean[] found = {false};
+            unit.accept(new ASTVisitor() {
+                private boolean onTheClass(Name receiver, SimpleName name) {
+                    if (!name.getIdentifier().equals(method) || receiver == null) return false;
+                    return receiver.isSimpleName()
+                            ? simpleNames && ((SimpleName) receiver).getIdentifier().equals(simple)
+                            : receiver.getFullyQualifiedName().equals(qualified);
+                }
+
+                @Override
+                public boolean visit(ExpressionMethodReference node) {
+                    if (node.getExpression() instanceof Name receiver && onTheClass(receiver, node.getName())) {
+                        found[0] = true;
+                    }
+                    return !found[0];
+                }
+
+                @Override
+                public boolean visit(TypeMethodReference node) {
+                    if (node.getType() instanceof SimpleType type && onTheClass(type.getName(), node.getName())) {
+                        found[0] = true;
+                    }
+                    return !found[0];
+                }
+
+                @Override
+                public boolean visit(MethodInvocation node) {
+                    if (node.getExpression() instanceof Name receiver && onTheClass(receiver, node.getName())) {
+                        found[0] = true;
+                    }
+                    return !found[0];
+                }
+            });
+            if (found[0]) return true;
+        }
+        return false;
     }
 
     /** The folders of {@code startingRoot}, {@code <group>/<artifact>}, that hold a {@link #MARK}. */
