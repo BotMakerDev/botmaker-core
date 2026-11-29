@@ -18,6 +18,7 @@ import javax.tools.ToolProvider;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.function.Supplier;
@@ -92,6 +93,33 @@ class PluginHostInstancesTest {
         assertTrue(first.plugins().isEmpty());
         assertEquals(List.of("beta"), artifacts(second.plugins()));
         assertTrue(second.classLoader() != PluginHost.class.getClassLoader(), "its loader is still open");
+    }
+
+    @Test
+    void unbinding_one_set_closes_only_its_own_windows() throws IOException {
+        List<PluginSet> asked = new ArrayList<>();
+        PluginHost.windows(new PluginWindows() {
+            @Override
+            public List<Kept> closeAll(PluginSet set) {
+                asked.add(set);
+                return List.of();
+            }
+
+            @Override
+            public void later(Runnable task) {
+            }
+        });
+        try {
+            first.bind(List.of(pluginJar("alpha").toString()), null, false);
+            second.bind(List.of(pluginJar("beta").toString()), null, false);
+            asked.clear();
+
+            first.unbind();
+
+            assertTrue(!asked.isEmpty() && asked.stream().allMatch(set -> set == first), "asked: " + asked);
+        } finally {
+            PluginHost.windows(null);
+        }
     }
 
     @Test

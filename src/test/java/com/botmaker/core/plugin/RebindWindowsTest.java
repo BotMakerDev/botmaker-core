@@ -128,7 +128,7 @@ class RebindWindowsTest {
         }
 
         @Override
-        public List<Kept> closeAll() {
+        public List<Kept> closeAll(PluginSet set) {
             List<Kept> kept = new ArrayList<>();
             for (Map.Entry<PluginCoordinate, Supplier<String>> window : windows) {
                 String key = window.getValue().get();

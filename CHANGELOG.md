@@ -220,7 +220,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `PluginLogs`) live in its set too, installed and cleared inside it, so closing one bot clears only its own; a
   project's `HostServices` answers for the set it was made in, on whichever thread a plugin asks, its calls of
   bots and its log too; the runs, values, history and calls it hands out make each later call inside that set too
-  (a proxy), and a dev reload's restart thread runs in it.
+  (a proxy), and a dev reload's restart thread runs in it. Since phase 0c `PluginWindows.closeAll` takes the set
+  rebinding, so a client closes only that set's windows.
 - **A parameter the bot writes during a run is set outside a run too** (2026-11-28, the user's call): the Parameters
   window and the `params` tool set its value like any other's, and the run starts from it; it was read-only, so a
   row a map way picks (`way_pick`) could not be chosen before a run. A plugin reads a string parameter

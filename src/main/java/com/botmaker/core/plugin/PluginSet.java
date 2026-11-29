@@ -328,7 +328,7 @@ public final class PluginSet {
         // A bind before this one may still owe its windows: they are this one's to reopen now.
         Owed unopened = owed.getAndSet(null);
         List<PluginWindows.Kept> kept = new ArrayList<>(unopened == null ? List.of() : unopened.kept());
-        kept.addAll(PluginHost.openWindows().closeAll());
+        kept.addAll(PluginHost.openWindows().closeAll(this));
         Path was = servedDir;
         servedDir = dirOf(opening);
         // Before anything is replaced, and before the outgoing loader is closed at the end of this method: a plugin

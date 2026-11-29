@@ -20,7 +20,7 @@ public interface PluginWindows {
     /** No screen, so no window to close. */
     PluginWindows NONE = new PluginWindows() {
         @Override
-        public List<Kept> closeAll() {
+        public List<Kept> closeAll(PluginSet set) {
             return List.of();
         }
 
@@ -36,10 +36,11 @@ public interface PluginWindows {
     record Kept(PluginCoordinate plugin, String key) {}
 
     /**
-     * Closes every window a plugin {@link Dialogs#keep kept}, on the UI thread, asking each one's key first, and
-     * answers them; called while the plugins' classes still load.
+     * Closes every window a plugin of {@code set} {@link Dialogs#keep kept}, on the UI thread, asking each one's key
+     * first, and answers them; called while the plugins' classes still load. Another bot's set keeps its windows
+     * (2026-11-29, phase 0c): its loader stays open.
      */
-    List<Kept> closeAll();
+    List<Kept> closeAll(PluginSet set);
 
     /** Runs {@code task} on the UI thread, after the caller returns: where {@link StudioPlugin#reopen} is asked. */
     void later(Runnable task);
