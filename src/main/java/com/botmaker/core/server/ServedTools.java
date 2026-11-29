@@ -12,23 +12,28 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
+import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
@@ -47,6 +52,40 @@ public final class ServedTools {
     /** How long a client may take to admit a call of the core's own tool. */
     static final Duration ADMIT_TIMEOUT = Duration.ofSeconds(30);
 
+    /** The argument a project tool names its bot by (plan 2026-11-29 phase 2: several bots open). */
+    static final String PROJECT = "project";
+    /**
+     * The core's home and run tools that act on one open project, so they take {@link #PROJECT} too; the others
+     * ({@code list_projects}, {@code open_project}, {@code core_status}, …) act on none.
+     */
+    static final Set<String> ON_A_PROJECT = Set.of("run_bot", "stop", "run_state", "read_trace", "reports",
+            "close_project", "reload_plugins", "operations");
+    /** The open project a call of a tool of {@link #ON_A_PROJECT} acts on, bound while it runs. */
+    private static final ScopedValue<Path> CALLED_ON = ScopedValue.newInstance();
+
+    /** Which open project a call acts on. */
+    interface Which {
+        /**
+         * The open project {@code named} names, its folder name or its folder; with none named, the bot Studio shows,
+         * else the only one open. Refused with the words to answer; neither with none open.
+         */
+        Resolved resolve(String named);
+    }
+
+    /** An open project's folder, or why a call has none; neither with none open. */
+    record Resolved(Path dir, String refused) {
+
+        static final Resolved NONE_OPEN = new Resolved(null, null);
+
+        static Resolved of(Path dir) {
+            return new Resolved(dir, null);
+        }
+
+        static Resolved refused(String why) {
+            return new Resolved(null, why);
+        }
+    }
+
     private final McpJsonMapper json = new JacksonMcpJsonMapper(new ObjectMapper());
     private final AtomicLong calls = new AtomicLong();
     private final Map<Long, Pending> pending = new ConcurrentHashMap<>();
@@ -54,11 +93,17 @@ public final class ServedTools {
     private final Map<Channel, Map<String, SyncToolSpecification>> theirs = new LinkedHashMap<>();
     /** The client the core's own tools ask first, the last one that said it admits. */
     private volatile Channel admitting;
-    private List<SyncToolSpecification> own = List.of();
+    private volatile Which projects = named -> Resolved.NONE_OPEN;
+    /** The core's own tools over each open project's files, by its folder, in the order they opened. */
+    private final Map<Path, List<SyncToolSpecification>> own = new LinkedHashMap<>();
     /** The core's home and run tools, served after every client's, so a client's of the same name wins. */
     private List<SyncToolSpecification> fallback = List.of();
-    /** The bound plugins' tools with no screen, served like {@link #fallback}, before it. */
-    private List<SyncToolSpecification> plugins = List.of();
+    /** Each open project's bound plugins' tools with no screen, served like {@link #fallback}, before it. */
+    private final Map<Path, List<SyncToolSpecification>> plugins = new LinkedHashMap<>();
+    /** The catalog's plugins' tools, bound with no project open. */
+    private List<SyncToolSpecification> homePlugins = List.of();
+    /** What each project tool is served as, by name: kept while its tool stays the same, so it stays served. */
+    private final Map<String, SyncToolSpecification> routed = new LinkedHashMap<>();
     /** The core's tools no client stands in for that act ({@link #held}), served with or without a client. */
     private List<SyncToolSpecification> held = List.of();
     /** The core's tools about itself, served with or without a client, after every other. */
@@ -87,9 +132,20 @@ public final class ServedTools {
         refresh();
     }
 
-    /** The core's own tools over {@code bot}, the open project's; none when {@code bot} is null (no project open). */
-    synchronized void own(LiveBot bot) {
-        own = bot == null ? List.of() : McpTools.own(json, bot).stream().map(this::admitted).toList();
+    /** Which open project each call acts on, from now on. */
+    void resolveBy(Which projects) {
+        this.projects = projects;
+    }
+
+    /** The open project the running call of a tool of {@link #ON_A_PROJECT} acts on; empty outside one. */
+    static Optional<Path> calledOn() {
+        return CALLED_ON.isBound() ? Optional.of(CALLED_ON.get()) : Optional.empty();
+    }
+
+    /** The core's own tools over {@code bot}, the files of the open project {@code dir}; a null {@code bot} drops them. */
+    synchronized void own(Path dir, LiveBot bot) {
+        if (bot == null) own.remove(dir);
+        else own.put(dir, McpTools.own(json, bot).stream().map(this::admitted).toList());
         refresh();
     }
 
@@ -115,11 +171,19 @@ public final class ServedTools {
     }
 
     /**
-     * The bound plugins' tools the core serves with no screen ({@code PluginTools.headless}), while no client serves
-     * its own: Studio's copy of each, with its screen, wins once it attaches (2026-11-10).
+     * The open project {@code dir}'s bound plugins' tools the core serves with no screen ({@code PluginTools.headless}),
+     * while no client serves its own: Studio's copy of each, with its screen, wins once it attaches (2026-11-10). None
+     * drops them.
      */
-    synchronized void plugins(List<SyncToolSpecification> tools) {
-        plugins = List.copyOf(tools);
+    synchronized void plugins(Path dir, List<SyncToolSpecification> tools) {
+        if (tools.isEmpty()) plugins.remove(dir);
+        else plugins.put(dir, List.copyOf(tools));
+        refresh();
+    }
+
+    /** The catalog's plugins' tools, bound while no project is open; served like a project's, with no project. */
+    synchronized void homePlugins(List<SyncToolSpecification> tools) {
+        homePlugins = List.copyOf(tools);
         refresh();
     }
 
@@ -249,16 +313,106 @@ public final class ServedTools {
     /** What {@link #refresh} serves, by name, in the order a name is first taken. */
     synchronized Map<String, SyncToolSpecification> chosen() {
         Map<String, SyncToolSpecification> now = new LinkedHashMap<>();
+        Map<String, SyncToolSpecification> wasRouted = new LinkedHashMap<>(routed);
+        routed.clear();
         boolean ours = admitting != null || theirs.isEmpty();
-        if (ours) own.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
+        if (ours) routedOver("own", own, wasRouted).forEach(now::putIfAbsent);
         theirs.values().forEach(specs -> specs.forEach(now::putIfAbsent));
         // The core's home and run tools stand in for a client's only while none is registered.
         if (theirs.isEmpty()) {
-            plugins.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
-            fallback.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
+            routedOver("plugins", plugins, wasRouted).forEach(now::putIfAbsent);
+            homePlugins.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
+            fallback.forEach(tool -> now.putIfAbsent(tool.tool().name(), onAProject(tool, wasRouted)));
         }
         held.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
-        lasting.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
+        lasting.forEach(tool -> now.putIfAbsent(tool.tool().name(), onAProject(tool, wasRouted)));
         return now;
+    }
+
+    /**
+     * One tool of each name among {@code by}'s projects, taking {@link #PROJECT}: a call resolves its project and runs
+     * that project's tool of the name. The same tool as before keeps its spec ({@code was}), so it stays served.
+     */
+    private Map<String, SyncToolSpecification> routedOver(String kind, Map<Path, List<SyncToolSpecification>> by,
+                                                          Map<String, SyncToolSpecification> was) {
+        Map<String, SyncToolSpecification> served = new LinkedHashMap<>();
+        for (List<SyncToolSpecification> tools : by.values()) {
+            for (SyncToolSpecification tool : tools) {
+                String name = tool.tool().name();
+                if (served.containsKey(name)) continue;
+                served.put(name, kept(kind + ":" + name, withProject(tool.tool()), was,
+                        (exchange, request) -> routed(by, exchange, request)));
+            }
+        }
+        return served;
+    }
+
+    /** {@code tool}, which takes {@link #PROJECT} when it is of {@link #ON_A_PROJECT}, and runs bound to it. */
+    private SyncToolSpecification onAProject(SyncToolSpecification tool, Map<String, SyncToolSpecification> was) {
+        String name = tool.tool().name();
+        if (!ON_A_PROJECT.contains(name)) return tool;
+        return kept("core:" + name, withProject(tool.tool()), was, (exchange, request) -> {
+            Resolved on = projects.resolve(named(request));
+            if (on.refused() != null) return failed(on.refused());
+            // None open: the tool says so in its own words.
+            if (on.dir() == null) return tool.callHandler().apply(exchange, without(request));
+            return ScopedValue.where(CALLED_ON, on.dir()).call(() -> tool.callHandler().apply(exchange, without(request)));
+        });
+    }
+
+    private SyncToolSpecification kept(String key, McpSchema.Tool tool, Map<String, SyncToolSpecification> was,
+                                       BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult> handler) {
+        SyncToolSpecification before = was.get(key);
+        SyncToolSpecification spec = before != null && before.tool().equals(tool) ? before
+                : SyncToolSpecification.builder().tool(tool).callHandler(handler).build();
+        routed.put(key, spec);
+        return spec;
+    }
+
+    /** The tool of {@code request}'s name of the project it names, called without {@link #PROJECT}. */
+    private CallToolResult routed(Map<Path, List<SyncToolSpecification>> by, McpSyncServerExchange exchange,
+                                  CallToolRequest request) {
+        Resolved on = projects.resolve(named(request));
+        if (on.refused() != null) return failed(on.refused());
+        if (on.dir() == null) return failed("No project is open: open_project opens one.");
+        SyncToolSpecification tool;
+        synchronized (this) {
+            tool = by.getOrDefault(on.dir(), List.of()).stream()
+                    .filter(each -> each.tool().name().equals(request.name())).findFirst().orElse(null);
+        }
+        if (tool == null) return failed(on.dir().getFileName() + " has no tool " + request.name() + ".");
+        return tool.callHandler().apply(exchange, without(request));
+    }
+
+    /** The project {@code request} names; null when it names none. */
+    private static String named(CallToolRequest request) {
+        Object named = request.arguments() == null ? null : request.arguments().get(PROJECT);
+        return named == null || named.toString().isBlank() ? null : named.toString().strip();
+    }
+
+    /** {@code request} without {@link #PROJECT}, which no tool beneath reads. */
+    private static CallToolRequest without(CallToolRequest request) {
+        if (request.arguments() == null || !request.arguments().containsKey(PROJECT)) return request;
+        Map<String, Object> arguments = new LinkedHashMap<>(request.arguments());
+        arguments.remove(PROJECT);
+        return CallToolRequest.builder().name(request.name()).arguments(arguments).meta(request.meta()).build();
+    }
+
+    /** {@code tool} taking {@link #PROJECT} besides its own arguments. */
+    private static McpSchema.Tool withProject(McpSchema.Tool tool) {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        if (tool.inputSchema() != null) schema.putAll(tool.inputSchema());
+        schema.putIfAbsent("type", "object");
+        Map<String, Object> properties = new LinkedHashMap<>();
+        if (schema.get("properties") instanceof Map<?, ?> own) {
+            own.forEach((name, property) -> properties.put(String.valueOf(name), property));
+        }
+        properties.putIfAbsent(PROJECT, Map.of("type", "string", "description", "The open bot to act on, by its "
+                + "folder's name (as list_projects gives it); needed only while several are open and Studio shows "
+                + "none of them."));
+        schema.put("properties", properties);
+        return McpSchema.Tool.builder().name(tool.name()).title(tool.title()).description(tool.description())
+                .inputSchema(schema).outputSchema(tool.outputSchema()).annotations(tool.annotations())
+                .meta(tool.meta()).build();
     }
 }

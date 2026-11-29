@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -133,6 +134,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         this.tools = tools;
         this.pilot = pilot;
         tools.watch(event -> watch.feed().told(event, "mcp"));
+        tools.resolveBy(this::resolve);
         tools.fallback(CoreHome.served(JSON, this, log));
         tools.held(CoreHome.device(JSON));
         tools.lasting(CoreHome.lasting(JSON, this));
@@ -158,6 +160,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         return watch.inside(server, target(), List.copyOf(opened.values()));
     }
 
+    /** The tools these projects serve. */
+    ServedTools servedTools() {
+        return tools;
+    }
+
     /** Whether a project is open. */
     public boolean hasOpen() {
         return !opened.isEmpty();
@@ -179,7 +186,63 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         return folder != null && opened.containsKey(folder) ? Optional.of(folder) : Optional.empty();
     }
 
-    /** The project the core's own tools act on: the one last opened or opened again; null with none open. */
+    /**
+     * The open project a tool call names, by its folder's name or its folder; with none named, the bot Studio shows,
+     * else the only one open; else refused, naming the open ones (plan 2026-11-29 phase 2).
+     */
+    ServedTools.Resolved resolve(String named) {
+        Map<Path, OpenProject> now = opened;
+        if (named != null) {
+            List<Path> matching = now.keySet().stream().filter(dir -> names(dir, named)).toList();
+            if (matching.size() == 1) return ServedTools.Resolved.of(matching.getFirst());
+            if (matching.size() > 1) {
+                return ServedTools.Resolved.refused("Several open bots are named " + named + ": say which by its "
+                        + "folder.");
+            }
+            return ServedTools.Resolved.refused(named + " is not open" + (now.isEmpty() ? "" : " (open: "
+                    + names(now.keySet()) + ")") + ": open_project opens it.");
+        }
+        Optional<Path> studio = shown();
+        if (studio.isPresent()) return ServedTools.Resolved.of(studio.get());
+        if (now.isEmpty()) return ServedTools.Resolved.NONE_OPEN;
+        if (now.size() == 1) return ServedTools.Resolved.of(now.keySet().iterator().next());
+        return ServedTools.Resolved.refused("Several bots are open (" + names(now.keySet())
+                + "): say which by project.");
+    }
+
+    private static boolean names(Path dir, String named) {
+        if (dir.getFileName().toString().equals(named)) return true;
+        try {
+            return dir.equals(Path.of(named).toAbsolutePath().normalize());
+        } catch (RuntimeException notAPath) {
+            return false;
+        }
+    }
+
+    private static String names(Collection<Path> dirs) {
+        return String.join(", ", dirs.stream().map(dir -> dir.getFileName().toString()).toList());
+    }
+
+    /**
+     * The open project the core's run and project tools act on: the one the running call resolved, else as an unnamed
+     * call resolves; null with none open.
+     *
+     * @throws IllegalArgumentException when several are open and none is shown, or the call's project closed since
+     */
+    private OpenProject called() {
+        Path dir = ServedTools.calledOn().orElse(null);
+        if (dir == null) {
+            ServedTools.Resolved on = resolve(null);
+            if (on.refused() != null) throw new IllegalArgumentException(on.refused());
+            dir = on.dir();
+            if (dir == null) return null;
+        }
+        OpenProject project = opened.get(dir);
+        if (project == null) throw new IllegalArgumentException(dir.getFileName() + " is no longer open.");
+        return project;
+    }
+
+    /** The project last opened or opened again, which the dashboard and the pilot follow; null with none open. */
     private OpenProject target() {
         OpenProject last = null;
         for (OpenProject project : opened.values()) last = project;
@@ -424,8 +487,6 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 close(project);
                 return new EditResult.Refused(dir.getFileName() + " could not be opened: " + said(failed));
             }
-        } else {
-            serveTarget();
         }
         // A channel that ended while the project opened heard nothing and never will: let it go now.
         if (!channel.isOpen()) leave(channel);
@@ -456,7 +517,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         // The home plugins go first: a project binds its own, and none of theirs may write into it.
         if (homeBound) {
             homeBound = false;
-            tools.plugins(List.of());
+            tools.homePlugins(List.of());
             PluginHost.unbind();
         }
         OpenProject project;
@@ -513,7 +574,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             System.err.println("[core] A plugin's missing values were not written: " + e);
         }
         project.fitParams();
-        tools.own(project.bot());
+        tools.own(project.directory(), project.bot());
         servePlugins(project);
     }
 
@@ -534,7 +595,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     /** {@code project}'s bound plugins' tools, served by the core while no Studio serves them (2026-11-10). */
     private void servePlugins(OpenProject project) {
-        tools.plugins(PluginTools.headless(JSON, () -> PluginHost.in(project.plugins(),
+        tools.plugins(project.directory(), PluginTools.headless(JSON, () -> PluginHost.in(project.plugins(),
                 () -> HostServices.forProject(project.config(), UiPort.NONE))));
     }
 
@@ -561,8 +622,9 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         held.remove(project);
         kept.remove(project);
         OpenProject next = target();
-        // Its tools go first: the core's own tools act on the project open last before it, if any.
-        serveTarget();
+        // Its tools go first; the other open projects' stay.
+        tools.own(project.directory(), null);
+        tools.plugins(project.directory(), List.of());
         if (project == piloted) {
             // The pilot shows this project: it stops first, so no phone drives a project being closed.
             piloted = null;
@@ -581,18 +643,6 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             }
         }
         serveHome();
-    }
-
-    /** The tools of the project the core's own tools act on, served; none with no project open. */
-    private void serveTarget() {
-        OpenProject project = target();
-        if (project == null) {
-            tools.own(null);
-            tools.plugins(List.of());
-            return;
-        }
-        tools.own(project.bot());
-        servePlugins(project);
     }
 
     /**
@@ -620,7 +670,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 homeSaid = List.of("The catalog's plugins could not be bound: " + said(e));
                 return;
             }
-            tools.plugins(PluginTools.headless(JSON, HomeServices::new));
+            tools.homePlugins(PluginTools.headless(JSON, HomeServices::new));
         }));
     }
 
@@ -655,7 +705,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             // A client changed the libraries: the plugins were bound again, their tools with them.
             // On the opener's thread, as close: a close in between serves no closed project's tools.
             case CoreEvent.LibrariesResolved ignored -> inTurn(() -> {
-                if (project == target()) servePlugins(project);
+                if (opened.get(project.directory()) == project) servePlugins(project);
             });
             // Only the MCP's own starts are waited for here; a client's is answered on its channel.
             case CoreEvent.RunsStarted started -> several.replace(started.asked(), Optional.of(started));
@@ -682,10 +732,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         Optional<String> refused = inTurnAwaited(() -> {
             Opening opening = opened(wanted);
             if (opening.refused().isPresent()) return opening.refused();
-            if (!opening.fresh()) {
-                serveTarget();
-                return Optional.<String>empty();
-            }
+            if (!opening.fresh()) return Optional.<String>empty();
             held.add(opening.project());
             try {
                 prepare(opening.project());
@@ -697,13 +744,23 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             return Optional.<String>empty();
         });
         if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
-        return wanted.getFileName() + " is open in BotMaker's core: the file and run tools act on it.";
+        List<Path> open = projectDirs();
+        if (open.size() > 1 && shown().isEmpty()) {
+            return wanted.getFileName() + " is open in BotMaker's core beside " + names(open.stream()
+                    .filter(each -> !each.equals(wanted)).toList()) + ": name it by project in each file and run tool.";
+        }
+        return wanted.getFileName() + " is open in BotMaker's core: the file and run tools act on it"
+                + (open.size() > 1 ? " when they name it by project." : ".");
     }
 
-    /** The folder of the project the core's own tools act on. */
+    /**
+     * The folder of the project the core's run tools act on ({@link #called}).
+     *
+     * @throws IllegalArgumentException when several are open and none is named or shown
+     */
     @Override
     public Optional<Path> projectDir() {
-        return Optional.ofNullable(target()).map(OpenProject::directory);
+        return Optional.ofNullable(called()).map(OpenProject::directory);
     }
 
     @Override
@@ -752,7 +809,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     /** {@code request} done on the project the core's tools act on; refused, saying why, when refused or none is open. */
     private void asked(LongFunction<Request> request) {
-        OpenProject project = target();
+        OpenProject project = called();
         if (project == null) throw new IllegalArgumentException("No project is open: open_project opens one.");
         if (project.ask(request.apply(asks.incrementAndGet())).join() instanceof EditResult.Refused refused) {
             throw new IllegalArgumentException(refused.reason());
@@ -817,11 +874,16 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         return serving.quit(force);
     }
 
-    /** Closes the project the core's own tools act on. */
+    /** Closes the project the call names, else the shown or only one ({@link #called}). */
     @Override
     public String closeProject(boolean keepRun) {
+        Optional<Path> named = ServedTools.calledOn();
         return inTurnAwaited(() -> {
-            OpenProject project = target();
+            // The opener's thread carries no call: the call's project crosses by hand.
+            OpenProject project = named.isPresent() ? opened.get(named.get()) : called();
+            if (named.isPresent() && project == null) {
+                throw new IllegalArgumentException(named.get().getFileName() + " is not open.");
+            }
             if (project == null) throw new IllegalArgumentException("No project is open.");
             return closed(project, keepRun);
         });
@@ -858,10 +920,13 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     @Override
     public String reloadPlugins() {
+        OpenProject project = called();
+        if (project == null) throw new IllegalArgumentException("No project is open: open_project opens one.");
         asked(Request.Reload::new);
         // LibrariesResolved queued the plugins' tools in turn before the reload answered: served once this turn runs.
-        OpenProject project = inTurnAwaited(this::target);
-        if (project == null) throw new IllegalArgumentException("No project is open: open_project opens one.");
+        if (inTurnAwaited(() -> opened.get(project.directory()) != project)) {
+            throw new IllegalArgumentException(project.directory().getFileName() + " closed during the reload.");
+        }
         return project.directory().getFileName() + "'s libraries are resolved again and its plugins bound again.";
     }
 

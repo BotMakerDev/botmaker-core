@@ -9,6 +9,7 @@ import com.botmaker.core.edit.EditResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +29,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -146,16 +148,100 @@ class ServedToolsTest {
         }
     }
 
+    /** With several bots open, a call naming one by {@code project} acts on it (plan 2026-11-29 phase 2). */
+    @Test
+    void aCallNamingItsProjectReachesIt(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "abot");
+        Path b = bot(projects, "bbot");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            core.projects().open(a);
+            core.projects().open(b);
+            String listed = text(call(core, "list_files", Map.of("project", "bbot")));
+            assertTrue(listed.contains("Bbot.java") && !listed.contains("Abot.java"), listed);
+            assertTrue(text(call(core, "list_files", Map.of("project", "abot"))).contains("Abot.java"));
+            McpSchema.CallToolResult closed = call(core, "list_files", Map.of("project", "cbot"));
+            assertTrue(closed.isError() && text(closed).contains("cbot is not open (open: abot, bbot)"), text(closed));
+        }
+    }
+
+    /** A call naming none goes to the bot Studio shows, though the MCP opened another since. */
+    @Test
+    void aCallNamingNoneGoesToTheShownBot(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "abot");
+        Path b = bot(projects, "bbot");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                assertInstanceOf(EditResult.Accepted.class, studio.open(a));
+                core.projects().open(b);
+                String listed = text(call(core, "list_files", Map.of()));
+                assertTrue(listed.contains("Abot.java") && !listed.contains("Bbot.java"), listed);
+            }
+        }
+    }
+
+    /** Home shown, two bots open: a call naming none is refused with the open bots' names (Review Focus 3). */
+    @Test
+    void aCallNamingNoneWithSeveralAndNoneShownIsRefused(@TempDir Path cache, @TempDir Path projects)
+            throws Exception {
+        Path a = bot(projects, "abot");
+        Path b = bot(projects, "bbot");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            core.projects().open(a);
+            core.projects().open(b);
+            for (String tool : List.of("list_files", "run_state", "close_project", "operations")) {
+                McpSchema.CallToolResult refused = call(core, tool, Map.of());
+                assertTrue(text(refused).contains("Several bots are open (abot, bbot): say which by project."),
+                        tool + ": " + text(refused));
+            }
+            assertEquals("abot is closed.", text(call(core, "close_project", Map.of("project", "abot"))));
+            assertEquals(List.of(b), core.projects().projectDirs());
+        }
+    }
+
+    /** One bot open: no call needs to name it, and every project tool says it may. */
+    @Test
+    void withOneOpenNoNameIsNeeded(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "abot");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            core.projects().open(a);
+            assertTrue(text(call(core, "list_files", Map.of())).contains("Abot.java"));
+            Map<String, SyncToolSpecification> chosen = core.projects().servedTools().chosen();
+            for (String tool : List.of("list_files", "run_bot", "close_project")) {
+                assertTrue(chosen.get(tool).tool().inputSchema().get("properties") instanceof Map<?, ?> properties
+                        && properties.containsKey("project"), tool);
+            }
+            Object home = chosen.get("list_projects").tool().inputSchema().get("properties");
+            assertFalse(home instanceof Map<?, ?> properties && properties.containsKey("project"),
+                    "a home tool acts on no project");
+        }
+    }
+
+    private static McpSchema.CallToolResult call(CoreMain.Running core, String tool, Map<String, Object> arguments) {
+        return core.projects().servedTools().chosen().get(tool).callHandler()
+                .apply(null, new McpSchema.CallToolRequest(tool, arguments));
+    }
+
+    private static String text(McpSchema.CallToolResult result) {
+        return String.join("\n", result.content().stream().filter(McpSchema.TextContent.class::isInstance)
+                .map(content -> ((McpSchema.TextContent) content).text()).toList());
+    }
+
     private static Path bot(Path projects) throws IOException {
-        Path project = projects.resolve("mybot");
-        Path source = project.resolve("src/main/java/com/mybot/Mybot.java");
+        return bot(projects, "mybot");
+    }
+
+    private static Path bot(Path projects, String name) throws IOException {
+        Path project = projects.resolve(name);
+        String type = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        Path source = project.resolve("src/main/java/com/" + name + "/" + type + ".java");
         Files.createDirectories(source.getParent());
-        Files.writeString(source, "package com.mybot;\npublic class Mybot {\n    public static void main(String[] args) {\n"
-                + "    }\n}\n");
+        Files.writeString(source, "package com." + name + ";\npublic class " + type + " {\n"
+                + "    public static void main(String[] args) {\n    }\n}\n");
         Files.writeString(project.resolve("pom.xml"), """
-                <project><modelVersion>4.0.0</modelVersion><groupId>com.mybot</groupId>\
-                <artifactId>mybot</artifactId><version>1.0</version></project>
-                """);
+                <project><modelVersion>4.0.0</modelVersion><groupId>com.%s</groupId>\
+                <artifactId>%s</artifactId><version>1.0</version></project>
+                """.formatted(name, name));
         return project;
     }
 

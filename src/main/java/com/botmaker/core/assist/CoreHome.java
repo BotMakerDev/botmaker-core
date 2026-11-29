@@ -78,8 +78,9 @@ public final class CoreHome {
         List<AssistantTool<?>> tools = new ArrayList<>();
         tools.add(said("list_projects", "List the projects under ~/BotMakerProjects, newest first: each one's name "
                 + "and folder.", CoreHome::listProjects));
-        tools.add(said("open_project", "Open a project in BotMaker's core, with no Studio: the file and run tools "
-                + "then act on it. Studio, when it opens, shows the same project.", Open.class,
+        tools.add(said("open_project", "Open a project in BotMaker's core, with no Studio, beside any open already: "
+                + "the file and run tools then act on it, named by project while several are open. Studio, when it "
+                + "opens, shows the same project.", Open.class,
                 call -> host.open(HomeTools.projectAt(call.path()))));
         tools.addAll(RunTools.headless(host, log));
         return tools.stream().map(tool -> McpTools.served(json, tool)).toList();
@@ -105,8 +106,9 @@ public final class CoreHome {
         tools.add(said("quit_core", "End BotMaker's core, so the next call starts a fresh one on the jars built now; "
                 + "refused while a bot runs, and while Studio is attached unless force.", Quit.class,
                 call -> host.quitCore(Boolean.TRUE.equals(call.force()))));
-        tools.add(said("close_project", "Close the project open in BotMaker's core; refused while Studio holds it, "
-                + "which closes it itself. keep_run lets a running bot finish first.", Close.class,
+        tools.add(said("close_project", "Close a project open in BotMaker's core (project names which while several "
+                + "are open); refused while Studio holds it, which closes it itself. keep_run lets a running bot "
+                + "finish first.", Close.class,
                 call -> host.closeProject(Boolean.TRUE.equals(call.keep_run()))));
         tools.add(said("reload_plugins", "Resolve the open project's libraries again and bind its plugins again, as "
                 + "after its pom changed (a local build in dev mode included).", host::reloadPlugins));

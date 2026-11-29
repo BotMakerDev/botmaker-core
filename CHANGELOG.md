@@ -222,6 +222,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   bots and its log too; the runs, values, history and calls it hands out make each later call inside that set too
   (a proxy), and a dev reload's restart thread runs in it. Since phase 0c `PluginWindows.closeAll` takes the set
   rebinding, so a client closes only that set's windows.
+- **MCP tools name their project** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 2): the core's
+  file tools, its headless plugin tools, and `run_bot`, `stop`, `run_state`, `read_trace`, `reports`, `close_project`
+  `reload_plugins` and `operations` take an optional `project`, an open bot's folder name (or its folder). A call naming none goes
+  to the bot Studio shows, else the only one open; else it is refused with `Several bots are open (a, b): say which by
+  project.` `ServedTools` serves one tool of each name and runs the named project's own (`ServedTools.Which`,
+  `Projects.resolve`). Studio's own tools still act on the bot it shows (phase 4 routes them).
 - **The core holds several projects at once** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 1):
   `Projects` keeps every open project by its folder. A client opening a bot no longer refuses or closes another: the
   one it was on stays open while another client, the MCP (`open_project`) or a kept run holds it, and each takes its
