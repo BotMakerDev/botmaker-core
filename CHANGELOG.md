@@ -167,6 +167,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A new constant of an open set is declared as the set's type** (2026-11-29): `PluginValues.add` declared it as its
+  value's class, so the SDK's `edit_goals` wrote `public static final Goal.Of SIGNED_IN = Goal.of(…)`. That did not
+  compile, because `Goal.of` returns a `Goal`. Now the field takes the set's own type (`DeclaredValues.fieldType`).
 - **A plugin's value written with a moved type replaces the old import** (2026-11-29): `JavaManagedEdits` and
   `NestedClasses` (a set's classes and their setups, through `ImportManager.addImportReplacing`) drop a single import of another type by the same simple name before it adds the value's, so a type a plugin moved to another
   package (the SDK's `NeedsYou`, `api.signin` to `api.screens`) no longer leaves two colliding imports.
