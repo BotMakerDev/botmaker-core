@@ -380,7 +380,7 @@ public final class NestedClasses {
             list.insertAfter(nested, last, null);
         }
         imports.addAll(value.imports());
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        for (String each : imports) ImportManager.addImportReplacing(unit, rewrite, each);
         // The rewrite writes new nodes flat: only what it added is laid out.
         return SourceFormatter.formatValue(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
@@ -409,7 +409,7 @@ public final class NestedClasses {
         if (fields.length == 0) body.insertFirst(field, null);
         else body.insertAfter(field, fields[fields.length - 1], null);
         imports.addAll(value.imports());
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        for (String each : imports) ImportManager.addImportReplacing(unit, rewrite, each);
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 
@@ -422,7 +422,7 @@ public final class NestedClasses {
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.set(fragment(field, name), VariableDeclarationFragment.INITIALIZER_PROPERTY, value.copyInto(ast), null);
-        for (String each : value.imports()) ImportManager.addImport(unit, rewrite, each);
+        for (String each : value.imports()) ImportManager.addImportReplacing(unit, rewrite, each);
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 
@@ -472,7 +472,7 @@ public final class NestedClasses {
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.set(returns, ReturnStatement.EXPRESSION_PROPERTY, value.copyInto(ast), null);
-        for (String each : value.imports()) ImportManager.addImport(unit, rewrite, each);
+        for (String each : value.imports()) ImportManager.addImportReplacing(unit, rewrite, each);
         return SourceFormatter.formatValue(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 

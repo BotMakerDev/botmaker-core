@@ -19,6 +19,7 @@ import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -78,16 +79,20 @@ public final class JavaManagedEdits {
      * <p>Appended in the order the catalog gave them rather than sorted into place: the file belongs to its
      * author, and re-sorting their import block to insert one line is a diff about something nobody asked
      * to change. A name in the file's own package, one already imported, and one covered by an on-demand
-     * import are all already resolvable, so none is written.
+     * import are all already resolvable, so none is written. An import of another type by the same simple name
+     * goes (2026-11-29): the value now names that name as the new type, so the old import could only clash with
+     * it, as a type a plugin moved to another package left behind.
      */
     private static void addImports(CompilationUnit unit, AST ast, ASTRewrite rewrite, List<String> names) {
         if (names == null || names.isEmpty()) return;
         Set<String> have = new LinkedHashSet<>();
+        List<ImportDeclaration> singles = new ArrayList<>();
         for (Object each : unit.imports()) {
             ImportDeclaration imported = (ImportDeclaration) each;
             if (imported.isStatic()) continue;
             String name = imported.getName().getFullyQualifiedName();
             have.add(imported.isOnDemand() ? name + ".*" : name);
+            if (!imported.isOnDemand()) singles.add(imported);
         }
         String ownPackage = unit.getPackage() == null ? ""
                 : unit.getPackage().getName().getFullyQualifiedName();
@@ -95,9 +100,17 @@ public final class JavaManagedEdits {
         for (String name : names) {
             if (name == null || name.isBlank() || name.indexOf('.') < 0) continue;
             String owner = name.substring(0, name.lastIndexOf('.'));
-            if (have.contains(name) || have.contains(owner + ".*") || owner.equals(ownPackage)) continue;
             // java.lang is imported by the language itself; writing it is noise in every file it lands in.
-            if (owner.equals("java.lang")) continue;
+            if (owner.equals(ownPackage) || owner.equals("java.lang")) continue;
+            // Before the check of what the file has: one holding both already loses the old.
+            String simple = name.substring(name.lastIndexOf('.') + 1);
+            singles.removeIf(single -> {
+                String other = single.getName().getFullyQualifiedName();
+                boolean clashes = !other.equals(name) && other.substring(other.lastIndexOf('.') + 1).equals(simple);
+                if (clashes) list.remove(single, null);
+                return clashes;
+            });
+            if (have.contains(name) || have.contains(owner + ".*")) continue;
             have.add(name);
             ImportDeclaration declaration = ast.newImportDeclaration();
             declaration.setName(ast.newName(name));

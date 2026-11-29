@@ -112,6 +112,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A plugin's value written with a moved type replaces the old import** (2026-11-29): `JavaManagedEdits` and
+  `NestedClasses` (a set's classes and their setups, through `ImportManager.addImportReplacing`) drop a single import of another type by the same simple name before it adds the value's, so a type a plugin moved to another
+  package (the SDK's `NeedsYou`, `api.signin` to `api.screens`) no longer leaves two colliding imports.
 - A plugin's window no longer fails after a rebind (2026-11-28, `PluginHost.swap`, `PluginWindows`): the outgoing
   loader closed under the plugin's open windows, whose next class load threw `NoClassDefFoundError` (2026-11-24:
   `GoalsView` in the Screens window after a dev Reload). Before the loader closes, every window a plugin kept

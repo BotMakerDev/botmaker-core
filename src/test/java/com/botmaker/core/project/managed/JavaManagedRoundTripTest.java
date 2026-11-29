@@ -228,6 +228,38 @@ class JavaManagedRoundTripTest {
         assertEquals(1, count(twice, "import java.util.List;"), twice);
     }
 
+    /** A type a plugin moved: its old import names the simple name the value now means elsewhere, and goes. */
+    @Test
+    void anImportOfTheSameSimpleNameIsReplaced() {
+        String source = """
+                package com.example.bot.plugins.sdk;
+
+                import com.botmaker.core.project.managed.TestValue;
+                import com.example.old.Where;
+
+                public final class Sdk {
+
+                    @TestValue(TestValue.Id.FLOW)
+                    public static Object value() {
+                        return null;
+                    }
+                }
+                """;
+
+        String written = JavaManagedEdits.setValue(source, "Sdk", "value",
+                java("Where.ELSEWHERE", "com.example.now.Where"));
+
+        assertEquals(0, count(written, "import com.example.old.Where;"), written);
+        assertEquals(1, count(written, "import com.example.now.Where;"), written);
+        assertEquals(1, count(written, "import com.botmaker.core.project.managed.TestValue;"), written);
+
+        String both = source.replace("import com.example.old.Where;",
+                "import com.example.old.Where;\nimport com.example.now.Where;");
+        String healed = JavaManagedEdits.setValue(both, "Sdk", "value", java("Where.ON_SCREEN", "com.example.now.Where"));
+        assertEquals(0, count(healed, "import com.example.old.Where;"), healed);
+        assertEquals(1, count(healed, "import com.example.now.Where;"), healed);
+    }
+
     @Test
     void aMethodTheFileDoesNotHaveChangesNothing() {
         String source = fileReturning("String", "\"a\"");
