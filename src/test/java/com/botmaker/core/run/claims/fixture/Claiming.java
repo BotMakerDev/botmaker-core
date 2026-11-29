@@ -3,7 +3,7 @@
 
 package com.botmaker.core.run.claims.fixture;
 
-import com.botmaker.plugin.api.params.Claims;
+import com.botmaker.bot.pools.Claims;
 
 import java.util.List;
 import java.util.Optional;

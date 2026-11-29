@@ -5,7 +5,7 @@ package com.botmaker.core.project;
 
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.parse.JavaLevel;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.Annotation;
 import org.eclipse.jdt.core.dom.CompilationUnit;

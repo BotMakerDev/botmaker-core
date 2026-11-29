@@ -3,8 +3,8 @@
 
 package com.botmaker.core.run.pooled;
 
-import com.botmaker.plugin.api.params.Pool;
-import com.botmaker.plugin.api.params.Pools;
+import com.botmaker.bot.pools.Pool;
+import com.botmaker.bot.pools.Pools;
 
 /** The pool {@code PooledRunsTest} deals from, which each run's agent builds again. */
 @Pools

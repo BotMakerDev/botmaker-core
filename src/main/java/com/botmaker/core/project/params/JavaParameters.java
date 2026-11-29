@@ -10,7 +10,7 @@ import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.BotRecords;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.java.parse.JavaLevel;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.ParameterWrite;

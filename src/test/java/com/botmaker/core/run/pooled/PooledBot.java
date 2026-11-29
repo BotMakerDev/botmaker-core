@@ -3,7 +3,7 @@
 
 package com.botmaker.core.run.pooled;
 
-import com.botmaker.plugin.api.params.Claims;
+import com.botmaker.bot.pools.Claims;
 
 import java.io.IOException;
 import java.io.OutputStream;

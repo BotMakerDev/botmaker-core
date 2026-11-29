@@ -284,7 +284,7 @@ class JavaParameterSourceTest {
         List<JavaParameter> found = read("""
                 package com.example.bot;
 
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
 
                 public final class Parameters {
                     @Param public static int imported = 1;

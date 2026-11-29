@@ -50,7 +50,7 @@ class UnpackedBotsValuesTest {
 
     @Test
     void theRunnersGroupReplacesOneFilledFromTheStartingCopy(@TempDir Path bot) throws IOException {
-        String group = "package p; import com.botmaker.plugin.api.params.Param;"
+        String group = "package p; import com.botmaker.bot.params.Param;"
                 + " @Param public class Run { public int tries() { return %d; } }";
         Path older = Files.createDirectories(bot.resolve("v1.0.0/src/main/java/com/refbot/params/bot"));
         Files.writeString(older.resolve("Run.java"), group.formatted(7));

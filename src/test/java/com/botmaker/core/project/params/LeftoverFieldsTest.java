@@ -79,7 +79,7 @@ class LeftoverFieldsTest {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
         Path group = config.parametersPackageDir().resolve("test").resolve("Sdk.java").toAbsolutePath().normalize();
         BotIndex index = index(config, Map.of(group, GROUP.formatted(config.mainPackage(),
-                com.botmaker.plugin.api.params.Param.class.getCanonicalName(), TestValue.class.getCanonicalName())));
+                com.botmaker.bot.params.Param.class.getCanonicalName(), TestValue.class.getCanonicalName())));
         JavaParameter parameter = new JavaParameter(group, "Sdk", ParameterRow.named("doSetup", "boolean").build(),
                 ValueTypes.NONE, "false", true, "", "New.", SETUP.id(), true);
 

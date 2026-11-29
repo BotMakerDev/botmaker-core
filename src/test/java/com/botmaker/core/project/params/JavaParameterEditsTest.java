@@ -232,7 +232,7 @@ class JavaParameterEditsTest {
         String group = """
                 package com.example.bot.params.bot;
 
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
 
                 @Param(category = "Run", description = "The run's own")
                 public class Running {
@@ -260,7 +260,7 @@ class JavaParameterEditsTest {
         String group = """
                 package com.example.bot.params.bot;
 
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
 
                 @Param(visibility = "public", description = "The run's own")
                 public class Running {
@@ -304,11 +304,11 @@ class JavaParameterEditsTest {
                 }
                 """;
         String edited = add(bare, "Settings", "label", TEXT, "hello", "");
-        assertTrue(edited.contains("import " + com.botmaker.plugin.api.params.Param.class.getCanonicalName() + ";"),
+        assertTrue(edited.contains("import " + com.botmaker.bot.params.Param.class.getCanonicalName() + ";"),
                 edited);
 
         String taken = add(SOURCE, "Parameters", "label", TEXT, "hello", "");
-        assertFalse(taken.contains("import com.botmaker.plugin.api.params.Param;"), taken);
+        assertFalse(taken.contains("import com.botmaker.bot.params.Param;"), taken);
     }
 
     @Test
@@ -383,7 +383,7 @@ class JavaParameterEditsTest {
         String source = """
                 package p;
 
-                import com.botmaker.plugin.api.params.Param.Shown;
+                import com.botmaker.bot.params.Param.Shown;
 
                 public class Run {
                     @Shown(description = "x")
@@ -392,6 +392,6 @@ class JavaParameterEditsTest {
                 """;
         String out = JavaParameterEdits.setShown(source, "Run", "tries", Map.of("changes", "during-run"));
         assertTrue(out.contains("Param.Changes.DURING_RUN"), out);
-        assertTrue(out.contains("import com.botmaker.plugin.api.params.Param;"), out);
+        assertTrue(out.contains("import com.botmaker.bot.params.Param;"), out);
     }
 }

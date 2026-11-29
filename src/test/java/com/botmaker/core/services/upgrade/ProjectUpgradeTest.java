@@ -182,7 +182,7 @@ class ProjectUpgradeTest {
     private static final String PARAMS = """
             package com.mybot;
 
-            import com.botmaker.plugin.api.params.Param;
+            import com.botmaker.bot.params.Param;
 
             public class Subject1 {
                 @Param(category = "Limits", min = 1, visibility = Param.PUBLIC)

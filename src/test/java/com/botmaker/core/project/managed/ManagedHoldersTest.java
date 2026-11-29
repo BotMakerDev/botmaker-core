@@ -3,7 +3,7 @@
 
 package com.botmaker.core.project.managed;
 
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.core.plugin.HostValuesTest;
@@ -415,7 +415,7 @@ class ManagedHoldersTest {
         String had = """
                 package com.bot.params.com_github_botmakerdev.botmaker_sdk;
 
-                @com.botmaker.plugin.api.params.Param
+                @com.botmaker.bot.params.Param
                 public class Sdk {
                 }
                 """;

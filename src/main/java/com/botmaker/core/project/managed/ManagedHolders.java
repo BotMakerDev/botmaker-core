@@ -8,7 +8,7 @@ import com.botmaker.core.project.params.JavaParameterSource;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.PluginState;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;

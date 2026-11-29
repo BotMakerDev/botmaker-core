@@ -3,7 +3,7 @@
 
 package com.botmaker.core.project.params;
 
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.java.index.BotIndex;
@@ -31,7 +31,7 @@ class FieldParametersTest {
         return """
                 package %s;
 
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
 
                 public final class Parameters {
                 %s
@@ -70,7 +70,7 @@ class FieldParametersTest {
     @Test
     void anAudienceReadsTheConstantAndTheStringAndNamesEachField() {
         FieldAudience audience = FieldAudience.read("""
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
 
                 class Parameters {
                     @Param(visibility = Param.PUBLIC) public static int a = 1, b = 2;
@@ -126,7 +126,7 @@ class FieldParametersTest {
         String kept = plan.rewrites().get(source(config, "Parameters"));
         String group = "new " + config.parametersPackage() + ".bot.Parameters().tries()";
         assertTrue(kept.contains("return " + group + ";"), kept);
-        assertFalse(kept.contains("import com.botmaker.plugin.api.params.Param;"), kept);
+        assertFalse(kept.contains("import com.botmaker.bot.params.Param;"), kept);
         assertTrue(plan.rewrites().get(source(config, "Reader")).contains(group + " + Parameters.helper()"));
     }
 
@@ -208,7 +208,7 @@ class FieldParametersTest {
                 "Mode", """
                         package %s;
 
-                        import com.botmaker.plugin.api.params.Param;
+                        import com.botmaker.bot.params.Param;
 
                         public enum Mode {
                             A, B;

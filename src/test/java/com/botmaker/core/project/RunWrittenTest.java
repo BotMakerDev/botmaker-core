@@ -40,7 +40,7 @@ class RunWrittenTest {
     void factsGroupIsLocked() {
         TypeDeclaration type = typeOf("""
                 package com.mybot.params.bot;
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
                 import com.botmaker.core.project.managed.TestFacts;
                 @Param
                 @TestFacts
@@ -126,7 +126,7 @@ class RunWrittenTest {
     void plainParamGroupStaysEditable() {
         TypeDeclaration type = typeOf("""
                 package com.mybot.params.bot;
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
                 @Param
                 public class Running {
                     public int rounds() { return 3; }

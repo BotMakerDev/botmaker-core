@@ -33,7 +33,7 @@ class JavaParametersPoolsTest {
         sources.put(root.resolve("com/refbot/params/bot/Farm.java"), """
                 package com.refbot.params.bot;
 
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
                 import com.refbot.Login;
 
                 @Param
@@ -45,8 +45,8 @@ class JavaParametersPoolsTest {
         sources.put(root.resolve("com/refbot/params/bot/FarmPools.java"), """
                 package com.refbot.params.bot;
 
-                import com.botmaker.plugin.api.params.Pool;
-                import com.botmaker.plugin.api.params.Pools;
+                import com.botmaker.bot.pools.Pool;
+                import com.botmaker.bot.pools.Pools;
                 import com.refbot.Login;
 
                 @Pools

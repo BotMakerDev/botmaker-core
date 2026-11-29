@@ -3,7 +3,7 @@
 
 package com.botmaker.core.project.managed;
 
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;

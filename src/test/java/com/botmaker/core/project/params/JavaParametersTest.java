@@ -7,7 +7,7 @@ import com.botmaker.core.project.params.TestValues;
 import com.botmaker.core.project.params.JavaParameterEdits;
 import com.botmaker.core.project.params.ParameterRow;
 import com.botmaker.core.project.params.JavaParameter;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedClasses;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.ParameterWrite;
@@ -461,7 +461,7 @@ class JavaParametersTest {
         // A group since 2026-11-04: params/bot/, private, beside its starting copy.
         String source = Files.readString(groupOf(config, "bot", "Parameters"));
         assertTrue(source.startsWith("package com.refbot.params.bot;"), "its own package, which Studio keeps");
-        assertTrue(source.contains("import com.botmaker.plugin.api.params.Param;"), source);
+        assertTrue(source.contains("import com.botmaker.bot.params.Param;"), source);
         assertTrue(source.contains("public int maxAttempts()") && source.contains("return 10;"), source);
         assertTrue(source.contains("Param.Changes.DURING_RUN"), "the window adds one during a run: " + source);
         assertEquals(Param.Changes.DURING_RUN, stored.get().changes());
@@ -868,7 +868,7 @@ class JavaParametersTest {
         return """
                 package com.refbot.params.%s;
 
-                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.bot.params.Param;
 
                 @Param
                 public class %s {

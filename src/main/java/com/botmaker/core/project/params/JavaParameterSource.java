@@ -3,7 +3,7 @@
 
 package com.botmaker.core.project.params;
 
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.BotNames;

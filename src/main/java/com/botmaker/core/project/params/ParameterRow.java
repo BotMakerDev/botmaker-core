@@ -4,7 +4,7 @@
 package com.botmaker.core.project.params;
 
 import com.botmaker.java.grammar.JavaValue;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 
 import java.util.Objects;
 import java.util.Optional;

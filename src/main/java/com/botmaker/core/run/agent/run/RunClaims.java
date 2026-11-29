@@ -4,7 +4,7 @@
 package com.botmaker.core.run.agent.run;
 
 import com.botmaker.core.run.claims.RunRegistry;
-import com.botmaker.plugin.api.params.Claims;
+import com.botmaker.bot.pools.Claims;
 
 /**
  * The {@link Claims} of one of several runs, checked against the live runs of this PC (spec

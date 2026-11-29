@@ -5,7 +5,7 @@ package com.botmaker.core.project.managed;
 
 import com.botmaker.core.project.managed.TestOutcome;
 import com.botmaker.core.project.managed.TestValue;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.core.project.ProjectConfig;
@@ -336,7 +336,7 @@ class ManagedRepairsTest {
                     }
                 }
                 """.formatted(config.mainPackage(), TestValue.class.getCanonicalName(),
-                TestOutcome.class.getCanonicalName(), com.botmaker.plugin.api.params.Param.class.getCanonicalName())));
+                TestOutcome.class.getCanonicalName(), com.botmaker.bot.params.Param.class.getCanonicalName())));
 
         ManagedRepairs.Planned plan = ManagedRepairs.plan(index, List.of(SKIP, TAGS, SETUP), GRAMMAR, NOTE);
 

@@ -35,10 +35,12 @@ import java.util.jar.JarFile;
 public final class ContractDependency {
 
     /** The class whose presence is the question — the annotation the Parameters window writes. */
-    static final String PARAM_CLASS = "com/botmaker/plugin/api/params/Param.class";
+    static final String PARAM_CLASS = "com/botmaker/bot/params/Param.class";
 
     /** The package prefix a bot's own source imports the contract's annotations from. */
     private static final String CONTRACT_IMPORT = "import com.botmaker.plugin.api.";
+    /** The prefix of bot-api's, {@code @Param}'s since 2026-11-29, which the contract brings. */
+    private static final String BOT_API_IMPORT = "import com.botmaker.bot.";
 
     private ContractDependency() {}
 
@@ -90,7 +92,7 @@ public final class ContractDependency {
 
     /** Whether any of the bot's sources imports from the contract — a project that needs the jar to compile. */
     public static boolean usedBy(ProjectConfig config, ProjectState state) {
-        return BotSources.firstMatch(config, state, (file, source) -> source.contains(CONTRACT_IMPORT)) != null;
+        return BotSources.firstMatch(config, state, (file, source) -> source.contains(CONTRACT_IMPORT) || source.contains(BOT_API_IMPORT)) != null;
     }
 
     /**

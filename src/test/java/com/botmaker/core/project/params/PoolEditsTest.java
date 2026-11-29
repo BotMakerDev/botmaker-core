@@ -25,7 +25,7 @@ class PoolEditsTest {
     private static final String FARM = """
             package com.refbot.params.bot;
 
-            import com.botmaker.plugin.api.params.Param;
+            import com.botmaker.bot.params.Param;
             import java.util.List;
 
             @Param

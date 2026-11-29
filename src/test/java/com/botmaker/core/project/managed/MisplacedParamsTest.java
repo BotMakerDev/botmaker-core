@@ -6,7 +6,7 @@ package com.botmaker.core.project.managed;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.index.BotIndex;
-import com.botmaker.plugin.api.params.Param;
+import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.host.PluginCoordinate;
 import org.junit.jupiter.api.Test;
