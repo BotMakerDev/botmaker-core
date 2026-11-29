@@ -222,6 +222,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   bots and its log too; the runs, values, history and calls it hands out make each later call inside that set too
   (a proxy), and a dev reload's restart thread runs in it. Since phase 0c `PluginWindows.closeAll` takes the set
   rebinding, so a client closes only that set's windows.
+- **Which open bot Studio shows** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 4):
+  `Request.Shown` (`shown`, `CoreClient.shown`) says a channel's bot is the one Studio shows, or that Studio left it
+  for another bot or Home; a bot left stays open, and a tool call naming no project goes to the one shown.
 - **Runs of a bot that is not open** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 3):
   `Request.StartRuns` (`startRuns`, on a channel with or without a project) and `run_bot {project}` naming a bot
   that is not open (its folder, or its name under the projects folder) start its runs without opening it.

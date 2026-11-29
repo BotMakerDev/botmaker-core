@@ -252,6 +252,11 @@ public final class CoreClient implements AutoCloseable {
         return leave(false);
     }
 
+    /** Studio shows this client's bot now, or left it for another or Home ({@link Request.Shown}). */
+    public EditResult shown(boolean shown) throws IOException {
+        return ask(new Request.Shown(ids.incrementAndGet(), shown), ANSWER_TIMEOUT);
+    }
+
     /** {@link #leave()}, the bot running now kept going when {@code keepRun} ({@link Request.Close}). */
     public EditResult leave(boolean keepRun) throws IOException {
         return ask(new Request.Close(ids.incrementAndGet(), keepRun), ANSWER_TIMEOUT);

@@ -431,6 +431,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 }
                 answer(channel, start.id(), result);
             });
+            case Request.Shown ask -> inTurn(() -> answer(channel, ask.id(), shown(channel, ask.shown())));
             case Request.Close ask -> inTurn(() -> {
                 OpenProject project = attached.get(channel);
                 if (project != null) project.drain();
@@ -547,6 +548,18 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             if (failed.getCause() instanceof IllegalArgumentException refused) throw refused;
             throw failed;
         }
+    }
+
+    /**
+     * The bot {@code channel} is on is the one Studio shows, or no longer is ({@link Request.Shown}): another client's
+     * shown bot is left alone. On the opener's thread.
+     */
+    private EditResult shown(Channel channel, boolean isShown) {
+        OpenProject project = attached.get(channel);
+        if (project == null) return new EditResult.Refused("No project is open.");
+        if (isShown) shown = project.directory();
+        else if (project.directory().equals(shown)) shown = null;
+        return new EditResult.Accepted(List.of());
     }
 
     private EditResult open(Channel channel, String directory) {

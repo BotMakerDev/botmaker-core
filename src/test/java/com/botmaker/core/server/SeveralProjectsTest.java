@@ -76,6 +76,31 @@ class SeveralProjectsTest {
     }
 
     @Test
+    void aClientSaysWhichOfItsBotsIsShown(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient first = CoreClient.connect(at, "1.0", event -> { }, () -> { });
+                 CoreClient second = CoreClient.connect(at, "1.0", event -> { }, () -> { });
+                 CoreClient none = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                first.open(a);
+                second.open(b);
+                Projects open = core.projects();
+
+                assertInstanceOf(EditResult.Accepted.class, first.shown(true));
+                assertEquals(a, open.shown().orElseThrow(), "switched back to a");
+                assertInstanceOf(EditResult.Accepted.class, second.shown(false));
+                assertEquals(a, open.shown().orElseThrow(), "b left, a's shown kept");
+                assertInstanceOf(EditResult.Accepted.class, first.shown(false));
+                assertTrue(open.shown().isEmpty(), "Home shown");
+                assertEquals(List.of(a, b), open.projectDirs(), "a bot left stays open");
+                assertInstanceOf(EditResult.Refused.class, none.shown(true), "no project on that channel");
+            }
+        }
+    }
+
+    @Test
     void oneChannelOpeningAnotherLeavesTheFirstOpenForItsOtherClients(@TempDir Path cache, @TempDir Path projects)
             throws Exception {
         Path a = bot(projects, "a");

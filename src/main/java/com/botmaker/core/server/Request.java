@@ -53,6 +53,7 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.Answer.class, name = "answer"),
         @JsonSubTypes.Type(value = Request.Debugging.class, name = "debugging"),
         @JsonSubTypes.Type(value = Request.Close.class, name = "close"),
+        @JsonSubTypes.Type(value = Request.Shown.class, name = "shown"),
         @JsonSubTypes.Type(value = Request.WatchCalls.class, name = "watchCalls"),
         @JsonSubTypes.Type(value = Request.PilotWatch.class, name = "pilotWatch"),
         @JsonSubTypes.Type(value = Request.PilotStart.class, name = "pilotStart"),
@@ -327,6 +328,14 @@ public sealed interface Request {
      * client to leave ends it.
      */
     record Close(long id, boolean keepRun) implements Request {
+    }
+
+    /**
+     * Studio shows this channel's bot ({@code shown}) or left it for another bot or Home (plan
+     * {@code 2026-11-29-run-page-and-open-bots.md} phase 4): a tool call naming no project goes to the bot shown. A bot
+     * left stays open, its channel attached. Answered at once; refused on a channel with no project.
+     */
+    record Shown(long id, boolean shown) implements Request {
     }
 
     /**

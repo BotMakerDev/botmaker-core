@@ -72,6 +72,8 @@ class RequestJsonTest {
                 new Request.Debugging(18, Request.Debugging.Step.CONTINUE),
                 new Request.Close(7, false),
                 new Request.Close(8, true),
+                new Request.Shown(39, true),
+                new Request.Shown(40, false),
                 new Request.WatchCalls(9),
                 new Request.PilotWatch(40),
                 new Request.PilotStart(41, null),
