@@ -262,6 +262,45 @@ public final class SideRunner implements SideRuns {
         return process;
     }
 
+    /**
+     * Starts {@code build} as the run {@code runId} of a bot that is not open (plan
+     * {@code 2026-11-29-run-page-and-open-bots.md} phase 3): the agent rewrites each of {@code pooled}, and its output
+     * goes to that run's log of {@link SeveralRuns#log}. This core's end ends it, as it ends a call.
+     *
+     * @param afterEnd what the run's end does once its process is gone (its plan forgotten, its values committed)
+     */
+    public static Process startHome(CallBuild build, String runId, List<RunPlan.Pooled> pooled, Path registry,
+                                    Runnable afterEnd) throws IOException {
+        ProjectConfig config = build.config();
+        BotJvm.Agent agent = BotJvm.homeAgent(config, build.classes(), runId, pooled, registry);
+        List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
+        command.addAll(BotJvm.options(Map.of()));
+        command.addAll(agent.arguments());
+        command.addAll(List.of("-cp", String.join(File.pathSeparator, build.classpath()), config.entryClassName()));
+        Path log = SeveralRuns.log(config.projectPath(), runId);
+        Process process;
+        try {
+            Files.createDirectories(log.getParent());
+            process = new ProcessBuilder(command).directory(config.projectPath().toFile())
+                    .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        } catch (IOException notStarted) {
+            Files.deleteIfExists(agent.plan());
+            throw notStarted;
+        }
+        LIVE.add(process);
+        process.onExit().thenRun(() -> {
+            LIVE.remove(process);
+            try {
+                Files.deleteIfExists(agent.plan());
+            } catch (IOException left) {
+                // A plan left beside the classes is read by no later run: each names its own.
+            }
+            afterEnd.run();
+        });
+        keep(build.classes().getParent(), process.onExit());
+        return process;
+    }
+
     /** Keeps {@code build} from {@link #prune} until {@code until} completes: a live call loads its classes lazily. */
     static void keep(Path build, CompletableFuture<?> until) {
         CALL_BUILDS_IN_USE.merge(build, 1, Integer::sum);

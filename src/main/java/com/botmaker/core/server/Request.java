@@ -46,6 +46,7 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.Run.class, name = "run"),
         @JsonSubTypes.Type(value = Request.RunEntry.class, name = "runEntry"),
         @JsonSubTypes.Type(value = Request.RunSeveral.class, name = "runSeveral"),
+        @JsonSubTypes.Type(value = Request.StartRuns.class, name = "startRuns"),
         @JsonSubTypes.Type(value = Request.Try.class, name = "try"),
         @JsonSubTypes.Type(value = Request.Debug.class, name = "debug"),
         @JsonSubTypes.Type(value = Request.Stop.class, name = "stop"),
@@ -92,6 +93,24 @@ public sealed interface Request {
             if (ask == null) throw new IllegalArgumentException("a start of several runs says what it asks");
             if (token == null || !token.matches("[A-Za-z0-9-]{1,64}")) {
                 throw new IllegalArgumentException("a start of several runs has a token of letters, digits and dashes");
+            }
+        }
+    }
+
+    /**
+     * Starts the runs {@code ask} asks for of the bot in {@code bot}, open or not, from a channel with or without a
+     * project (Home's run page, plan {@code 2026-11-29-run-page-and-open-bots.md} phase 3): opening nothing, and
+     * changing no channel's project. Answered once they started, what started told first, to this channel only, as
+     * {@code CoreEvent.RunsStarted} named {@code token}.
+     *
+     * @param bot the bot's folder
+     */
+    record StartRuns(long id, String bot, SeveralAsk ask, String token) implements Request {
+        public StartRuns {
+            if (bot == null || bot.isBlank()) throw new IllegalArgumentException("a start of runs names its bot's folder");
+            if (ask == null) throw new IllegalArgumentException("a start of runs says what it asks");
+            if (token == null || !token.matches("[A-Za-z0-9-]{1,64}")) {
+                throw new IllegalArgumentException("a start of runs has a token of letters, digits and dashes");
             }
         }
     }

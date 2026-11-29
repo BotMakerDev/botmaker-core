@@ -59,6 +59,7 @@ class RequestJsonTest {
                 new Request.RunEntry(13, "Explore map", "com.example.ExploreMap"),
                 new Request.RunEntry(32, "Keep exploring", "com.example.KeepExploring", "eyJtaW51dGVzIjoxfQ"),
                 new Request.RunSeveral(30, SeveralAsk.of(3), "5f0c-ab12"),
+                new Request.StartRuns(38, "/home/me/BotMakerProjects/Farm", SeveralAsk.of(2), "5f0c-ab14"),
                 new Request.RunSeveral(31, SeveralAsk.pinned(3, SeveralAsk.How.COUNT,
                         List.of("2:INSTANCE=Instance.named(\"ld-1\")")), "5f0c-ab13"),
                 new Request.Try(14, new TrialAsk.OnItsOwn("com.mybot", "Mybot", "ore", true)),

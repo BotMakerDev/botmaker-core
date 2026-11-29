@@ -83,11 +83,41 @@ final class CallValues {
         for (Path file : javaFiles(starting)) files.put(file.getFileName().toString(), file);
         for (Path file : javaFiles(mine)) files.put(file.getFileName().toString(), file);
         Map<String, String> out = new LinkedHashMap<>();
-        for (Path file : files.values()) read(level, Files.readString(file), out, bot);
+        for (Path file : files.values()) read(level, Files.readString(file), out, false, bot.toString());
         return out;
     }
 
-    private static void read(JavaLevel level, String source, Map<String, String> out, CalledBot bot) {
+    /**
+     * The runner's values of a bot run while it is not open (plan {@code 2026-11-29-run-page-and-open-bots.md} phase
+     * 3): each parameter of its {@code params/}, every group below it, as a method the agent rewrites in {@code build}.
+     * A parameter the build no longer has keeps its starting value; with no {@code params/} (never opened) all do.
+     */
+    static List<RunPlan.Pooled> own(JavaLevel level, CallBuild build) throws IOException {
+        Path params = build.config().parametersPackageDir();
+        Map<String, String> values = new LinkedHashMap<>();
+        if (Files.isDirectory(params)) {
+            List<Path> files;
+            try (Stream<Path> each = Files.walk(params)) {
+                files = each.filter(path -> path.toString().endsWith(".java")).sorted().toList();
+            }
+            String bot = build.config().projectPath().getFileName().toString();
+            for (Path file : files) read(level, Files.readString(file), values, true, bot);
+        }
+        List<RunPlan.Pooled> out = new ArrayList<>();
+        values.forEach((key, java) -> {
+            String owner = key.substring(0, key.indexOf('#'));
+            String method = key.substring(key.indexOf('#') + 1);
+            descriptor(build.classes(), owner, method).ifPresent(
+                    descriptor -> out.add(new RunPlan.Pooled(owner, method, descriptor, java, "", List.of())));
+        });
+        return out;
+    }
+
+    /**
+     * Each parameter of {@code source}'s {@code @Param} groups into {@code out}, keyed {@code Group#method}, or
+     * {@code pkg.Group#method} when {@code qualified}; {@code to} names the bot a value that cannot go is said for.
+     */
+    private static void read(JavaLevel level, String source, Map<String, String> out, boolean qualified, String to) {
         CompilationUnit unit = SourceParser.parse(level, source);
         if (SourceParser.hasSyntaxErrors(unit)) return;
         List<String> imports = new ArrayList<>();
@@ -108,11 +138,14 @@ final class CallValues {
                     continue;
                 }
                 String name = group.getName().getIdentifier() + "." + method.getName().getIdentifier();
+                String owner = qualified && unit.getPackage() != null
+                        ? unit.getPackage().getName().getFullyQualifiedName() + "." + group.getName().getIdentifier()
+                        : group.getName().getIdentifier();
                 try {
-                    out.put(group.getName().getIdentifier() + "#" + method.getName().getIdentifier(),
+                    out.put(owner + "#" + method.getName().getIdentifier(),
                             Canonical.of(new JavaValue(returned.getExpression(), imports, "")));
                 } catch (Canonical.Unwritten e) {
-                    System.err.println("[BotMaker] " + name + " goes to " + bot + " at its own starting value: "
+                    System.err.println("[BotMaker] " + name + " goes to " + to + " at its own starting value: "
                             + e.getMessage());
                 }
             }

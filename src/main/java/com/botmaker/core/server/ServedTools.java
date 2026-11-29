@@ -60,6 +60,11 @@ public final class ServedTools {
      */
     static final Set<String> ON_A_PROJECT = Set.of("run_bot", "stop", "run_state", "read_trace", "reports",
             "close_project", "reload_plugins", "operations");
+    /**
+     * The run tools whose {@link #PROJECT} may name a bot that is not open (plan 2026-11-29 phase 3): its runs start,
+     * go and stop without opening it.
+     */
+    static final Set<String> ANY_BOT = Set.of("run_bot", "stop", "run_state", "read_trace");
     /** The open project a call of a tool of {@link #ON_A_PROJECT} acts on, bound while it runs. */
     private static final ScopedValue<Path> CALLED_ON = ScopedValue.newInstance();
 
@@ -94,6 +99,8 @@ public final class ServedTools {
     /** The client the core's own tools ask first, the last one that said it admits. */
     private volatile Channel admitting;
     private volatile Which projects = named -> Resolved.NONE_OPEN;
+    /** As {@link #projects}, a named bot that is not open found too: the tools of {@link #ANY_BOT}. */
+    private volatile Which bots = named -> Resolved.NONE_OPEN;
     /** The core's own tools over each open project's files, by its folder, in the order they opened. */
     private final Map<Path, List<SyncToolSpecification>> own = new LinkedHashMap<>();
     /** The core's home and run tools, served after every client's, so a client's of the same name wins. */
@@ -133,11 +140,15 @@ public final class ServedTools {
     }
 
     /** Which open project each call acts on, from now on. */
-    void resolveBy(Which projects) {
+    void resolveBy(Which projects, Which bots) {
         this.projects = projects;
+        this.bots = bots;
     }
 
-    /** The open project the running call of a tool of {@link #ON_A_PROJECT} acts on; empty outside one. */
+    /**
+     * The project the running call of a tool of {@link #ON_A_PROJECT} acts on, open, or for {@link #ANY_BOT} a bot's
+     * folder that may not be; empty outside one.
+     */
     static Optional<Path> calledOn() {
         return CALLED_ON.isBound() ? Optional.of(CALLED_ON.get()) : Optional.empty();
     }
@@ -352,7 +363,7 @@ public final class ServedTools {
         String name = tool.tool().name();
         if (!ON_A_PROJECT.contains(name)) return tool;
         return kept("core:" + name, withProject(tool.tool()), was, (exchange, request) -> {
-            Resolved on = projects.resolve(named(request));
+            Resolved on = (ANY_BOT.contains(name) ? bots : projects).resolve(named(request));
             if (on.refused() != null) return failed(on.refused());
             // None open: the tool says so in its own words.
             if (on.dir() == null) return tool.callHandler().apply(exchange, without(request));

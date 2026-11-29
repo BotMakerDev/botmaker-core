@@ -168,11 +168,13 @@ final class RunTools {
                             : ", claiming " + String.join(", ", run.claims()) + "."))
                     .orElse("Run " + runId + " does not go: it ended, or is no run of this bot.");
         }
-        String state = log.state();
+        // The run log hears only open bots' runs.
+        boolean logged = !runs.notOpen();
+        String state = logged ? log.state() : "None of this bot's runs goes.";
         List<RunRegistry.LiveRun> going = runs.projectDir().map(dir -> SeveralRuns.of(runs.registry(), dir))
                 .orElse(List.of());
         if (going.isEmpty()) return state;
-        return (log.busy() ? state + " " : "") + going.size() + (going.size() == 1 ? " run" : " runs")
+        return (logged && log.busy() ? state + " " : "") + going.size() + (going.size() == 1 ? " run" : " runs")
                 + " of this bot go: " + String.join(", ", going.stream().map(RunRegistry.LiveRun::runId).toList())
                 + ".";
     }
@@ -181,7 +183,7 @@ final class RunTools {
     static String stopped(BotRuns runs, RunLog log, String runId) {
         if (!present(runId)) {
             // With no one run going, a plain stop is for this bot's several runs, whichever process started them.
-            boolean several = !log.busy() && runs.projectDir()
+            boolean several = (runs.notOpen() || !log.busy()) && runs.projectDir()
                     .map(dir -> !SeveralRuns.of(runs.registry(), dir).isEmpty()).orElse(false);
             if (!several) return runs.stop();
             runId = "all";
@@ -257,7 +259,8 @@ final class RunTools {
             }
             SeveralAsk ask = call.several();
             // A count starts nothing, so it is asked while a run goes too.
-            if (ask.how() == SeveralAsk.How.COUNT) return several(driver.runSeveral(ask));
+            // The run log hears no bot that is not open: its runs go beside whatever it says goes.
+            if (ask.how() == SeveralAsk.How.COUNT || driver.notOpen()) return several(driver.runSeveral(ask));
             return idle(log, () -> several(driver.runSeveral(ask)));
         }
         if (Boolean.TRUE.equals(call.dry_run()) || Boolean.TRUE.equals(call.all_or_none())
@@ -271,8 +274,13 @@ final class RunTools {
             throw new IllegalArgumentException(going.size() + (going.size() == 1 ? " run of this bot goes"
                     : " runs of this bot go") + ": stop them first (stop with run_id all), or wait for them.");
         }
+        if (driver.notOpen() && (present(call.entry()) || (call.seconds() != null && call.seconds() > 0))) {
+            throw new IllegalArgumentException("A bot that is not open runs its main, unwaited: read_trace with its "
+                    + "run_id reads it.");
+        }
         if (call.entry() == null || call.entry().isBlank()) {
             if (present(call.args())) throw new IllegalArgumentException("args go with entry: the bot's main takes none.");
+            if (driver.notOpen()) return driver.runBot();
             return started(log, call.seconds(), driver::runBot);
         }
         RunEntries.Declared entry = RunEntries.require(call.entry());
@@ -302,6 +310,9 @@ final class RunTools {
         Level level = call.level() == null || call.level().isBlank() ? null : Level.fromId(call.level());
         if (level == Level.UNKNOWN) throw new IllegalArgumentException("level is debug, info, warn or error.");
         if (present(call.run_id())) return ownOutput(driver, call.run_id(), lines);
+        if (driver.notOpen() && call.run() == null) {
+            throw new IllegalArgumentException("A bot that is not open is read by run_id: run_state lists its runs.");
+        }
         if (call.run() != null && !call.run().isBlank()) {
             return PastRuns.trace(project(driver), call.run(), level, lines);
         }

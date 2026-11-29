@@ -112,6 +112,19 @@ public final class BotJvm {
         return new Agent(argument, plan);
     }
 
+    /**
+     * {@link #pooledAgent} for a run of a bot that is not open (plan {@code 2026-11-29-run-page-and-open-bots.md}
+     * phase 3): its classes are {@code classes}, a compile for calls, and the agent rewrites each of {@code pooled}
+     * (the runner's values, then what the run was dealt) to return it.
+     */
+    public static Agent homeAgent(ProjectConfig config, Path classes, String runId, List<RunPlan.Pooled> pooled,
+                                  Path registry) throws IOException {
+        Path plan = runPlan(config, runId);
+        List<String> argument = agent(config, null, classes, plan, pooled, true, Optional.of(runId),
+                Optional.of(registry), Optional.of(HostFolders.root()));
+        return new Agent(argument, plan);
+    }
+
     /** The agent's command-line argument and the plan file it names. */
     public record Agent(List<String> arguments, Path plan) {
 

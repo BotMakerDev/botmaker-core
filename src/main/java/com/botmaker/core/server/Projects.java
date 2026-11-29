@@ -23,7 +23,11 @@ import com.botmaker.core.plugin.HostServices;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.UiPort;
+import com.botmaker.core.calls.HomeRuns;
+import com.botmaker.core.config.AppPaths;
 import com.botmaker.core.run.RunEntries;
+import com.botmaker.core.run.claims.PooledRuns;
+import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,6 +35,7 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -96,6 +101,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private final CoreWatch watch = new CoreWatch(Clock.systemUTC());
     /** What each start of several runs the MCP asked for was told to have started, until it is answered. */
     private final Map<String, Optional<CoreEvent.RunsStarted>> several = new ConcurrentHashMap<>();
+    /** What starts the runs of a bot that is not open (plan 2026-11-29 phase 3). */
+    private volatile HomeRuns homeRuns = HomeRuns.ofThisPc();
     /**
      * Every open project by its folder, the one last opened or opened again last. Replaced whole on the opener's
      * thread (and by {@link #close}), read anywhere.
@@ -134,7 +141,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         this.tools = tools;
         this.pilot = pilot;
         tools.watch(event -> watch.feed().told(event, "mcp"));
-        tools.resolveBy(this::resolve);
+        tools.resolveBy(this::resolve, this::resolveBot);
         tools.fallback(CoreHome.served(JSON, this, log));
         tools.held(CoreHome.device(JSON));
         tools.lasting(CoreHome.lasting(JSON, this));
@@ -208,6 +215,72 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         if (now.size() == 1) return ServedTools.Resolved.of(now.keySet().iterator().next());
         return ServedTools.Resolved.refused("Several bots are open (" + names(now.keySet())
                 + "): say which by project.");
+    }
+
+    /**
+     * As {@link #resolve}, a named bot that is not open found too: its folder, absolute or by its name under
+     * {@link AppPaths#projectsRoot()}, when it holds a bot (plan 2026-11-29 phase 3, the run tools).
+     */
+    ServedTools.Resolved resolveBot(String named) {
+        ServedTools.Resolved open = resolve(named);
+        if (named == null || open.refused() == null || opened.keySet().stream().anyMatch(dir -> names(dir, named))) {
+            return open;
+        }
+        return botFolder(named).map(ServedTools.Resolved::of).orElse(open);
+    }
+
+    /** The bot folder {@code named} names: a folder of its own, or one under the projects folder; empty for none. */
+    private static Optional<Path> botFolder(String named) {
+        try {
+            Path given = Path.of(named);
+            Path root = AppPaths.projectsRoot().toAbsolutePath().normalize();
+            Path dir = (given.isAbsolute() ? given : root.resolve(given)).toAbsolutePath().normalize();
+            // A name stays inside the projects folder; a folder outside it is named by its absolute path.
+            if (!given.isAbsolute() && !dir.startsWith(root)) return Optional.empty();
+            return Files.isRegularFile(dir.resolve("pom.xml")) ? Optional.of(dir) : Optional.empty();
+        } catch (RuntimeException notAPath) {
+            return Optional.empty();
+        }
+    }
+
+    /** The bot the running run tool names that is not open; empty for an open one, or outside such a call. */
+    private Optional<Path> homeBot() {
+        return ServedTools.calledOn().filter(dir -> !opened.containsKey(dir));
+    }
+
+    /** Who starts the runs of a bot that is not open, from now on: a test's builds and registry. */
+    void homeRunsBy(HomeRuns runs) {
+        this.homeRuns = runs;
+    }
+
+    /**
+     * Starts the runs {@code ask} asks for of the bot in {@code bot}, opening nothing (plan 2026-11-29 phase 3): an open
+     * one's through its project, as its own several runs, told to its clients too; another built and started apart.
+     *
+     * @param token what the told start is named by
+     * @throws IllegalArgumentException with why none started
+     */
+    public CoreEvent.RunsStarted startRuns(Path bot, SeveralAsk ask, String token) {
+        Path dir = bot.toAbsolutePath().normalize();
+        OpenProject project = opened.get(dir);
+        if (project == null) {
+            try {
+                return homeRuns.start(dir, ask, token);
+            } catch (PooledRuns.Refused refused) {
+                throw new IllegalArgumentException(refused.getMessage());
+            }
+        }
+        several.put(token, Optional.empty());
+        Optional<CoreEvent.RunsStarted> started;
+        try {
+            if (project.ask(new Request.RunSeveral(asks.incrementAndGet(), ask, token)).join()
+                    instanceof EditResult.Refused refused) {
+                throw new IllegalArgumentException(refused.reason());
+            }
+        } finally {
+            started = several.remove(token);
+        }
+        return started.orElseThrow(() -> new IllegalArgumentException("The runs were stopped before they started."));
     }
 
     private static boolean names(Path dir, String named) {
@@ -340,6 +413,24 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 answer(channel, called.id(), new EditResult.Accepted(List.of()));
             }
             case Request.ForPilot ask -> pilotAsk(channel, ask);
+            // Home's run page: with or without a project, on a thread of its own, as a compile takes a while.
+            case Request.StartRuns start -> Thread.ofVirtual().name("core-start-runs").start(() -> {
+                EditResult result;
+                try {
+                    Path bot = Path.of(start.bot()).toAbsolutePath().normalize();
+                    CoreEvent.RunsStarted started = startRuns(bot, start.ask(), start.token());
+                    // A channel on that bot heard it already, as its project told its clients.
+                    OpenProject on = attached.get(channel);
+                    if (on == null || !on.directory().equals(bot)) channel.send(CoreJson.write(new Reply.Told(started)));
+                    result = new EditResult.Accepted(List.of());
+                } catch (IllegalArgumentException | CompletionException refused) {
+                    result = new EditResult.Refused(refused.getMessage());
+                } catch (RuntimeException failed) {
+                    // Any other failure still answers, or the client waits on this id for good.
+                    result = new EditResult.Refused("The runs could not start: " + failed);
+                }
+                answer(channel, start.id(), result);
+            });
             case Request.Close ask -> inTurn(() -> {
                 OpenProject project = attached.get(channel);
                 if (project != null) project.drain();
@@ -760,11 +851,31 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
      */
     @Override
     public Optional<Path> projectDir() {
+        Optional<Path> home = homeBot();
+        if (home.isPresent()) return home;
         return Optional.ofNullable(called()).map(OpenProject::directory);
     }
 
     @Override
+    public boolean notOpen() {
+        return homeBot().isPresent();
+    }
+
+    @Override
+    public RunRegistry registry() {
+        return homeRuns.registry();
+    }
+
+    @Override
     public String runBot() {
+        Optional<Path> home = homeBot();
+        if (home.isPresent()) {
+            CoreEvent.RunsStarted started = startRuns(home.get(), SeveralAsk.of(1), UUID.randomUUID().toString());
+            String name = home.get().getFileName().toString();
+            if (started.runs().isEmpty()) throw new IllegalArgumentException(name + " did not start: " + started.words());
+            return "Started " + name + " without opening it, run " + started.runs().getFirst().runId()
+                    + ". read_trace and run_state with its run_id read it; stop with it ends it.";
+        }
         return started("the bot", Request.Run::new);
     }
 
@@ -776,6 +887,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     @Override
     public CoreEvent.RunsStarted runSeveral(SeveralAsk ask) {
         String token = UUID.randomUUID().toString();
+        Optional<Path> home = homeBot();
+        if (home.isPresent()) return startRuns(home.get(), ask, token);
         several.put(token, Optional.empty());
         Optional<CoreEvent.RunsStarted> started;
         try {
@@ -789,6 +902,12 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     @Override
     public String stop() {
+        Optional<Path> home = homeBot();
+        if (home.isPresent()) {
+            int stopped = homeRuns.stopAll(home.get());
+            return stopped == 0 ? "None of this bot's runs goes." : "Stopped " + stopped
+                    + (stopped == 1 ? " run" : " runs") + ". run_state says when they have ended.";
+        }
         if (!log.busy()) return "Nothing runs.";
         boolean debugging = log.debugging();
         asked(debugging ? id -> new Request.Debugging(id, Request.Debugging.Step.STOP) : Request.Stop::new);

@@ -22,6 +22,14 @@ public interface BotRuns {
         return Optional.empty();
     }
 
+    /**
+     * Whether the bot the call names is not open (plan {@code 2026-11-29-run-page-and-open-bots.md} phase 3): its runs
+     * start apart, the run log hears none of them, so none is waited for.
+     */
+    default boolean notOpen() {
+        return false;
+    }
+
     /** ▶ Run the bot, as the toolbar does. */
     String runBot();
 

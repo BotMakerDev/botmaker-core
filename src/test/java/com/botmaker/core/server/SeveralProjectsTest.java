@@ -3,7 +3,13 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.edit.EditResult;
+import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.run.claims.RunRegistry;
+import com.botmaker.core.run.claims.SeveralAsk;
+import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.shared.tools.UserDirs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -13,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -108,6 +115,57 @@ class SeveralProjectsTest {
             running.ask(new Request.Stop(0)).join();
             awaitTrue(() -> open.projectDirs().equals(List.of(b)), () -> "a closes once its run ended: "
                     + open.projectDirs());
+        }
+    }
+
+    @Test
+    void startingABotThatIsNotOpenOpensNothing(@TempDir Path cache, @TempDir Path projects, @TempDir Path data)
+            throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        Files.writeString(b.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(b.resolve("loop"), "");
+        String before = System.getProperty(UserDirs.DATA_PROPERTY);
+        System.setProperty(UserDirs.DATA_PROPERTY, data.toString());
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            Projects open = core.projects();
+            HomeRuns runs = new HomeRuns(dir -> List.of(), RunRegistry.ofThisPc());
+            open.homeRunsBy(runs);
+            open.open(a);
+
+            CoreEvent.RunsStarted started = open.startRuns(b, SeveralAsk.of(2), "home-1");
+
+            assertEquals(2, started.runs().size(), started.words());
+            assertEquals(List.of(a), open.projectDirs(), "b is not opened");
+            assertEquals(2, SeveralRuns.of(runs.registry(), b).size(), "both of b's runs live");
+            assertEquals(2, runs.stopAll(b));
+        } finally {
+            if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
+            else System.setProperty(UserDirs.DATA_PROPERTY, before);
+        }
+    }
+
+    @Test
+    void startingAnOpenBotGoesThroughItsProject(@TempDir Path cache, @TempDir Path projects, @TempDir Path data)
+            throws Exception {
+        Path a = bot(projects, "a");
+        String before = System.getProperty(UserDirs.DATA_PROPERTY);
+        System.setProperty(UserDirs.DATA_PROPERTY, data.toString());
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            List<CoreEvent> heard = new CopyOnWriteArrayList<>();
+            try (CoreClient studio = CoreClient.connect(at, "1.0", heard::add, () -> { })) {
+                assertInstanceOf(EditResult.Accepted.class, studio.open(a));
+
+                CoreEvent.RunsStarted started = core.projects().startRuns(a, SeveralAsk.of(1), "home-2");
+
+                assertEquals(1, started.runs().size(), started.words());
+                awaitTrue(() -> heard.stream().anyMatch(event -> event instanceof CoreEvent.RunsStarted told
+                        && told.asked().equals("home-2")), () -> "a's client heard its project start it: " + heard);
+            }
+        } finally {
+            if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
+            else System.setProperty(UserDirs.DATA_PROPERTY, before);
         }
     }
 

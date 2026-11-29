@@ -222,6 +222,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   bots and its log too; the runs, values, history and calls it hands out make each later call inside that set too
   (a proxy), and a dev reload's restart thread runs in it. Since phase 0c `PluginWindows.closeAll` takes the set
   rebinding, so a client closes only that set's windows.
+- **Runs of a bot that is not open** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 3):
+  `Request.StartRuns` (`startRuns`, on a channel with or without a project) and `run_bot {project}` naming a bot
+  that is not open (its folder, or its name under the projects folder) start its runs without opening it.
+  `calls.HomeRuns` builds it as a called bot is (`target/botmaker-calls/`, so `target/classes` and `params/` stay as
+  they are), runs each on the runner's own `params/` values (the agent rewrites them; never opened: its starting
+  values), deals the bot's own pools (not its plugins': they are not loaded), and holds each in the run registry, its
+  output in `target/botmaker-several/<run id>.log`. An open bot's start goes through its project as its several runs.
+  `run_state`, `stop` and `read_trace {run_id}` name such a bot too; it is not waited for, and `read_trace` reads it by
+  `run_id` only.
 - **MCP tools name their project** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 2): the core's
   file tools, its headless plugin tools, and `run_bot`, `stop`, `run_state`, `read_trace`, `reports`, `close_project`
   `reload_plugins` and `operations` take an optional `project`, an open bot's folder name (or its folder). A call naming none goes

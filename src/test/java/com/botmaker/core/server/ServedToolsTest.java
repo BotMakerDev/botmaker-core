@@ -5,7 +5,10 @@ package com.botmaker.core.server;
 
 import com.botmaker.core.assist.CoreHome;
 import com.botmaker.core.assist.RunLog;
+import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.edit.EditResult;
+import com.botmaker.core.run.claims.RunRegistry;
+import com.botmaker.shared.tools.UserDirs;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
@@ -161,6 +164,38 @@ class ServedToolsTest {
             assertTrue(text(call(core, "list_files", Map.of("project", "abot"))).contains("Abot.java"));
             McpSchema.CallToolResult closed = call(core, "list_files", Map.of("project", "cbot"));
             assertTrue(closed.isError() && text(closed).contains("cbot is not open (open: abot, bbot)"), text(closed));
+        }
+    }
+
+    /** run_bot naming a bot that is not open starts it apart; run_state and stop name it the same way (phase 3). */
+    @Test
+    void runBotNamingABotThatIsNotOpenStartsItWithoutOpeningIt(@TempDir Path cache, @TempDir Path projects,
+                                                               @TempDir Path data) throws Exception {
+        Path a = bot(projects, "abot");
+        Path b = bot(projects, "bbot");
+        Files.writeString(b.resolve("src/main/java/com/bbot/Bbot.java"), "package com.bbot;\npublic class Bbot {\n"
+                + "    public static void main(String[] args) throws Exception {\n        Thread.sleep(60_000);\n"
+                + "    }\n}\n");
+        String before = System.getProperty(UserDirs.DATA_PROPERTY);
+        System.setProperty(UserDirs.DATA_PROPERTY, data.toString());
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            core.projects().homeRunsBy(new HomeRuns(dir -> List.of(), RunRegistry.ofThisPc()));
+            core.projects().open(a);
+            String bot = b.toAbsolutePath().toString();
+
+            String started = text(call(core, "run_bot", Map.of("project", bot)));
+            assertTrue(started.startsWith("Started bbot without opening it, run "), started);
+            assertEquals(List.of(a.toAbsolutePath().normalize()), core.projects().projectDirs());
+            String state = text(call(core, "run_state", Map.of("project", bot)));
+            assertTrue(state.contains("1 run of this bot go"), state);
+            McpSchema.CallToolResult listed = call(core, "list_files", Map.of("project", bot));
+            assertTrue(listed.isError(), "a file tool names open bots only: " + text(listed));
+
+            String stopped = text(call(core, "stop", Map.of("project", bot)));
+            assertTrue(stopped.startsWith("Stopped 1 run"), stopped);
+        } finally {
+            if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
+            else System.setProperty(UserDirs.DATA_PROPERTY, before);
         }
     }
 
