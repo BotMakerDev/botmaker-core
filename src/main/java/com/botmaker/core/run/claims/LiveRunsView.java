@@ -73,14 +73,22 @@ public record LiveRunsView(List<Group> groups) {
      * @param lastLine the last line it printed; empty when it printed none, or keeps no output this PC reads
      * @param statuses how it goes, one status per plugin coordinate (2026-11-29); a picture's file is found by
      *                 {@link StoredStatus.Shot#in} the registry's folder
+     * @param parent   the run id of the run that called it ({@code LiveRun.parent}); empty for one no run called
      */
     public record Live(String runId, long startedMillis, List<Hold> holds, List<String> claims, String lastLine,
-                       Map<String, StoredStatus> statuses) {
+                       Map<String, StoredStatus> statuses, String parent) {
         public Live {
             holds = List.copyOf(holds);
             claims = List.copyOf(claims);
             lastLine = lastLine == null ? "" : lastLine;
             statuses = statuses == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(statuses));
+            parent = parent == null ? "" : parent;
+        }
+
+        /** A run no other run called. */
+        public Live(String runId, long startedMillis, List<Hold> holds, List<String> claims, String lastLine,
+                    Map<String, StoredStatus> statuses) {
+            this(runId, startedMillis, holds, claims, lastLine, statuses, "");
         }
 
         /** Whether one of its plugins' statuses waits on its user. */
@@ -119,7 +127,8 @@ public record LiveRunsView(List<Group> groups) {
             String name = dir.map(UnpackedBots::nameOf).orElse(bot);
             groups.add(new Group(bot, name, kind, dir, runs.stream().map(run -> new Live(run.runId(),
                     run.startedMillis(), run.holds(), run.claims(),
-                    dir.map(d -> lastLine.apply(new Placed(d, run.runId()))).orElse(""), run.statuses())).toList()));
+                    dir.map(d -> lastLine.apply(new Placed(d, run.runId()))).orElse(""), run.statuses(),
+                    run.parent())).toList()));
         });
         return new LiveRunsView(groups);
     }

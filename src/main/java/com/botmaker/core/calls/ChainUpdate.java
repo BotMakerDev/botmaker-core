@@ -10,6 +10,8 @@ import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.TypeNodes;
 import com.botmaker.java.parse.JavaLevel;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Type;
@@ -69,7 +71,11 @@ public final class ChainUpdate {
         }
     }
 
-    /** The caller's answer for a parameter gone. */
+    /** The caller's answer for a parameter gone; crosses to the core in {@code Request.ApplyUpdate}. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "choice")
+    @JsonSubTypes({
+            @JsonSubTypes.Type(value = Choice.Becomes.class, name = "becomes"),
+            @JsonSubTypes.Type(value = Choice.Drop.class, name = "drop")})
     public sealed interface Choice {
         /** It became {@code newParameter}, one of its {@link Change.Gone#candidates}. */
         record Becomes(String newParameter) implements Choice {}

@@ -4,6 +4,7 @@
 package com.botmaker.core.server;
 
 import com.botmaker.core.CoreJson;
+import com.botmaker.core.calls.ChainUpdate;
 import com.botmaker.core.dashboard.DashboardAccess;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
@@ -172,6 +173,22 @@ public final class CoreClient implements AutoCloseable {
     /** A client's plugin restarts its run {@code entry} on its rebuilt jar; see {@link Request.DevReload}. */
     public EditResult devReload(String groupId, String artifactId, String entry) throws IOException {
         return ask(new Request.DevReload(ids.incrementAndGet(), groupId, artifactId, entry), OPEN_TIMEOUT);
+    }
+
+    /** Links {@code bot} ({@code groupId:artifactId}) at {@code version}; see {@link Request.LinkBot}. */
+    public EditResult linkBot(String bot, String version) throws IOException {
+        return ask(new Request.LinkBot(ids.incrementAndGet(), bot, version), OPEN_TIMEOUT);
+    }
+
+    /** Removes the link to {@code bot}; see {@link Request.UnlinkBot}. */
+    public EditResult unlinkBot(String bot) throws IOException {
+        return ask(new Request.UnlinkBot(ids.incrementAndGet(), bot), OPEN_TIMEOUT);
+    }
+
+    /** Updates {@code bot} to {@code version} with {@code choices}; see {@link Request.ApplyUpdate}. */
+    public EditResult applyUpdate(String bot, String version, Map<String, ChainUpdate.Choice> choices)
+            throws IOException {
+        return ask(new Request.ApplyUpdate(ids.incrementAndGet(), bot, version, choices), OPEN_TIMEOUT);
     }
 
     public EditResult compile() throws IOException {

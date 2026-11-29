@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A client links, unlinks and updates a called bot** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 10):
+  `Request.LinkBot`, `UnlinkBot` and `ApplyUpdate` (`CoreClient.linkBot`, `unlinkBot`, `applyUpdate`) write the pom
+  through `CallLinks` or `ChainUpdate` on the project's thread and reload its libraries; a bot crosses as
+  `groupId:artifactId`, and `ApplyUpdate` plans again before it applies. `ChainUpdate.Choice` crosses as JSON
+  (`choice`: `becomes` or `drop`). `LiveRunsView.Live` carries the run's `parent`, so a client nests a called bot's run
+  under its caller.
+
 - **Updating a called bot** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 9, spec §5.6):
   `calls.ChainUpdate.plan` lists what moving a link to another version does to the caller's copy of its parameters
   (`Added`; `Carried` by the called bot's own `@Migrate` rule, which the copy now keeps; `Gone` with its candidates),

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.core.calls.ChainUpdate;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
 import com.botmaker.core.edit.HistoryStep;
@@ -38,6 +39,9 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.Together.class, name = "together"),
         @JsonSubTypes.Type(value = Request.Reload.class, name = "reload"),
         @JsonSubTypes.Type(value = Request.DevReload.class, name = "devReload"),
+        @JsonSubTypes.Type(value = Request.LinkBot.class, name = "linkBot"),
+        @JsonSubTypes.Type(value = Request.UnlinkBot.class, name = "unlinkBot"),
+        @JsonSubTypes.Type(value = Request.ApplyUpdate.class, name = "applyUpdate"),
         @JsonSubTypes.Type(value = Request.Compile.class, name = "compile"),
         @JsonSubTypes.Type(value = Request.Run.class, name = "run"),
         @JsonSubTypes.Type(value = Request.RunEntry.class, name = "runEntry"),
@@ -257,6 +261,45 @@ public sealed interface Request {
      * Accepted once the reload started; refused, nothing stopped, with why.
      */
     record DevReload(long id, String groupId, String artifactId, String entry) implements Request {
+    }
+
+    /**
+     * Links the bot {@code bot} ({@code groupId:artifactId}) at {@code version}, or moves its pin there, as
+     * {@code CallLinks.link} does (spec {@code 2026-11-29-bot-contract-design.md} §5.2), then reloads as {@link Reload}
+     * does. Refused, nothing written, with why: a bot calling itself, a cycle, a version not found.
+     */
+    record LinkBot(long id, String bot, String version) implements Request {
+        public LinkBot {
+            requireBot(bot);
+            if (version == null || version.isBlank()) throw new IllegalArgumentException("a link names its version");
+        }
+    }
+
+    /** Removes the link to the bot {@code bot} ({@code groupId:artifactId}), then reloads as {@link Reload} does. */
+    record UnlinkBot(long id, String bot) implements Request {
+        public UnlinkBot {
+            requireBot(bot);
+        }
+    }
+
+    /**
+     * Updates the bot {@code bot} ({@code groupId:artifactId}) to {@code version} with the caller's {@code choices} by
+     * gone parameter ({@code ChainUpdate.apply}, spec §5.6). The core plans the update again from the files as they
+     * are, so a choice about no parameter the update removes is refused. Then reloads as {@link Reload} does.
+     */
+    record ApplyUpdate(long id, String bot, String version, Map<String, ChainUpdate.Choice> choices)
+            implements Request {
+        public ApplyUpdate {
+            requireBot(bot);
+            if (version == null || version.isBlank()) throw new IllegalArgumentException("an update names its version");
+            choices = choices == null ? Map.of() : Map.copyOf(choices);
+        }
+    }
+
+    private static void requireBot(String bot) {
+        if (bot == null || !bot.matches("[^:\\s]+:[^:\\s]+")) {
+            throw new IllegalArgumentException("a called bot is named groupId:artifactId");
+        }
     }
 
     /**

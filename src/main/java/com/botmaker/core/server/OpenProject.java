@@ -3,7 +3,10 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.CoreJson;
+import com.botmaker.core.calls.CallLinks;
+import com.botmaker.core.calls.ChainUpdate;
 import com.botmaker.core.assist.AssistTurn;
 import com.botmaker.core.assist.LiveBot;
 import com.botmaker.core.edit.CoreEditor;
@@ -605,6 +608,16 @@ public final class OpenProject implements AutoCloseable {
             case Request.Show show -> show(show.file());
             case Request.Reload reload -> reload();
             case Request.DevReload asked -> devReload(asked);
+            case Request.LinkBot asked -> linked(() -> CallLinks.link(directory(), CalledBot.from(asked.bot()),
+                    asked.version(), devMode()));
+            case Request.UnlinkBot asked -> linked(() -> CallLinks.unlink(directory(), CalledBot.from(asked.bot()))
+                    ? new CallLinks.Outcome.Linked(true)
+                    : new CallLinks.Outcome.Refused(asked.bot() + " is not a bot this one calls."));
+            case Request.ApplyUpdate asked -> linked(() -> {
+                CalledBot bot = CalledBot.from(asked.bot());
+                ChainUpdate.Update update = ChainUpdate.plan(directory(), bot, asked.version(), devMode());
+                return ChainUpdate.apply(directory(), update, asked.choices(), devMode());
+            });
             case Request.Apply apply -> editor.apply(apply.request());
             case Request.UserEdit edit -> editor.userEdit(edit.edit());
             case Request.Step step -> editor.step(step.step()) ? new EditResult.Accepted(List.of())
@@ -779,6 +792,23 @@ public final class OpenProject implements AutoCloseable {
         state.setActiveFile(path);
         openFileRead();
         return new EditResult.Accepted(List.of());
+    }
+
+    /** A change of what the bot calls (spec 2026-11-29 §5.2, §5.6): written, then the libraries reloaded. */
+    @FunctionalInterface
+    private interface LinkChange {
+        CallLinks.Outcome make() throws IOException;
+    }
+
+    private EditResult linked(LinkChange change) {
+        CallLinks.Outcome outcome;
+        try {
+            outcome = change.make();
+        } catch (IOException | IllegalArgumentException e) {
+            return new EditResult.Refused(e.getMessage());
+        }
+        if (outcome instanceof CallLinks.Outcome.Refused(String why)) return new EditResult.Refused(why);
+        return reload();
     }
 
     /**
