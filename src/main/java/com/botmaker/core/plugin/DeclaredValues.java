@@ -64,6 +64,18 @@ final class DeclaredValues {
                 + ", and every " + (classes ? "field" : "constant") + " there is " + article(element) + ".");
     }
 
+    /**
+     * The type a new constant of the set is declared as: the set's own ({@code Goal}), whose factories return it, not
+     * the value's class ({@code Goal.Of}), which a field typed so could not hold (2026-11-29). A value that is no
+     * element, or a set no plugin declares, keeps its own class.
+     */
+    static Class<?> fieldType(Optional<ManagedOpenSet<?>> set, Class<?> valueClass) {
+        return set.map(declared -> declared instanceof ManagedClasses<?> nested ? nested.fieldType() : declared.type())
+                .filter(element -> isA(valueClass, element.getName()))
+                .<Class<?>>map(element -> element)
+                .orElse(valueClass);
+    }
+
     private static boolean isA(Class<?> cls, String name) {
         if (cls == null) return false;
         if (cls.getName().equals(name) || isA(cls.getSuperclass(), name)) return true;

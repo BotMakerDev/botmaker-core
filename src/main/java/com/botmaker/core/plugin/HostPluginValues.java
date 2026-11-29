@@ -653,7 +653,8 @@ public final class HostPluginValues implements PluginValues {
             return Optional.of(member + " cannot be written whole: a part of it is of a type nothing writes, or "
                     + "names a constant the bot does not have. Nothing was added.");
         }
-        return send(new PluginWrite.Add(id, member, type.getName(), initializer.get()));
+        return send(new PluginWrite.Add(id, member, DeclaredValues.fieldType(set, type).getName(),
+                initializer.get()));
     }
 
     public List<Use> uses(String id, String member) {

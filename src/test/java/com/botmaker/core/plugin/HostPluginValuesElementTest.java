@@ -3,6 +3,7 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.core.project.managed.TestValue;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,15 @@ class HostPluginValuesElementTest {
         assertEquals(Optional.of("COUNT cannot join Words: it is an Integer, and every constant there is a"
                         + " CharSequence."),
                 DeclaredValues.notAnElement(DECLARED, WORDS,"COUNT", 3));
+    }
+
+    @Test
+    void aNewConstantIsDeclaredAsTheSetsTypeNotItsValuesClass() {
+        // Goal.of(…) returns a Goal: a field typed Goal.Of, the value's class, did not compile (2026-11-29).
+        Optional<ManagedOpenSet<?>> words = DeclaredValues.openSet(DECLARED, WORDS);
+        assertEquals(CharSequence.class, DeclaredValues.fieldType(words, StringBuilder.class));
+        assertEquals(Integer.class, DeclaredValues.fieldType(Optional.empty(), Integer.class),
+                "a set no plugin declares keeps the value's class");
     }
 
     @Test
