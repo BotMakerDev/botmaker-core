@@ -4,6 +4,7 @@
 package com.botmaker.core.event;
 
 import com.botmaker.core.edit.ChangedMethod;
+import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.core.run.debug.DebugSnapshot;
 import com.botmaker.plugin.api.TraceLine;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -37,7 +38,7 @@ import java.util.OptionalInt;
         @JsonSubTypes.Type(value = CoreEvent.DebugFollowed.class, name = "debugFollowed"),
         @JsonSubTypes.Type(value = CoreEvent.SourcesChanged.class, name = "sourcesChanged"),
         @JsonSubTypes.Type(value = CoreEvent.InputAsked.class, name = "inputAsked"),
-        @JsonSubTypes.Type(value = CoreEvent.RunWaiting.class, name = "runWaiting"),
+        @JsonSubTypes.Type(value = CoreEvent.RunStatus.class, name = "runStatus"),
         @JsonSubTypes.Type(value = CoreEvent.Status.class, name = "status"),
         @JsonSubTypes.Type(value = CoreEvent.Opened.class, name = "opened"),
         @JsonSubTypes.Type(value = CoreEvent.LibrariesResolved.class, name = "librariesResolved"),
@@ -281,28 +282,49 @@ public sealed interface CoreEvent {
      * {@code TelemetryEvent.Ask.Kind} id and stays a string, as on the bot's wire, so a kind a newer bot adds still
      * reads; a client asks one it does not know as plain text. {@code line} is the bot's source line asking, {@code -1}
      * when unknown.
+     *
+     * <p>{@code runId} is the asking run's id in the run registry, empty when it is held in none; {@code plugin} the
+     * coordinate of the plugin whose status {@code card} the ask shows (2026-11-29), its pictures files of the registry
+     * as {@link RunStatus}'s are; both empty and the card none for an ask with no card, which a client asks as before.
      */
-    record InputAsked(long id, String kind, String prompt, List<String> choices, int line) implements CoreEvent {
+    record InputAsked(long id, String kind, String prompt, List<String> choices, int line, String runId,
+                      String plugin, StoredStatus card) implements CoreEvent {
         public InputAsked {
             kind = kind == null ? "" : kind;
             prompt = prompt == null ? "" : prompt;
             choices = choices == null ? List.of() : List.copyOf(choices);
+            runId = runId == null ? "" : runId;
+            plugin = plugin == null ? "" : plugin;
+            card = card == null ? RunStatus.NONE : card;
+        }
+
+        /** Whether the ask shows a plugin's card. */
+        public boolean carded() {
+            return !card.headline().isEmpty();
         }
     }
 
     /**
-     * The running bot waits on its user for what {@code words} say, in the bot's own words ("Approve the sign-in on your
-     * phone: 64"); blank once it waits no more (2026-11-28). A client shows them where the user looks and answers
-     * nothing: the run goes on by itself once the user did it. Each new words replace the last.
+     * How run {@code runId} goes, as its plugin {@code plugin} told it (2026-11-29, replacing {@code RunWaiting}): the
+     * plugin's headline, progress, facts, pictures and whether the run waits on its user, the card's amber state. A
+     * status with an empty headline takes the plugin's last back; a run's end takes back each one it told. Its pictures
+     * are files of the run registry ({@link StoredStatus.Shot#in} {@code RunRegistry.folder()}), which hold them while
+     * the run is live. {@code runId} is empty for a run held in no registry, whose status has no pictures.
      */
-    record RunWaiting(String words) implements CoreEvent {
-        public RunWaiting {
-            words = words == null ? "" : words.strip();
+    record RunStatus(String runId, String plugin, StoredStatus status) implements CoreEvent {
+
+        /** The status that takes a plugin's last back. */
+        public static final StoredStatus NONE = new StoredStatus("", 0, 0, List.of(), List.of(), false, 0);
+
+        public RunStatus {
+            runId = runId == null ? "" : runId;
+            plugin = plugin == null ? "" : plugin;
+            status = status == null ? NONE : status;
         }
 
-        /** Whether the run waits on its user no more. */
-        public boolean isOver() {
-            return words.isEmpty();
+        /** Whether this takes the plugin's last status back. */
+        public boolean isNone() {
+            return status.headline().isEmpty();
         }
     }
 

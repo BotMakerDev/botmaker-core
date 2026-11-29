@@ -4,6 +4,7 @@
 package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.shared.ipc.TelemetryEvent;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -50,6 +51,11 @@ public final class HeldRun implements AutoCloseable {
     /** Its id in the registry, which the run's agent serves its claims under. */
     public String runId() {
         return runId;
+    }
+
+    /** {@link RunRegistry#status} for this run: its plugin's status kept beside its entry. */
+    public Optional<StoredStatus> status(String plugin, TelemetryEvent.Status status) {
+        return registry.status(runId, plugin, status);
     }
 
     /** The folder of the live runs its claims are checked in. */

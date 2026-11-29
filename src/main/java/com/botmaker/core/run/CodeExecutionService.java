@@ -290,7 +290,7 @@ public class CodeExecutionService {
                 ProcessBuilder pb = new ProcessBuilder(command)
                         .directory(config.projectPath().toFile());
 
-                startTelemetry(pb);
+                startTelemetry(pb, held);
                 readyHostValues();
                 currentRunningProcess = pb.start();
                 ProcessHandle started = currentRunningProcess.toHandle();
@@ -850,9 +850,9 @@ public class CodeExecutionService {
      * Starts the loopback telemetry server (the Trace tab, and plugins' {@code Runs} listeners) and passes its
      * port and a random token to the bot. Best-effort: if it fails to bind, the bot still runs, untraced.
      */
-    private void startTelemetry(ProcessBuilder pb) {
+    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held) {
         stopTelemetry();
-        this.telemetryServer = RunTelemetry.start(events, telemetry, pb);
+        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held);
     }
 
     private void stopTelemetry() {

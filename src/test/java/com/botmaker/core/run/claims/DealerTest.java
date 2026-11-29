@@ -174,7 +174,7 @@ class DealerTest {
         assertTrue(pinned.words().startsWith("0 of 1 can run: Run 1's pin: " + POINTER
                 + " is held by a run of Firestone"), pinned.words());
 
-        LiveRun claimedWhileRunning = new LiveRun("r2", "Arena bot", 1, 0, List.of(), List.of(POINTER));
+        LiveRun claimedWhileRunning = new LiveRun("r2", "Arena bot", 1, 0, List.of(), List.of(POINTER), Map.of());
         assertEquals(0, Dealer.deal(Request.of(List.of(taking), 1, List.of(claimedWhileRunning))).capacity(),
                 "a run that took over during its run holds the pointer too");
 
@@ -206,7 +206,7 @@ class DealerTest {
     @Test
     void anInstanceALoneRunClaimedIsNotDealt() {
         LiveRun lone = new LiveRun("r1", "Arena bot", ProcessHandle.current().pid(), 0, List.of(),
-                List.of(Hold.plugin(SDK, INSTANCE, "i1").key()));
+                List.of(Hold.plugin(SDK, INSTANCE, "i1").key()), Map.of());
         Dealing dealing = Dealer.deal(Request.of(List.of(instances(3)), 3, List.of(lone)));
 
         assertEquals(List.of("i2", "i3"), picked(dealing, INSTANCE));

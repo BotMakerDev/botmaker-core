@@ -93,7 +93,10 @@ class RunAgentJarTest {
             file.stream().map(e -> e.getName()).filter(n -> n.startsWith(claims)).forEach(held::add);
         }
         assertTrue(held.contains(claims + "RunRegistry.class"), held.toString());
-        assertTrue(held.stream().allMatch(n -> n.startsWith(claims + "RunRegistry")), held.toString());
+        // And what a live run's entry keeps of each plugin's status, which a run with no host writes itself.
+        assertTrue(held.contains(claims + "StoredStatus.class"), held.toString());
+        assertTrue(held.stream().allMatch(n -> n.startsWith(claims + "RunRegistry")
+                || n.startsWith(claims + "StoredStatus")), held.toString());
     }
 
     @Test

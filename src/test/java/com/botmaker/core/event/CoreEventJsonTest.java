@@ -5,6 +5,7 @@ package com.botmaker.core.event;
 
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.edit.ChangedMethod;
+import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.core.run.debug.DebugSnapshot;
 import org.junit.jupiter.api.Test;
 
@@ -61,9 +62,14 @@ class CoreEventJsonTest {
             new CoreEvent.DebugFollowed(new CoreEvent.DebugFollowed.Place(FILE, 4),
                     List.of(new CoreEvent.DebugFollowed.Place(FILE, 4), new CoreEvent.DebugFollowed.Place(FILE, 5)), true),
             new CoreEvent.SourcesChanged(List.of("params/bot/Bot.java")),
-            new CoreEvent.InputAsked(3, "choice", "Which ore?", List.of("Iron", "Gold"), 12),
-            new CoreEvent.RunWaiting("Approve the sign-in on your phone: 64"),
-            new CoreEvent.RunWaiting(""),
+            new CoreEvent.InputAsked(3, "choice", "Which ore?", List.of("Iron", "Gold"), 12, "", "", null),
+            new CoreEvent.InputAsked(4, "text", "Type the code", List.of(), -1, "20261129-1200-ab12",
+                    "com.github.BotMakerDev:botmaker-sdk", new StoredStatus("Type the code", 0, 0, List.of(),
+                    List.of(new StoredStatus.Shot("20261129-1200-ab12~0a1b2c3d.png", "the code")), true, 1000)),
+            new CoreEvent.RunStatus("20261129-1200-ab12", "com.github.BotMakerDev:botmaker-sdk",
+                    new StoredStatus("Approve the sign-in on your phone: 64", 2, 5,
+                            List.of(new StoredStatus.Fact("Account", "player one")), List.of(), true, 1000)),
+            new CoreEvent.RunStatus("", "com.github.BotMakerDev:botmaker-sdk", CoreEvent.RunStatus.NONE),
             new CoreEvent.Status("Compiling..."),
             new CoreEvent.Opened(List.of("Restored 1 missing project file: pom.xml")),
             new CoreEvent.LibrariesResolved(List.of("/m2/sdk.jar"),

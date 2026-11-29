@@ -90,6 +90,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
@@ -231,10 +232,11 @@ public final class OpenProject implements AutoCloseable {
     private final RunEntries.Companions companions;
     /** What the Remote Pilot shows: the plugins' views, one set per run and one while none goes. */
     private final RunViews views;
-    /** What a run waits on its user for, shown on this computer's desktop; taken back when it waits no more or ends. */
-    private final DesktopNotice notice = DesktopNotice.ofThisDesktop();
-    /** Whether the run told words it waits on its user for and has not taken them back. One run's at a time. */
-    private volatile boolean waiting;
+    /** Each live run that waits on its user, shown on this computer's desktop; taken back when it waits no more or ends. */
+    private final WaitNotices notices = new WaitNotices(WaitNotices.Desk.of(DesktopNotice.ofThisDesktop()),
+            () -> RunRegistry.ofThisPc().live(), RunRegistry.ofThisPc().folder()).polling();
+    /** The plugins whose status this project's run told, by run id: each is told none at the run's end. */
+    private final Map<String, Set<String>> toldStatuses = new ConcurrentHashMap<>();
     /** The thread {@link #owner} runs on, so a write made on it is not queued behind itself. */
     private volatile Thread ownerThread;
     /** The batch open now and how many opened it, on the owner thread; null when none is ({@link Request.Batch}). */
@@ -1212,13 +1214,24 @@ public final class OpenProject implements AutoCloseable {
                 runs.ran(false);
                 companions.ended();
                 views.ended();
-                // A run that ends while it waits takes its words back from every client, not just the desktop.
-                if (waiting) tell(new CoreEvent.RunWaiting(""));
-                notice.show("");
+                // A run that ends takes its statuses back from every client, not just the desktop.
+                for (Map.Entry<String, Set<String>> told : Map.copyOf(toldStatuses).entrySet()) {
+                    for (String plugin : Set.copyOf(told.getValue())) {
+                        tell(new CoreEvent.RunStatus(told.getKey(), plugin, CoreEvent.RunStatus.NONE));
+                    }
+                    notices.ended(told.getKey());
+                }
+                toldStatuses.clear();
             }
-            case CoreEvent.RunWaiting wait -> {
-                waiting = !wait.isOver();
-                notice.show(wait.words());
+            case CoreEvent.RunStatus status -> {
+                if (status.isNone()) {
+                    Set<String> plugins = toldStatuses.get(status.runId());
+                    if (plugins != null) plugins.remove(status.plugin());
+                } else {
+                    toldStatuses.computeIfAbsent(status.runId(), k -> ConcurrentHashMap.newKeySet())
+                            .add(status.plugin());
+                }
+                notices.told(status);
             }
             case CoreEvent.RunFrame frame -> runs.telemetry(frame.payload());
             case CoreEvent.RunTraced traced -> runs.trace(traced.traceLine());
@@ -1294,6 +1307,7 @@ public final class OpenProject implements AutoCloseable {
         control.shutdown();
         companions.ended();
         views.close();
+        notices.close();
         SideViews.ofThisCore().serve(null, null);
         HostPluginValues.clear();
         HostRuns.clear();

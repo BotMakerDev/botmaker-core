@@ -9,9 +9,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **What a run waits on its user for reaches every client** (2026-11-28, the user's call): a run's `Waiting` frame is
-  told as `CoreEvent.RunWaiting(words)`, never relayed as bytes, and the core shows the words as a desktop
-  notification (shared's `DesktopNotice`), taken back when the run waits no more or ends.
+- **Each plugin's status of each run, kept and told** (2026-11-29, spec `2026-11-29-run-waits-on-you-design.md`,
+  replacing the unreleased `RunWaiting` of 2026-11-28): a run's `Status` frame is told as
+  `CoreEvent.RunStatus(runId, plugin, status)`, never relayed as bytes, and kept in the run's registry entry
+  (`LiveRun.statuses`, `LiveRunsView.Live.statuses`; pictures as `<run id>~<random>.png` files beside it, deleted when
+  replaced, cleared, released or no live run names them; an older entry reads with none). A run of several or a side
+  run, which has no telemetry, writes its own entry from its agent. An ask carries its plugin's last status as its card
+  (`InputAsked.plugin`, `card`) and the run's id; the agent's `ask(card, …)` shows the card, then puts the plugin's
+  status back. At a run's end every status it told is told none. The core shows one desktop notification per live run
+  of this PC that waits (`server.WaitNotices`, the registry read every 2 s), its first picture the icon, closed when it
+  waits no more or ends.
 
 - **A holder written by hand is marked, not refused** (2026-11-28): a plugin's `create` of a holder whose class is
   there without its mark (`Goals` written before the SDK knew it) adds the mark and its import and keeps the class's

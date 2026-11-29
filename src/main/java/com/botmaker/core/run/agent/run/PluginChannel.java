@@ -9,6 +9,7 @@ import com.botmaker.plugin.api.run.RunChannel;
 import com.botmaker.plugin.api.run.RunStatus;
 import com.botmaker.runlog.api.Level;
 import com.botmaker.runlog.api.LogLine;
+import com.botmaker.shared.ipc.TelemetryEvent;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -104,8 +105,25 @@ final class PluginChannel implements RunChannel {
     }
 
     @Override
+    public Optional<String> ask(RunStatus card, AskKind kind, List<String> choices) {
+        return run.ask(wire(card), kind == null ? "" : kind.id(), choices == null ? List.of() : choices);
+    }
+
+    @Override
     public void status(RunStatus status) {
-        run.waiting(status != null && status.isWaiting() ? status.words() : "");
+        run.status(wire(status));
+    }
+
+    /** {@code status} as the wire carries it, stamped with this plugin's coordinate; null is none. */
+    TelemetryEvent.Status wire(RunStatus status) {
+        if (status == null || status.isNone()) return TelemetryEvent.Status.none(plugin);
+        return new TelemetryEvent.Status(plugin, status.headline(), status.done(), status.total(),
+                status.facts().stream().map(fact -> new TelemetryEvent.Status.Fact(fact.name(), fact.value()))
+                        .toList(),
+                status.pictures().stream()
+                        .map(picture -> new TelemetryEvent.Status.Picture(picture.bytes(), picture.caption()))
+                        .toList(),
+                status.isWaiting());
     }
 
     @Override

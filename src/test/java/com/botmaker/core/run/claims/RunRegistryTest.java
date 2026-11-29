@@ -5,6 +5,7 @@ package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.Hold;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.shared.ipc.TelemetryEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -237,6 +238,75 @@ class RunRegistryTest {
             child.destroy();
             child.waitFor(60, TimeUnit.SECONDS);
         }
+    }
+
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 7};
+    private static final String CAPTCHA = "com.example:captcha-plugin";
+
+    private static TelemetryEvent.Status waiting(String plugin, String headline) {
+        return new TelemetryEvent.Status(plugin, headline, 0, 0, List.of(),
+                List.of(new TelemetryEvent.Status.Picture(PNG, "")), true);
+    }
+
+    /** Each run keeps each plugin's status apart, its pictures as files; a later status replaces its plugin's own. */
+    @Test
+    void twoPluginsOfTwoRunsKeepTheirOwnStatuses() throws IOException {
+        RunRegistry registry = registry();
+        registry.hold(run("r1", "farm"));
+        registry.hold(run("r2", "farm"));
+
+        StoredStatus first = registry.status("r1", SDK, waiting(SDK, "Type the code")).orElseThrow();
+        registry.status("r1", CAPTCHA, waiting(CAPTCHA, "Pick the tiles"));
+        registry.status("r2", SDK, waiting(SDK, "Approve on the phone"));
+        StoredStatus second = registry.status("r1", SDK, waiting(SDK, "Type the new code")).orElseThrow();
+
+        Map<String, LiveRun> live = registry.live().stream().collect(Collectors.toMap(LiveRun::runId, r -> r));
+        assertEquals(List.of(SDK, CAPTCHA), List.copyOf(live.get("r1").statuses().keySet()));
+        assertEquals("Type the new code", live.get("r1").statuses().get(SDK).headline());
+        assertEquals("Approve on the phone", live.get("r2").statuses().get(SDK).headline());
+        assertTrue(live.get("r1").waits());
+        assertFalse(Files.exists(first.pictures().getFirst().in(dir).orElseThrow()), "the replaced picture is gone");
+        assertTrue(Files.isRegularFile(second.pictures().getFirst().in(dir).orElseThrow()));
+        assertTrue(registry.status("r9", SDK, waiting(SDK, "Nobody")).isEmpty(), "a run not live keeps nothing");
+
+        assertTrue(registry.status("r1", SDK, TelemetryEvent.Status.none(SDK)).isEmpty());
+        assertFalse(Files.exists(second.pictures().getFirst().in(dir).orElseThrow()), "none deletes its pictures");
+        assertEquals(List.of(CAPTCHA), List.copyOf(registry.live().stream().filter(r -> r.runId().equals("r1"))
+                .findFirst().orElseThrow().statuses().keySet()));
+    }
+
+    /** A run released takes its pictures with it; another run's stay. */
+    @Test
+    void aReleasedRunsPicturesAreDeleted() throws IOException {
+        RunRegistry registry = registry();
+        registry.hold(run("r1", "farm"));
+        registry.hold(run("r2", "farm"));
+        Path mine = registry.status("r1", SDK, waiting(SDK, "Type the code")).orElseThrow().pictures().getFirst()
+                .in(dir).orElseThrow();
+        Path theirs = registry.status("r2", SDK, waiting(SDK, "Type the code")).orElseThrow().pictures().getFirst()
+                .in(dir).orElseThrow();
+
+        registry.release("r1");
+
+        assertFalse(Files.exists(mine));
+        assertTrue(Files.exists(theirs));
+    }
+
+    /** An entry written before statuses reads with none; a picture no live run names is swept on the next read. */
+    @Test
+    void anOldEntryReadsWithNoStatusAndAStrayPictureIsSwept() throws IOException {
+        LiveRun self = run("old", "farm");
+        Files.writeString(dir.resolve("old.json"), "{\"runId\":\"old\",\"bot\":\"farm\",\"pid\":" + self.pid()
+                + ",\"startedMillis\":" + self.startedMillis() + ",\"holds\":[],\"claims\":[]}");
+        Path stray = Files.write(dir.resolve("gone~0a1b2c3d.png"), PNG);
+        Path backup = Files.write(dir.resolve("notes.txt~"), PNG);
+
+        LiveRun old = registry().live().stream().filter(r -> r.runId().equals("old")).findFirst().orElseThrow();
+
+        assertTrue(old.statuses().isEmpty());
+        assertFalse(old.waits());
+        assertFalse(Files.exists(stray));
+        assertTrue(Files.exists(backup), "a file named otherwise is not the registry's to sweep");
     }
 
     private static final int RACED = 10;

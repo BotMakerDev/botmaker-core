@@ -9,12 +9,18 @@ import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryFrame;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.run.claims.HeldRun;
+import com.botmaker.core.run.claims.StoredStatus;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -77,9 +83,20 @@ public final class RunTelemetry {
      * Both are told from the server's own thread; one that draws hops to its UI thread.
      */
     public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb) {
+        return start(events, listener, pb, Optional.empty());
+    }
+
+    /**
+     * {@link #start(Consumer, Listener, ProcessBuilder)} for a run {@code held} in the run registry: each plugin's
+     * status is kept in its entry, pictures as files, and told stamped with its run id (2026-11-29).
+     */
+    public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
+                                        Optional<HeldRun> held) {
+        Relay relay = new Relay(held);
         try {
             String token = UUID.randomUUID().toString();
-            TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, frame), null);
+            TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, relay, frame),
+                    null);
             pb.environment().put(IpcEnv.PORT, String.valueOf(server.port()));
             pb.environment().put(IpcEnv.TOKEN, token);
             return server;
@@ -94,7 +111,7 @@ public final class RunTelemetry {
      * through {@code onTrace}, so relaying it as bytes as well would hand every telemetry listener a frame it
      * only has to skip. A line this Studio cannot read is dropped, which costs one row of the trace.
      */
-    static void publish(Consumer<CoreEvent> events, Listener listener, byte[] frame) {
+    static void publish(Consumer<CoreEvent> events, Listener listener, Relay relay, byte[] frame) {
         if (TelemetryFrame.isLog(frame)) {
             traceLine(frame).ifPresent(listener::trace);
             return;
@@ -104,15 +121,55 @@ public final class RunTelemetry {
             // A question is a client's to answer (it draws the dialog), so it is read here and never relayed.
             TelemetryEvent.Ask question = ask.get();
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
-                    question.choices(), question.line()));
+                    question.choices(), question.line(), relay.runId(), question.plugin(),
+                    relay.card(question.plugin())));
             return;
         }
-        Optional<TelemetryEvent.Waiting> waiting = TelemetryFrame.waiting(frame);
-        if (waiting.isPresent()) {
-            // What the run waits on its user for is a client's to show, so it is read here and never relayed.
-            events.accept(new CoreEvent.RunWaiting(waiting.get().words()));
+        Optional<TelemetryEvent.Status> status = TelemetryFrame.status(frame);
+        if (status.isPresent()) {
+            // How the run goes is a client's to show, so it is read here, kept and never relayed.
+            events.accept(relay.told(status.get()));
         } else {
             listener.frame(payload(frame));
+        }
+    }
+
+    /**
+     * One run's statuses as its frames tell them: kept in its registry entry when it is held in one (pictures as
+     * files), and the last of each plugin remembered for the card an ask of that plugin shows. Frames arrive on the
+     * server's one thread, in order.
+     */
+    static final class Relay {
+        private final Optional<HeldRun> held;
+        private final Map<String, StoredStatus> last = new ConcurrentHashMap<>();
+
+        Relay(Optional<HeldRun> held) {
+            this.held = held;
+        }
+
+        String runId() {
+            return held.map(HeldRun::runId).orElse("");
+        }
+
+        /** The event telling {@code status}, kept first; a registry that cannot keep it leaves its pictures out. */
+        CoreEvent.RunStatus told(TelemetryEvent.Status status) {
+            Optional<StoredStatus> stored;
+            try {
+                stored = held.flatMap(run -> run.status(status.plugin(), status));
+            } catch (UncheckedIOException | IllegalStateException e) {
+                System.err.println("This run's status is shown without its pictures: " + e.getMessage());
+                stored = Optional.empty();
+            }
+            StoredStatus kept = status.isNone() ? CoreEvent.RunStatus.NONE
+                    : stored.orElseGet(() -> StoredStatus.of(status, List.of()));
+            if (status.isNone()) last.remove(status.plugin());
+            else last.put(status.plugin(), kept);
+            return new CoreEvent.RunStatus(runId(), status.plugin(), kept);
+        }
+
+        /** The card an ask of {@code plugin} shows: its last status; none for an ask of no plugin. */
+        StoredStatus card(String plugin) {
+            return plugin.isEmpty() ? CoreEvent.RunStatus.NONE : last.getOrDefault(plugin, CoreEvent.RunStatus.NONE);
         }
     }
 

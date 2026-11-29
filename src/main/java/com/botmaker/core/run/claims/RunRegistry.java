@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run.claims;
 
+import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.tools.UserDirs;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,11 +20,15 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -128,9 +133,11 @@ public final class RunRegistry {
      *
      * @param startedMillis when its process started, epoch millis, 0 when unknown: a reused pid is not the run's
      * @param claims        its run-time claims, each key as the run gave it to {@code Claims.claim}
+     * @param statuses      how it goes, one status per plugin coordinate, in the order first told (2026-11-29); an
+     *                      entry an older BotMaker wrote has none
      */
     public record LiveRun(String runId, String bot, long pid, long startedMillis, List<Hold> holds,
-                          List<String> claims) {
+                          List<String> claims, Map<String, StoredStatus> statuses) {
 
         public LiveRun {
             Objects.requireNonNull(bot, "bot");
@@ -139,6 +146,12 @@ public final class RunRegistry {
             }
             holds = List.copyOf(holds);
             claims = List.copyOf(claims);
+            statuses = statuses == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(statuses));
+        }
+
+        /** Whether one of its plugins' statuses waits on its user. */
+        public boolean waits() {
+            return statuses.values().stream().anyMatch(StoredStatus::waits);
         }
 
         /** A run held by this process until {@link Locked#moveTo} gives it the run's own. */
@@ -149,7 +162,7 @@ public final class RunRegistry {
         /** {@link #ofThisProcess(String, String, List)}, holding {@code claims} alone from its start. */
         public static LiveRun ofThisProcess(String runId, String bot, List<Hold> holds, List<String> claims) {
             ProcessHandle self = ProcessHandle.current();
-            return new LiveRun(runId, bot, self.pid(), startOf(self), holds, claims);
+            return new LiveRun(runId, bot, self.pid(), startOf(self), holds, claims, Map.of());
         }
     }
 
@@ -186,6 +199,9 @@ public final class RunRegistry {
 
         /** {@link RunRegistry#unclaim}. */
         void unclaim(String runId, String key);
+
+        /** {@link RunRegistry#status}. */
+        Optional<StoredStatus> status(String runId, String plugin, TelemetryEvent.Status status);
     }
 
     /** A new run id. */
@@ -194,6 +210,10 @@ public final class RunRegistry {
     }
 
     private static final Pattern RUN_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
+    /** Between a picture file's run id and the rest of its name: no run id has one. */
+    private static final String PICTURE = "~";
+    /** A picture's whole name: {@code <run id>~<8 hex>.png|.jpg}. */
+    private static final Pattern PICTURE_NAME = Pattern.compile("[^~]+~[0-9a-f]{8}\\.(png|jpg)");
     private static final long START_TOLERANCE_MILLIS = 1000;
     private static final String SUFFIX = ".json";
     private static final String LOCK_FILE = ".lock";
@@ -250,6 +270,15 @@ public final class RunRegistry {
         });
     }
 
+    /**
+     * Keeps {@code status} as {@code plugin}'s status of {@code runId}, in place of the plugin's last, its pictures
+     * written as files beside the entry and the last's deleted; a status that is none takes the last back. Empty when it
+     * was none or the run is not live (nothing kept); otherwise what was kept, with its files' names.
+     */
+    public Optional<StoredStatus> status(String runId, String plugin, TelemetryEvent.Status status) {
+        return locked(registry -> registry.status(runId, plugin, status));
+    }
+
     /** {@code work} under the registry's lock, for a starter that reads, deals and holds in one step. */
     public <T> T locked(Function<Locked, T> work) {
         ReentrantLock lock;
@@ -277,6 +306,14 @@ public final class RunRegistry {
         }
     }
 
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            // Left for the next sweep.
+        }
+    }
+
     private static long startOf(ProcessHandle process) {
         return process.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
     }
@@ -301,7 +338,59 @@ public final class RunRegistry {
                 throw new UncheckedIOException("Could not read the live runs in " + folder, e);
             }
             runs.sort(Comparator.comparing(LiveRun::runId));
+            sweepPictures(runs);
             return runs;
+        }
+
+        /** Deletes each picture whose run is not live: a crash's, or one whose entry was dropped above. */
+        private void sweepPictures(List<LiveRun> live) {
+            Set<String> ids = new HashSet<>();
+            for (LiveRun run : live) ids.add(run.runId());
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(folder, "*" + PICTURE + "*")) {
+                for (Path file : files) {
+                    String name = file.getFileName().toString();
+                    // Only a name this registry gives a picture: another tool's file with a ~ in it stays.
+                    if (!PICTURE_NAME.matcher(name).matches()) continue;
+                    if (!ids.contains(name.substring(0, name.indexOf(PICTURE)))) deleteQuietly(file);
+                }
+            } catch (IOException e) {
+                // Pictures left over cost disk, not a deal: the next read sweeps them.
+            }
+        }
+
+        @Override
+        public Optional<StoredStatus> status(String runId, String plugin, TelemetryEvent.Status status) {
+            Optional<LiveRun> found = find(runId);
+            if (found.isEmpty()) return Optional.empty();
+            LiveRun run = found.get();
+            Map<String, StoredStatus> statuses = new LinkedHashMap<>(run.statuses());
+            // A later status keeps its plugin's place, so a run's first plugin to tell stays first.
+            StoredStatus last = status.isNone() ? statuses.remove(plugin) : statuses.get(plugin);
+            StoredStatus kept = null;
+            List<Path> written = new ArrayList<>();
+            try {
+                if (!status.isNone()) {
+                    List<StoredStatus.Shot> shots = new ArrayList<>();
+                    for (TelemetryEvent.Status.Picture picture : status.pictures()) {
+                        String name = runId + PICTURE + UUID.randomUUID().toString().substring(0, 8)
+                                + (picture.isPng() ? ".png" : ".jpg");
+                        Path file = folder.resolve(name);
+                        Files.write(file, picture.bytes());
+                        written.add(file);
+                        shots.add(new StoredStatus.Shot(name, picture.caption()));
+                    }
+                    kept = StoredStatus.of(status, shots);
+                    statuses.put(plugin, kept);
+                }
+                write(new LiveRun(run.runId(), run.bot(), run.pid(), run.startedMillis(), run.holds(), run.claims(),
+                        statuses));
+            } catch (IOException | UncheckedIOException e) {
+                written.forEach(RunRegistry::deleteQuietly);
+                throw e instanceof UncheckedIOException unchecked ? unchecked
+                        : new UncheckedIOException("Could not keep run " + runId + "'s status", (IOException) e);
+            }
+            if (last != null) last.pictures().forEach(shot -> shot.in(folder).ifPresent(RunRegistry::deleteQuietly));
+            return Optional.ofNullable(kept);
         }
 
         @Override
@@ -340,7 +429,7 @@ public final class RunRegistry {
         public boolean moveTo(String runId, ProcessHandle process) {
             Optional<LiveRun> run = find(runId);
             run.ifPresent(found -> write(new LiveRun(found.runId(), found.bot(), process.pid(), startOf(process),
-                    found.holds(), found.claims())));
+                    found.holds(), found.claims(), found.statuses())));
             return run.isPresent();
         }
 
@@ -351,6 +440,12 @@ public final class RunRegistry {
                 Files.deleteIfExists(fileOf(runId));
             } catch (IOException e) {
                 throw new UncheckedIOException("Could not free run " + runId, e);
+            }
+            // Its pictures go with it, so a run that ends while it waits leaves no still behind.
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(folder, runId + PICTURE + "*")) {
+                files.forEach(RunRegistry::deleteQuietly);
+            } catch (IOException e) {
+                // The next read sweeps what is left.
             }
         }
 
@@ -386,7 +481,8 @@ public final class RunRegistry {
         }
 
         private LiveRun withClaims(LiveRun run, List<String> claims) {
-            return new LiveRun(run.runId(), run.bot(), run.pid(), run.startedMillis(), run.holds(), claims);
+            return new LiveRun(run.runId(), run.bot(), run.pid(), run.startedMillis(), run.holds(), claims,
+                    run.statuses());
         }
 
         /** The run's file, written whole then moved over the old one, so no reader sees half of it. */

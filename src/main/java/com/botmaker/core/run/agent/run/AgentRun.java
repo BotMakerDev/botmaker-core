@@ -17,6 +17,7 @@ import com.botmaker.core.run.claims.RunRegistry;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.net.URL;
 import java.nio.file.Path;
 import java.security.CodeSource;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -69,6 +71,16 @@ public final class AgentRun implements RunLines {
     private final CompletableFuture<RunFacts> facts;
     private volatile boolean debug;
     private volatile DiagBridge diag = DiagBridge.NONE;
+    /** The run's registry entry when it is one of several runs, where it keeps its statuses with no host. */
+    private volatile Held held;
+    /** Each plugin's last status, which an ask's card replaces until the answer. */
+    private final Map<String, TelemetryEvent.Status> statuses = new ConcurrentHashMap<>();
+    /** The waiting words last printed for each plugin, with no host and no registry. */
+    private final Map<String, String> printed = new ConcurrentHashMap<>();
+
+    /** A run held in the registry at {@code registry}, under {@code runId}. */
+    private record Held(RunRegistry registry, String runId) {
+    }
 
     // Guarded by this.
     private final Deque<LogLine> ring = new ArrayDeque<>();
@@ -101,11 +113,14 @@ public final class AgentRun implements RunLines {
      * {@code main}.
      */
     public static RunLines start(RunPlan plan) {
+        Held held = null;
         if (plan.runId().isPresent()) {
             // Before anything else: a run that cannot have its claims checked must not start (RunAgent stops it).
             Path live = plan.registry().orElseThrow(
                     () -> new IllegalStateException("one of several runs was given no live runs to check"));
-            RunClaims.serve(new RunRegistry(live, RunRegistry.Alive.PROCESSES), plan.runId().get());
+            RunRegistry registry = new RunRegistry(live, RunRegistry.Alive.PROCESSES);
+            RunClaims.serve(registry, plan.runId().get());
+            held = new Held(registry, plan.runId().get());
         }
         plan.hostValues().ifPresent(AgentRun::serveHostValues);
         Path folder = null;
@@ -121,6 +136,7 @@ public final class AgentRun implements RunLines {
         }
         AgentRun run = new AgentRun(plan.trace(), folder, botFolder, TelemetryClient.fromEnvironment(),
                 debugAtStart(), System.currentTimeMillis());
+        run.held = held;
         run.diag = DiagBridge.attach(run);
         BotPlugins.start(run);
         return run;
@@ -196,10 +212,48 @@ public final class AgentRun implements RunLines {
         if (client != null) client.sendFrame(frame);
     }
 
-    /** What the run waits on its user for, told to the host; with no host, printed as a run with none shows it. */
-    void waiting(String words) {
-        if (client != null) client.send(new TelemetryEvent.Waiting(words));
-        else if (words != null && !words.isBlank()) System.out.println(words.strip());
+    /**
+     * A plugin's status of the run, replacing its last: told to the host; with no host, kept in the run's registry
+     * entry when it is one of several runs (the core reads it there); else its waiting words printed, once per change.
+     */
+    void status(TelemetryEvent.Status status) {
+        // The same status again changes nothing: no frame, no registry write, however often a plugin tells it.
+        TelemetryEvent.Status last = status.isNone() ? statuses.remove(status.plugin())
+                : statuses.put(status.plugin(), status);
+        if (status.isNone() ? last == null : status.equals(last)) return;
+        if (client != null) {
+            client.send(status);
+            return;
+        }
+        Held own = held;
+        if (own != null) {
+            try {
+                own.registry().status(own.runId(), status.plugin(), status);
+                return;
+            } catch (UncheckedIOException | IllegalStateException e) {
+                System.err.println("[BotMaker] this run's status is not kept: " + e.getMessage());
+            }
+        }
+        String words = status.waits() ? status.words() : "";
+        String before = printed.put(status.plugin(), words);
+        if (!words.isEmpty() && !words.equals(before)) System.out.println(words);
+    }
+
+    /**
+     * Asks through Studio's dialog showing {@code card}, the plugin's status while it asks; its last status comes back
+     * after the answer, unless the plugin told a newer one meanwhile. Empty when no host listens.
+     */
+    Optional<String> ask(TelemetryEvent.Status card, String kind, List<String> choices) {
+        if (client == null) return Optional.empty();
+        TelemetryEvent.Status before = statuses.get(card.plugin());
+        status(card);
+        try {
+            return ask(kind, card.headline(), choices, card.plugin());
+        } finally {
+            if (card.equals(statuses.get(card.plugin()))) {
+                status(before == null ? TelemetryEvent.Status.none(card.plugin()) : before);
+            }
+        }
     }
 
     /** {@code plugin}'s facts of the run, replacing what it said before; opens the log when it is not yet. */
@@ -221,11 +275,15 @@ public final class AgentRun implements RunLines {
      * @throws CancellationException when they cancelled, the wire dropped, or the run stopped while asking
      */
     Optional<String> ask(String kind, String prompt, List<String> choices) {
+        return ask(kind, prompt, choices, "");
+    }
+
+    private Optional<String> ask(String kind, String prompt, List<String> choices, String plugin) {
         if (client == null) return Optional.empty();
         int line = botFrame().map(StackWalker.StackFrame::getLineNumber).orElse(-1);
         String answer;
         try {
-            answer = client.ask(kind, prompt, choices, line).get();
+            answer = client.ask(kind, prompt, choices, line, plugin).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException("the run stopped while asking");
