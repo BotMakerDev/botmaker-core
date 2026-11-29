@@ -466,7 +466,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     /** {@code project}'s bound plugins' tools, served by the core while no Studio serves them (2026-11-10). */
     private void servePlugins(OpenProject project) {
-        tools.plugins(PluginTools.headless(JSON, () -> HostServices.forProject(project.config(), UiPort.NONE)));
+        tools.plugins(PluginTools.headless(JSON, () -> PluginHost.in(project.plugins(),
+                () -> HostServices.forProject(project.config(), UiPort.NONE))));
     }
 
     private void leave(Channel channel) {

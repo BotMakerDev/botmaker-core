@@ -215,8 +215,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   statics answer for `PluginHost.current()`: the set `PluginHost.in` bound for the work in hand, else the one shown
   (`PluginHost.show`), the process's own until a host shows another. `OpenProject` holds its set, binds it, and runs
   its project and control threads inside it; `Projects` shows the open project's set and the process's own again on
-  close, where the home plugins bind. One project behaves as before. `HostPluginValues`, `HostRuns`, `HostHistory`,
-  `DevReloads` and `PluginLogs` are still one per process.
+  close, where the home plugins bind. One project behaves as before. Since phase 0b the project's values, run
+  channel, history, dev reloads and plugin logs (`HostPluginValues`, `HostRuns`, `HostHistory`, `DevReloads`,
+  `PluginLogs`) live in its set too, installed and cleared inside it, so closing one bot clears only its own; a
+  project's `HostServices` answers for the set it was made in, on whichever thread a plugin asks, its calls of
+  bots and its log too; the runs, values, history and calls it hands out make each later call inside that set too
+  (a proxy), and a dev reload's restart thread runs in it.
 - **A parameter the bot writes during a run is set outside a run too** (2026-11-28, the user's call): the Parameters
   window and the `params` tool set its value like any other's, and the run starts from it; it was read-only, so a
   row a map way picks (`way_pick`) could not be chosen before a run. A plugin reads a string parameter

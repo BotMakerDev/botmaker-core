@@ -58,10 +58,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * the whole bot, written here after one Project History snapshot. That replaced {@code HostSources}, the
  * token find-and-replace that was the last text rewrite a plugin could ask for (2026-09-28).
  *
- * <p><b>Installed per project, static, one at a time</b>, exactly as {@link HostRuns} is and for the same
+ * <p><b>Installed per project, in its {@link PluginSet}</b>, exactly as {@link HostRuns} is and for the same
  * reason: {@link HostServices} is built ad hoc from a
- * {@code ProjectConfig} at call sites with no {@link ProjectState} in scope, and Studio holds one open
- * project. Between projects a plugin asking gets {@link PluginValues#NONE}, so a window left open over a
+ * {@code ProjectConfig} at call sites with no {@link ProjectState} in scope. Between projects a plugin asking gets {@link PluginValues#NONE}, so a window left open over a
  * project the user has since left reads nothing rather than writing into the next one.
  *
  * <p><b>Every id in the project is listed, not only the asking plugin's.</b> The services object is one per
@@ -71,9 +70,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * hidden because nothing here is secret.
  */
 public final class HostPluginValues implements PluginValues {
-
-    /** The live project's values, or null between projects. */
-    private static volatile HostPluginValues current;
 
     private final ProjectConfig config;
     private final ProjectState state;
@@ -127,7 +123,7 @@ public final class HostPluginValues implements PluginValues {
             clear();
             return;
         }
-        current = new HostPluginValues(config, state, services, null, forward);
+        PluginHost.current().values = new HostPluginValues(config, state, services, null, forward);
     }
 
     /**
@@ -142,12 +138,12 @@ public final class HostPluginValues implements PluginValues {
             clear();
             return;
         }
-        current = new HostPluginValues(config, state, services, edits, null);
+        PluginHost.current().values = new HostPluginValues(config, state, services, edits, null);
     }
 
     /** No project: a plugin asking now gets {@link PluginValues#NONE}. */
     public static synchronized void clear() {
-        current = null;
+        PluginHost.current().values = null;
     }
 
     /**
@@ -156,7 +152,7 @@ public final class HostPluginValues implements PluginValues {
      * written, else why not.
      */
     public static Optional<String> applyRename(Refactor.Planned plan) {
-        HostPluginValues live = current;
+        HostPluginValues live = PluginHost.current().values;
         if (live == null) return Optional.of(NO_SOURCE_TREE);
         return live.send(PluginWrite.ApplyPlan.of(plan));
     }
@@ -216,7 +212,7 @@ public final class HostPluginValues implements PluginValues {
     public static Optional<String> together(String label, Runnable writes) {
         List<PluginWrite> queued = queued(writes);
         if (queued.isEmpty()) return Optional.empty();
-        HostPluginValues live = current;
+        HostPluginValues live = PluginHost.current().values;
         if (live == null) return Optional.of(NO_SOURCE_TREE);
         if (live.forward == null) return live.performAll(label, queued);
         for (PluginWrite write : queued) {
@@ -247,7 +243,7 @@ public final class HostPluginValues implements PluginValues {
 
     /** The live values, or {@link PluginValues#NONE} when no project is open. Never null. */
     public static PluginValues live() {
-        HostPluginValues live = current;
+        HostPluginValues live = PluginHost.current().values;
         return live == null ? PluginValues.NONE : live;
     }
 
@@ -302,7 +298,7 @@ public final class HostPluginValues implements PluginValues {
      * the declaration, its {@code @Param} members refreshed — after a safety snapshot.
      */
     public static List<String> createMissing() {
-        HostPluginValues live = current;
+        HostPluginValues live = PluginHost.current().values;
         return live == null ? List.of() : live.missing();
     }
 

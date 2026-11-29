@@ -16,8 +16,12 @@ import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.SideRuns;
 import com.botmaker.plugin.api.source.PluginValues;
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.plugin.host.LoadedPlugin;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -43,6 +47,11 @@ public final class HostServices implements StudioServices {
     private final ProjectConfig project;
     /** Asked on every call, so services held for a whole project follow a UI that attaches or detaches meanwhile. */
     private final Supplier<UiPort> ui;
+    /**
+     * The plugin set current when a project's services were made (2026-11-29, phase 0b): what a plugin asks through
+     * them answers for that project's set, whichever thread asks. Null with no project: the current set answers.
+     */
+    private final PluginSet set;
 
     public HostServices(ProjectConfig project, UiPort ui) {
         this(project, () -> ui);
@@ -51,6 +60,56 @@ public final class HostServices implements StudioServices {
     private HostServices(ProjectConfig project, Supplier<UiPort> ui) {
         this.project = project;
         this.ui = () -> Optional.ofNullable(ui.get()).orElse(UiPort.NONE);
+        this.set = project == null ? null : PluginHost.current();
+    }
+
+    /** {@code work} answered for this project's set, or the current one with no project. */
+    private <T> T inSet(Supplier<T> work) {
+        return set == null ? work.get() : PluginHost.in(set, work);
+    }
+
+    /**
+     * {@code target}, each of its calls made inside this project's set: what a plugin holds and calls later, from its
+     * own thread, reads this project's grammar and values, not the shown one's. Itself with no project, or for a
+     * {@code NONE}.
+     */
+    private <T> T bound(Class<T> type, T target, T none) {
+        if (set == null || target == none) return target;
+        return boundTo(set, type, target);
+    }
+
+    /** {@code target} as {@code type}, each call made inside {@code set}, throwing what the target threw. */
+    @SuppressWarnings("unchecked")
+    static <T> T boundTo(PluginSet set, Class<? super T> type, T target) {
+        InvocationHandler handler = (proxy, method, args) -> {
+            if (method.getDeclaringClass() == Object.class) return method.invoke(target, args);
+            try {
+                return PluginHost.in(set, () -> {
+                    try {
+                        return method.invoke(target, args);
+                    } catch (InvocationTargetException e) {
+                        throw new Thrown(e.getCause());
+                    } catch (IllegalAccessException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+            } catch (Thrown thrown) {
+                throw thrown.getCause();
+            }
+        };
+        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
+    }
+
+    /** What a call made in the set threw, carried out of it as it was. */
+    private static final class Thrown extends RuntimeException {
+        Thrown(Throwable cause) {
+            super(cause);
+        }
+    }
+
+    /** The plugin calling, found among this project's set. */
+    private Optional<LoadedPlugin> calling() {
+        return inSet(PluginHost::calling);
     }
 
     /** The services for the project {@code config} describes, its dialogs and look through {@code ui}. */
@@ -83,7 +142,7 @@ public final class HostServices implements StudioServices {
     public Path resourcesDir() {
         if (project == null) return Path.of("");
         Path root = project.resourcesRoot();
-        return PluginHost.calling().map(plugin -> PluginOwners.folder(root, plugin.coordinate())).orElse(root);
+        return calling().map(plugin -> PluginOwners.folder(root, plugin.coordinate())).orElse(root);
     }
 
     /**
@@ -93,7 +152,7 @@ public final class HostServices implements StudioServices {
     @Override
     public Optional<Path> stateDir() {
         if (project == null) return Optional.empty();
-        return PluginHost.calling().flatMap(plugin -> {
+        return calling().flatMap(plugin -> {
             Path dir = PluginOwners.stateFolder(project.projectPath(), plugin.coordinate());
             try {
                 return Optional.of(Files.createDirectories(dir));
@@ -129,7 +188,7 @@ public final class HostServices implements StudioServices {
      */
     @Override
     public Runs runs() {
-        return HostRuns.live();
+        return bound(Runs.class, inSet(HostRuns::live), Runs.NONE);
     }
 
     /** The runner {@link #serveSideRuns} installed: {@code run.SideRunner} in the core and in Studio, else none. */
@@ -163,7 +222,8 @@ public final class HostServices implements StudioServices {
     /** A plugin's call of a bot its pom links. */
     @Override
     public BotCalls calls() {
-        return calls;
+        // The calls find the calling plugin's pom among this project's set, whichever thread starts one.
+        return bound(BotCalls.class, calls, BotCalls.NONE);
     }
 
     /** The registry {@link #serveLiveRuns} installed: {@code run.claims.RegistryHolds} in the core and in Studio. */
@@ -194,7 +254,7 @@ public final class HostServices implements StudioServices {
      */
     @Override
     public PluginValues pluginValues() {
-        return HostPluginValues.live();
+        return bound(PluginValues.class, inSet(HostPluginValues::live), PluginValues.NONE);
     }
 
     /**
@@ -203,7 +263,7 @@ public final class HostServices implements StudioServices {
      */
     @Override
     public PluginValues hostValues() {
-        return PluginHost.calling().map(HostFolders::of).orElse(PluginValues.NONE);
+        return calling().map(HostFolders::of).orElse(PluginValues.NONE);
     }
 
     /**
@@ -212,24 +272,44 @@ public final class HostServices implements StudioServices {
      */
     @Override
     public History history() {
-        return HostHistory.live();
+        return bound(History.class, inSet(HostHistory::live), History.NONE);
     }
 
     /** The undo of the calling plugin's values of this PC ({@link HostFolders}); never a step of {@link #history()}. */
     @Override
     public History hostHistory() {
-        return PluginHost.calling().map(HostFolders::historyOf).orElse(History.NONE);
+        return calling().map(HostFolders::historyOf).orElse(History.NONE);
     }
 
     @Override
     public void status(String message) {
-        HostRuns.status(message);
+        inSet(() -> {
+            HostRuns.status(message);
+            return null;
+        });
     }
 
     /** Each line attributed to the plugin whose class wrote it ({@link PluginLogs}), shown in the Plugins window. */
     @Override
     public PluginLog log() {
-        return PluginLogs.CALLER;
+        if (set == null) return PluginLogs.CALLER;
+        // Kept in this project's set, whichever thread writes.
+        return new PluginLog() {
+            @Override
+            public void info(String message) {
+                PluginHost.in(set, () -> PluginLogs.CALLER.info(message));
+            }
+
+            @Override
+            public void warn(String message) {
+                PluginHost.in(set, () -> PluginLogs.CALLER.warn(message));
+            }
+
+            @Override
+            public void error(String message, Throwable cause) {
+                PluginHost.in(set, () -> PluginLogs.CALLER.error(message, cause));
+            }
+        };
     }
 
     /**
@@ -238,7 +318,7 @@ public final class HostServices implements StudioServices {
      */
     @Override
     public DevReload devReload(RunEntry entry) {
-        return DevReloads.reload(PluginHost.calling(), entry);
+        return inSet(() -> DevReloads.reload(PluginHost.calling(), entry));
     }
 
     // CaptureAdapter stood here from the day this class was written until 2026-08-31, implementing the

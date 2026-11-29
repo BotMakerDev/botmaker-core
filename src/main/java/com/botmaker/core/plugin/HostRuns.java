@@ -28,11 +28,11 @@ import java.util.function.Supplier;
  * bot's process without seeing a Studio type, which is what lets the Remote Pilot be a plugin's feature
  * rather than the host's.
  *
- * <p><b>Installed per project, static, one at a time</b> — the same shape as {@link PluginHost}, and for the
- * same reason: {@code HostServices} is built ad hoc from a {@code ProjectConfig} at three call sites that
- * have no event bus in scope, and Studio holds one open project. {@link #install} is called from the
- * composition root and {@link #clear} from the project's close, so between projects a plugin asking gets
- * {@link Runs#NONE} rather than a channel into the project the user just left.
+ * <p><b>Installed per project, in its {@link PluginSet}</b> (2026-11-29; one static before), reached through
+ * {@link PluginHost#current()}: {@code HostServices} is built ad hoc from a {@code ProjectConfig} at three call sites
+ * that have no event bus in scope. {@link #install} is called from the composition root and {@link #clear} from the
+ * project's close, each inside the project's set, so between projects a plugin asking gets {@link Runs#NONE} rather
+ * than a channel into the project the user just left, and closing one bot leaves another's channel.
  *
  * <h2>Two things about the listeners that are not incidental</h2>
  *
@@ -70,9 +70,6 @@ public final class HostRuns implements Runs {
         void set(String name, String value);
     }
 
-    /** The live channel, or null between projects. */
-    private static volatile HostRuns current;
-
     private final Requests requests;
     private final Supplier<OptionalLong> pid;
     private final Properties settings;
@@ -101,7 +98,9 @@ public final class HostRuns implements Runs {
      * rendering.
      */
     public static HostRuns install(Requests requests, Supplier<OptionalLong> pid, Properties settings) {
-        return install(requests, pid, settings, HostRuns::declaredByAPlugin);
+        // Asked from whichever thread a plugin starts an entry on: the set installing it is the one that declares.
+        PluginSet set = PluginHost.current();
+        return install(requests, pid, settings, entry -> PluginHost.in(set, () -> declaredByAPlugin(entry)));
     }
 
     /** {@link #install}, with {@code declared} saying which entries a loaded plugin declares (a test's own list). */
@@ -111,8 +110,9 @@ public final class HostRuns implements Runs {
             clear();
             return null;
         }
-        current = new HostRuns(requests, pid, settings, declared);
-        return current;
+        HostRuns runs = new HostRuns(requests, pid, settings, declared);
+        PluginHost.current().runs = runs;
+        return runs;
     }
 
     /**
@@ -135,18 +135,18 @@ public final class HostRuns implements Runs {
 
     /** No project: a plugin asking now gets {@link Runs#NONE}. */
     public static synchronized void clear() {
-        current = null;
+        PluginHost.current().runs = null;
     }
 
     /** The live channel, or {@link Runs#NONE} when no project is open. Never null. */
     public static Runs live() {
-        HostRuns live = current;
+        HostRuns live = PluginHost.current().runs;
         return live == null ? Runs.NONE : live;
     }
 
     /** Says one line in the status bar, or does nothing when no project is open. */
     public static void status(String message) {
-        HostRuns live = current;
+        HostRuns live = PluginHost.current().runs;
         if (live == null || message == null) return;
         live.requests.status(message);
     }

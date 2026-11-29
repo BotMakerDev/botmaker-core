@@ -296,10 +296,13 @@ public final class OpenProject implements AutoCloseable {
         // The runs this core starts beside the bot are shown with this project's services, on its thread.
         SideViews.ofThisCore().serve(services, owner);
         this.values =HostPluginValues.writing(config, state, services, new PluginEdits());
-        HostPluginValues.installForwarding(config, state, services, this::written);
-        this.runs = HostRuns.install(new PluginRuns(), execution::runningBotPid, new RunProperties());
-        HostHistory.install(new PluginHistory());
-        DevReloads.install(new PluginReloads());
+        // Installed in this project's set, so a plugin of another open project reaches its own.
+        this.runs = PluginHost.in(plugins, () -> {
+            HostPluginValues.installForwarding(config, state, services, this::written);
+            HostHistory.install(new PluginHistory());
+            DevReloads.install(new PluginReloads());
+            return HostRuns.install(new PluginRuns(), execution::runningBotPid, new RunProperties());
+        });
     }
 
     /**
@@ -352,8 +355,10 @@ public final class OpenProject implements AutoCloseable {
             state.setResolvedClasspath(classpath);
             PluginHost.in(plugins, () -> libraries.bind(config, classpath));
             bound = true;
-            return new OpenProject(config, state, lock, libraries, plugins, libraries.analyzer(classpath, state),
-                    resolution);
+            // Built in its set: the services, views and companions it makes answer for this project's plugins.
+            MavenService.Resolution resolved = resolution;
+            return PluginHost.in(plugins, () -> new OpenProject(config, state, lock, libraries, plugins,
+                    libraries.analyzer(classpath, state), resolved));
         } catch (IOException | RuntimeException | LinkageError e) {
             // A LinkageError too (a jar rebuilt under the core, a plugin built for another contract): the core lives
             // on, so the lock and the bind go with the failed open.
@@ -1287,7 +1292,7 @@ public final class OpenProject implements AutoCloseable {
     /** What this process's plugins hear of the project: the history's state and a run's start, end, frames and lines. */
     private void heardByPlugins(CoreEvent event) {
         switch (event) {
-            case CoreEvent.HistoryChanged history -> HostHistory.told(history);
+            case CoreEvent.HistoryChanged history -> PluginHost.in(plugins, () -> HostHistory.told(history));
             case CoreEvent.RunState run when run.phase() == CoreEvent.RunState.Phase.RUNNING -> {
                 runs.ran(true);
                 companions.started();
@@ -1401,10 +1406,13 @@ public final class OpenProject implements AutoCloseable {
         views.close();
         notices.close();
         SideViews.ofThisCore().serve(null, null);
-        HostPluginValues.clear();
-        HostRuns.clear();
-        HostHistory.clear();
-        DevReloads.clear();
+        // This project's only: another open project keeps its own.
+        PluginHost.in(plugins, () -> {
+            HostPluginValues.clear();
+            HostRuns.clear();
+            HostHistory.clear();
+            DevReloads.clear();
+        });
         try {
             debugger.stopDebugging();
             execution.close();

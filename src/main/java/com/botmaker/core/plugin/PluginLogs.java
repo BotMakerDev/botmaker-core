@@ -13,9 +13,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * What each plugin wrote through {@link com.botmaker.plugin.api.StudioServices#log()}, kept per plugin for the
@@ -34,7 +32,6 @@ public final class PluginLogs {
     static final int KEPT = 500;
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
-    private static final Map<PluginCoordinate, Deque<Line>> LINES = new ConcurrentHashMap<>();
 
     /** How bad a line is. */
     public enum Level {
@@ -96,9 +93,12 @@ public final class PluginLogs {
         };
     }
 
-    /** {@code coordinate}'s lines this session, oldest first; empty for a plugin that wrote none. */
+    /**
+     * {@code coordinate}'s lines this session in the current project's set, oldest first; empty for a plugin that
+     * wrote none. Two bots open with one plugin keep its lines apart, each in its own set.
+     */
     public static List<Line> lines(PluginCoordinate coordinate) {
-        Deque<Line> kept = LINES.get(coordinate);
+        Deque<Line> kept = PluginHost.current().logs.get(coordinate);
         if (kept == null) return List.of();
         synchronized (kept) {
             return List.copyOf(kept);
@@ -106,7 +106,7 @@ public final class PluginLogs {
     }
 
     static void clear() {
-        LINES.clear();
+        PluginHost.current().logs.clear();
     }
 
     private static Optional<LoadedPlugin> caller() {
@@ -118,7 +118,7 @@ public final class PluginLogs {
         System.err.println(plugin.map(p -> "[" + p.name() + "] ").orElse("") + level + " " + text);
         if (cause != null) cause.printStackTrace();
         plugin.ifPresent(p -> {
-            Deque<Line> kept = LINES.computeIfAbsent(p.coordinate(), c -> new ArrayDeque<>());
+            Deque<Line> kept = PluginHost.current().logs.computeIfAbsent(p.coordinate(), c -> new ArrayDeque<>());
             synchronized (kept) {
                 kept.addLast(new Line(LocalTime.now().truncatedTo(ChronoUnit.SECONDS), level, text));
                 while (kept.size() > KEPT) kept.removeFirst();

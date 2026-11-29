@@ -31,10 +31,12 @@ import com.botmaker.core.project.PluginFiles;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -128,6 +130,27 @@ public final class PluginSet {
 
     /** What the last rebind owes, until the UI thread reopens it or the next rebind takes it over. */
     private final AtomicReference<Owed> owed = new AtomicReference<>();
+
+    /*
+     * What the project this set serves installs for its plugins to reach (phase 0b): its values, runs, history and
+     * reloads, each null with no project, and the lines its plugins wrote. Each class's statics read the current set's,
+     * so closing one bot clears only its own.
+     */
+
+    /** The project's values a plugin reaches ({@link HostPluginValues#live()}), or null. */
+    volatile HostPluginValues values;
+
+    /** The project's run a plugin reaches ({@link HostRuns#live()}), or null. */
+    volatile HostRuns runs;
+
+    /** The project's history a plugin reaches ({@link HostHistory#live()}), or null. */
+    volatile HostHistory history;
+
+    /** The project a dev reload stops, binds and starts ({@link DevReloads}), or null. */
+    volatile DevReloads.Project reloads;
+
+    /** Each plugin's lines this session ({@link PluginLogs}), by coordinate. */
+    final Map<PluginCoordinate, Deque<PluginLogs.Line>> logs = new ConcurrentHashMap<>();
 
     /** Windows a rebind closed and owes the set it bound, on the project it served. */
     private record Owed(List<PluginWindows.Kept> kept, List<LoadedPlugin> bound, StudioServices services) {}

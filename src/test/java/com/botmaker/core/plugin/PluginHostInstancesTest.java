@@ -3,6 +3,8 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.host.LoadedPlugin;
 import org.junit.jupiter.api.AfterEach;
@@ -17,12 +19,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.OptionalLong;
+import java.util.function.Supplier;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -43,6 +49,8 @@ class PluginHostInstancesTest {
     @AfterEach
     void unbind() {
         PluginHost.show(null);
+        PluginHost.in(first, HostRuns::clear);
+        PluginHost.in(second, HostRuns::clear);
         first.unbind();
         second.unbind();
     }
@@ -85,6 +93,65 @@ class PluginHostInstancesTest {
         assertEquals(List.of("beta"), artifacts(second.plugins()));
         assertTrue(second.classLoader() != PluginHost.class.getClassLoader(), "its loader is still open");
     }
+
+    @Test
+    void closing_one_project_clears_only_its_own_run_channel() {
+        PluginHost.in(first, () -> HostRuns.install(ASKS, OptionalLong::empty, null));
+        PluginHost.in(second, () -> HostRuns.install(ASKS, OptionalLong::empty, null));
+
+        PluginHost.in(first, HostRuns::clear);
+
+        assertSame(Runs.NONE, PluginHost.in(first, HostRuns::live));
+        assertNotSame(Runs.NONE, PluginHost.in(second, HostRuns::live), "the other project keeps its channel");
+        assertSame(Runs.NONE, HostRuns.live(), "the process's own set installed none");
+    }
+
+    @Test
+    void a_projects_services_answer_for_its_set_on_any_thread() {
+        Runs installed = PluginHost.in(first, () -> HostRuns.install(ASKS, OptionalLong::empty, null));
+        HostServices services = PluginHost.in(first, () -> HostServices.forProject(ProjectConfig.forDirectory(dir)));
+
+        assertNotSame(Runs.NONE, services.runs(), "asked off the project's threads, where the process's set is current");
+        assertNotSame(installed, services.runs(), "handed out bound to its set");
+        assertSame(Runs.NONE, HostRuns.live());
+    }
+
+    @Test
+    void an_object_bound_to_a_set_answers_for_it_when_called_later_from_anywhere() {
+        Supplier<PluginSet> held = HostServices.boundTo(first, Supplier.class, PluginHost::current);
+
+        assertSame(first, held.get());
+        assertSame(first, PluginHost.in(second, held::get), "its own set, not the caller's");
+    }
+
+    @Test
+    void a_bound_call_throws_what_the_object_threw() {
+        Supplier<Object> held = HostServices.boundTo(first, Supplier.class, () -> {
+            throw new IllegalArgumentException("as it was");
+        });
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, held::get);
+        assertEquals("as it was", thrown.getMessage());
+    }
+
+    /** Asks that go nowhere: the channels are told apart by identity only. */
+    private static final HostRuns.Requests ASKS = new HostRuns.Requests() {
+        @Override
+        public void start() {
+        }
+
+        @Override
+        public void startEntry(String title, String mainClass, String arguments) {
+        }
+
+        @Override
+        public void stop() {
+        }
+
+        @Override
+        public void status(String message) {
+        }
+    };
 
     private static List<String> artifacts(List<LoadedPlugin> plugins) {
         return plugins.stream().map(plugin -> plugin.coordinate().artifactId()).toList();

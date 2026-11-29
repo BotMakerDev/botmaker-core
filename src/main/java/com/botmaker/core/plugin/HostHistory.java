@@ -20,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * state read right after an {@link #undo()} is the one it left. Studio fills the port and tells the state from its
  * bus ({@code services.PluginsOnBus}, 2026-11-05).
  *
- * <p><b>Installed per project, static, one at a time</b>, as {@link HostPluginValues} is and for the same reason.
+ * <p><b>Installed per project, in its {@link PluginSet}</b>, as {@link HostRuns} is and for the same reason.
  * Between projects a plugin asking gets {@link History#NONE}.
  */
 public final class HostHistory implements History {
@@ -48,8 +48,6 @@ public final class HostHistory implements History {
         }
     }
 
-    private static volatile HostHistory current;
-
     private final Requests requests;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private volatile CoreEvent.HistoryChanged last = new CoreEvent.HistoryChanged(false, false, "", "");
@@ -65,14 +63,16 @@ public final class HostHistory implements History {
     public static synchronized HostHistory install(Requests requests) {
         clear();
         if (requests == null) return null;
-        current = new HostHistory(requests);
-        return current;
+        HostHistory history = new HostHistory(requests);
+        PluginHost.current().history = history;
+        return history;
     }
 
     /** No project: a plugin asking now gets {@link History#NONE}. */
     public static synchronized void clear() {
-        HostHistory old = current;
-        current = null;
+        PluginSet set = PluginHost.current();
+        HostHistory old = set.history;
+        set.history = null;
         if (old == null) return;
         // A window left open over the old project hears nothing more; it is stopped with that project.
         old.listeners.clear();
@@ -83,13 +83,13 @@ public final class HostHistory implements History {
      * hears it, and with no project nothing does.
      */
     public static void told(CoreEvent.HistoryChanged changed) {
-        HostHistory live = current;
+        HostHistory live = PluginHost.current().history;
         if (live != null) live.heard(changed);
     }
 
     /** The live history, or {@link History#NONE} when no project is open. Never null. */
     public static History live() {
-        HostHistory live = current;
+        HostHistory live = PluginHost.current().history;
         return live == null ? History.NONE : live;
     }
 

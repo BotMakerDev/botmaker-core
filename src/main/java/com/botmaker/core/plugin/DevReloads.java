@@ -24,8 +24,8 @@ import java.util.stream.Collectors;
  * plugins bound again over the same paths (what <i>Reload plugins</i> does) and the entry started. A jar that does not
  * load is refused with the loader's words and leaves the run as it was.
  *
- * <p>Installed per open project, static, one at a time, as {@link HostRuns} is: between projects every reload is
- * {@link DevReload#REFUSED_HERE}.
+ * <p>Installed per open project, in its {@link PluginSet}, as {@link HostRuns} is: between projects every reload is
+ * {@link DevReload#REFUSED_HERE}. The forwarding stays one per process: a client's copy sends to its core.
  */
 public final class DevReloads {
 
@@ -110,7 +110,6 @@ public final class DevReloads {
         DevReload reload(PluginCoordinate caller, RunEntry entry);
     }
 
-    private static volatile Project current;
     private static volatile Forward forward;
 
     private DevReloads() {}
@@ -125,24 +124,26 @@ public final class DevReloads {
 
     /** Makes {@code project} the one a reload stops, binds and starts; null takes it away. */
     public static void install(Project project) {
-        current = project;
+        PluginHost.current().reloads = project;
     }
 
     /** No project: every reload is refused here. */
     public static void clear() {
-        current = null;
+        PluginHost.current().reloads = null;
     }
 
     /** The reload {@code caller} asks for, of its run {@code entry}, on the open project; refused with none open. */
     public static DevReload reload(Optional<LoadedPlugin> caller, RunEntry entry) {
-        Project project = current;
+        PluginSet set = PluginHost.current();
+        Project project = set.reloads;
         if (project == null) {
             Forward to = forward;
             if (to == null || entry == null || caller.isEmpty()) return DevReload.REFUSED_HERE;
             return to.reload(caller.get().coordinate(), entry);
         }
         return reload(project, caller.map(LoadedPlugin::coordinate), entry, DevReloads::trial, work -> {
-            Thread thread = new Thread(work, "dev-reload");
+            // A new thread carries no set: the restart rebinds and reads the project's own.
+            Thread thread = new Thread(() -> PluginHost.in(set, work), "dev-reload");
             thread.setDaemon(true);
             thread.start();
         }, STOP_WITHIN);
