@@ -32,6 +32,7 @@ import com.botmaker.core.plugin.HostPluginValues;
 import com.botmaker.core.plugin.HostRuns;
 import com.botmaker.core.plugin.HostServices;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.PluginWrite;
 import com.botmaker.core.plugin.WriteSteps;
 import com.botmaker.plugin.api.run.DevReload;
@@ -216,6 +217,8 @@ public final class OpenProject implements AutoCloseable {
     private final ProjectState state;
     private final ProjectLock lock;
     private final Libraries libraries;
+    /** This project's plugins, bound apart from any other open project's; its threads ask them first. */
+    private final PluginSet plugins;
     private final ExecutorService owner;
     private final Set<Channel> clients = new CopyOnWriteArraySet<>();
     /** Hears every event the clients hear, a client or none ({@link Projects}: the core's run log, a kept run's end). */
@@ -258,21 +261,23 @@ public final class OpenProject implements AutoCloseable {
     private volatile MavenService.Resolution resolution;
 
     private OpenProject(ProjectConfig config, ProjectState state, ProjectLock lock, Libraries libraries,
-                        ProjectAnalyzer analyzer, MavenService.Resolution resolution) {
+                        PluginSet plugins, ProjectAnalyzer analyzer, MavenService.Resolution resolution) {
         this.config = config;
         this.state = state;
         this.lock = lock;
         this.libraries = libraries;
+        this.plugins = plugins;
         this.analyzer = analyzer;
         this.resolution = resolution;
+        // Each thread asks this project's plugins for its whole life, whichever project another thread shows.
         this.owner = Executors.newSingleThreadExecutor(work -> {
-            Thread thread = new Thread(work, "core-project-" + config.projectName());
+            Thread thread = new Thread(() -> PluginHost.in(plugins, work), "core-project-" + config.projectName());
             thread.setDaemon(true);
             ownerThread = thread;
             return thread;
         });
         this.control = Executors.newSingleThreadExecutor(work -> {
-            Thread thread = new Thread(work, "core-control-" + config.projectName());
+            Thread thread = new Thread(() -> PluginHost.in(plugins, work), "core-control-" + config.projectName());
             thread.setDaemon(true);
             return thread;
         });
@@ -304,6 +309,14 @@ public final class OpenProject implements AutoCloseable {
      * @throws ProjectLock.Held when another core holds the project
      */
     public static OpenProject open(Path dir, Libraries libraries) throws IOException {
+        return open(dir, libraries, new PluginSet());
+    }
+
+    /**
+     * {@link #open(Path, Libraries)}, binding its plugins into {@code plugins}: a host that shows the set before the
+     * bind lets a thread a plugin starts while told of its project find it.
+     */
+    public static OpenProject open(Path dir, Libraries libraries, PluginSet plugins) throws IOException {
         ProjectConfig config = ProjectConfig.forDirectory(dir);
         ProjectLock lock = ProjectLock.take(config.projectPath());
         boolean bound = false;
@@ -337,14 +350,15 @@ public final class OpenProject implements AutoCloseable {
             }
             List<String> classpath = resolution.jars();
             state.setResolvedClasspath(classpath);
-            libraries.bind(config, classpath);
+            PluginHost.in(plugins, () -> libraries.bind(config, classpath));
             bound = true;
-            return new OpenProject(config, state, lock, libraries, libraries.analyzer(classpath, state), resolution);
+            return new OpenProject(config, state, lock, libraries, plugins, libraries.analyzer(classpath, state),
+                    resolution);
         } catch (IOException | RuntimeException | LinkageError e) {
             // A LinkageError too (a jar rebuilt under the core, a plugin built for another contract): the core lives
             // on, so the lock and the bind go with the failed open.
             try {
-                if (bound) libraries.unbind();
+                if (bound) PluginHost.in(plugins, libraries::unbind);
             } finally {
                 lock.close();
             }
@@ -354,6 +368,11 @@ public final class OpenProject implements AutoCloseable {
 
     public Path directory() {
         return config.projectPath();
+    }
+
+    /** This project's bound plugins, which its own threads ask and {@link Projects} shows while it is open. */
+    public PluginSet plugins() {
+        return plugins;
     }
 
     /** The project's folders and pom, what a plugin's services are made over. */
@@ -826,7 +845,7 @@ public final class OpenProject implements AutoCloseable {
         List<String> classpath = resolved.jars();
         state.setLevel(JavacRelease.level(config.projectPath()));
         state.setResolvedClasspath(classpath);
-        libraries.bind(config, classpath);
+        PluginHost.in(plugins, () -> libraries.bind(config, classpath));
         libraries.reindex(analyzer, classpath);
         ProjectFile active = state.getActiveFile();
         if (active != null) state.setCompilationUnit(parse(active.getPath(), active.getContent()));
@@ -1389,7 +1408,7 @@ public final class OpenProject implements AutoCloseable {
         try {
             debugger.stopDebugging();
             execution.close();
-            libraries.unbind();
+            PluginHost.in(plugins, libraries::unbind);
         } finally {
             lock.close();
         }

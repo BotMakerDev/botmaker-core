@@ -21,6 +21,7 @@ import com.botmaker.core.plugin.HomeServices;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.plugin.HostServices;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.UiPort;
 import com.botmaker.core.run.RunEntries;
 import com.botmaker.core.run.claims.SeveralAsk;
@@ -409,11 +410,15 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             PluginHost.unbind();
         }
         OpenProject project;
+        // Shown before the bind: a thread a plugin starts as it is told of its project binds no set, and finds this one.
+        PluginSet plugins = new PluginSet();
+        PluginHost.show(plugins);
         try {
-            project = OpenProject.open(dir, libraries);
+            project = OpenProject.open(dir, libraries, plugins);
         } catch (IOException | RuntimeException | LinkageError e) {
             // A LinkageError too, answered, or the opener waits forever (2026-11-10). The failed open unbound the
             // home plugins: bound again.
+            PluginHost.show(null);
             serveHome();
             return Optional.of(said(e));
         }
@@ -491,7 +496,12 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         pilot.stop();
         pilot.stopBackground();
         pilot.background(null);
-        if (project != null) closeQuietly(project);
+        try {
+            if (project != null) closeQuietly(project);
+        } finally {
+            // The process's own set again, which the home plugins bind into, whatever a plugin's close threw.
+            PluginHost.show(null);
+        }
         serveHome();
     }
 

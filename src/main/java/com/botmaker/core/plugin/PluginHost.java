@@ -15,12 +15,10 @@ import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.toolbar.ToolbarItem;
 import com.botmaker.plugin.api.catalog.FacadeEntry;
 import com.botmaker.plugin.api.catalog.PaletteCatalog;
-import com.botmaker.plugin.api.value.PluginType;
 import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.Palettes;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.plugin.host.PluginLoader;
-import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.java.parse.SourceSet;
@@ -28,12 +26,11 @@ import com.botmaker.core.project.PluginFiles;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -75,97 +72,67 @@ import java.util.stream.Stream;
  * <p>Each plugin's share is {@link Palettes#of}: its own {@code catalog()} when it builds one, otherwise the
  * {@code @Palette} classes found in its jar. Both are memoised, because discovery reads the plugin's jar and
  * the menus ask on every open.
+ *
+ * <h2>One set per project</h2>
+ *
+ * <p>The state is a {@link PluginSet} per bound project since 2026-11-29 (plan
+ * {@code 2026-11-29-run-page-and-open-bots.md} phase 0), so one process keeps several bots' plugins apart. Each static
+ * below answers for {@link #current()}: the set {@link #in} bound for the work in hand, else the {@link #show shown}
+ * one, which is the process's own until a host shows another. A caller holding its project asks that project's set.
+ * What stays here is the process's: the records, the gate and the windows.
  */
 public final class PluginHost {
 
     private PluginHost() {}
 
-    /**
-     * The plugin set answering right now: the bound project's, empty with none. Volatile because
-     * {@link #bind} runs off the FX thread (the classpath resolve it follows does) while the readers below
-     * are called from wherever a variable is constructed.
-     */
-    private static volatile List<LoadedPlugin> plugins = List.of();
+    /** The process's own set: what a host binds that shows no set of its own (Studio today, the core's home plugins). */
+    private static final PluginSet PROCESS = new PluginSet();
 
-    /** The loader behind a bound set, held only so it can be closed. Null whenever the set is empty. */
-    private static volatile PluginLoader loader;
+    /** The set answering where no work bound one: the process's own until a host {@link #show}s another. */
+    private static volatile PluginSet shown = PROCESS;
 
-    /** Whether the live set is serving an open project, so {@link StudioPlugin#projectClosing()} is owed. */
-    private static boolean serving;
+    /** The set bound for the work in hand, by {@link #in}. */
+    private static final ScopedValue<PluginSet> WORK = ScopedValue.newInstance();
+
+    /** The set a static call answers for now: the one {@link #in} bound on this thread, else the shown one. */
+    public static PluginSet current() {
+        return WORK.isBound() ? WORK.get() : shown;
+    }
+
+    /** The set shown where no work bound one. */
+    public static PluginSet shown() {
+        return shown;
+    }
+
+    /** Makes {@code set} the one answering where no work bound one; {@code null} shows the process's own again. */
+    public static void show(PluginSet set) {
+        shown = set == null ? PROCESS : set;
+    }
+
+    /** Runs {@code work} with {@code set} answering every static call made on this thread for its extent. */
+    public static void in(PluginSet set, Runnable work) {
+        ScopedValue.where(WORK, set).run(work);
+    }
+
+    /** {@link #in(PluginSet, Runnable)} for work with an answer. */
+    public static <T> T in(PluginSet set, Supplier<T> work) {
+        return ScopedValue.where(WORK, set).call(work::get);
+    }
 
     /** The plugins' open windows; {@link PluginWindows#NONE} until a client with a screen sets them ({@link #windows}). */
     private static volatile PluginWindows windows = PluginWindows.NONE;
 
-    /** The folder of the project the bound set serves, null with none: a window reopens only on the same project. */
-    private static Path servedDir;
+    /** What each bind checks against the catalog; none until Studio installs one ({@link #guard}). */
+    private static volatile PluginGate gate;
 
-    /** The bound set's classes and jars, rebuilt on every bind. */
-    private static volatile PluginClasses classes = new PluginClasses(List.of(), PluginHost.class.getClassLoader());
-
-    /** The bound set's merged palette, built on first ask and dropped on every bind. */
-    private static volatile PluginPalette palette = new PluginPalette(List.of());
-
-    /**
-     * Memoised on the same reasoning as the palette — the merge walks every plugin and the value cells ask
-     * on every keystroke — and rebuilt on every bind, which is why it is a field rather than a constant.
-     */
-    private static volatile ValueGrammar grammar = PluginComposition.of(List.of()).grammar();
-
-    /** Memoised beside the value catalog, and rebuilt on the same bind, for the same reason. */
-    private static volatile PluginSlots slots = new PluginSlots(List.of());
-
-    /**
-     * The user's choice of editor per Java type name, or empty when nothing is contested.
-     *
-     * <p>Held here rather than read at each walk site for the same reason the editor list is: the canvas walk
-     * has a whole project to ask ({@code PluginPickers} holds a {@code CodeEditorService}) and the Parameters
-     * window's has only a {@code ProjectConfig}, so a verdict read at the call site would be reachable in one
-     * of them. It is bound from the open project's settings exactly as the plugin list itself is — a plugin is
-     * constructed once and serves whatever is bound to it, and so is this.
-     */
-    private static volatile Map<String, String> preferredEditors = Map.of();
-
-    /** Memoised beside the slot editors, rebuilt on the same bind. See {@link #toolbarItems()}. */
-    private static volatile PluginBars bars = new PluginBars(List.of());
-
-    /** Memoised the same way. See {@link #managedValues()}. */
-    private static volatile List<ManagedValue<?>> managedValues = List.of();
-
-    /** Memoised the same way. See {@link #assistantTools()} and {@link #assistantGuides()}. */
-    private static volatile PluginAssistant assistant = new PluginAssistant(List.of());
-
-    /** What the bound plugins are asked for on first need, dropped on every bind. See {@link #runOverlayParts()}. */
-    private static volatile PluginParts parts = new PluginParts(List.of());
-
-    /** The holder files the bound plugins declare, rebuilt on the same bind. See {@link #pluginFiles()}. */
-    private static volatile List<PluginFiles.Holder> pluginFiles = List.of();
-
-    /** What the last {@link #bind} could not load. See {@link #failures()}. */
-    private static volatile List<PluginLoader.PluginFailure> failures = List.of();
-
-    /** The dev builds the last {@link #bind} bound in dev mode. See {@link #devBuilds()}. */
-    private static volatile List<String> devBuilds = List.of();
-
-    /** The classpath the last {@link #bind} loaded, its gate's refusals left out. See {@link #admitted()}. */
-    private static volatile List<String> admittedJars = List.of();
-
-    /**
-     * The project being bound, handed to every plugin that ends up serving it.
-     *
-     * <p>Held only across one {@link #bind} — {@link #swap} reads it and {@link #unbind} clears it — because
-     * it is the argument of a call rather than state anybody here reads. It is a field only because
-     * {@code swap} is reached from three places and is where the incoming set is finally known.
-     */
-    private static StudioServices opening;
-
-    /** The bound plugins, each with its coordinate, name and jar; empty with no project. */
+    /** The current set's bound plugins, each with its coordinate, name and jar; empty with no project. */
     public static List<LoadedPlugin> plugins() {
-        return plugins;
+        return current().plugins();
     }
 
-    /** The bound plugins' instances, in the same order. */
+    /** The current set's plugins' instances, in the same order. */
     public static List<StudioPlugin> instances() {
-        return instancesOf(plugins);
+        return current().instances();
     }
 
     /** {@code set}'s instances, in order. */
@@ -179,44 +146,34 @@ public final class PluginHost {
      * resources folder).
      */
     public static Optional<LoadedPlugin> calling() {
+        PluginSet set = current();
         return CALLERS.walk(frames -> frames
                 .map(StackWalker.StackFrame::getDeclaringClass)
-                .map(PluginHost::pluginOwning)
+                .map(set::pluginOwning)
                 .flatMap(Optional::stream)
                 .findFirst());
     }
 
     private static final StackWalker CALLERS = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
-    /**
-     * The bound plugin whose jar holds {@code type}, or empty for a class no plugin ships — the bot's own, the
-     * JDK's, another library's. Decided by where the class was loaded from, not by its name: a jar is the
-     * one thing two plugins cannot share, and the loader refuses a jar that declares two.
-     */
+    /** {@link PluginSet#pluginOwning} of the current set. */
     public static Optional<LoadedPlugin> pluginOwning(Class<?> type) {
-        return classes.owning(type);
+        return current().pluginOwning(type);
     }
 
-    /** The name a user reads for the plugin that offers facade {@code simpleName}, or empty for none. */
+    /** {@link PluginSet#pluginNameFor} of the current set. */
     public static Optional<String> pluginNameFor(String simpleName) {
-        return ownerOf(simpleName)
-                .flatMap(facade -> pluginOwning(facade.type()))
-                .map(LoadedPlugin::name);
+        return current().pluginNameFor(simpleName);
     }
 
-    /**
-     * The name a user reads for the bound plugin whose jar holds the class {@code binaryName}, or empty for a
-     * class no plugin ships or none can load (2026-09-29: the Trace tab groups the lines' writers by it). The
-     * class is looked up without being initialised, so asking runs none of its code.
-     */
+    /** {@link PluginSet#pluginNameOwning} of the current set. */
     public static Optional<String> pluginNameOwning(String binaryName) {
-        return classes.nameOwning(binaryName);
+        return current().pluginNameOwning(binaryName);
     }
 
-    /** The bound plugin {@code coordinate} names, BotMaker's two groupIds counting as one; empty for none. */
+    /** {@link PluginSet#plugin} of the current set. */
     public static Optional<LoadedPlugin> plugin(PluginCoordinate coordinate) {
-        if (coordinate == null) return Optional.empty();
-        return plugins.stream().filter(loaded -> same(loaded.coordinate(), coordinate)).findFirst();
+        return current().plugin(coordinate);
     }
 
     /** Whether two coordinates name one plugin: BotMaker's two groupIds count as one (DuplicatePlugins). */
@@ -225,62 +182,14 @@ public final class PluginHost {
                 && DuplicatePlugins.sameArtifact(a.groupId(), a.artifactId(), b.groupId(), b.artifactId());
     }
 
-    /**
-     * Binds the plugins declared on {@code resolvedClasspath}, replacing whatever was bound before.
-     *
-     * <p>Called immediately after a project's classpath is resolved — on open, and again whenever the
-     * libraries or the SDK pin change. A classpath that loads nothing binds the empty set: see the fail-open
-     * note in the class javadoc.
-     *
-     * <p>{@code services} names the project being bound, and every plugin that ends up serving it is told
-     * through {@link StudioPlugin#projectOpened(StudioServices)}. It is what a plugin reads its own files out of; no
-     * contribution surface takes a services argument, deliberately, because they are asked every time a
-     * window is drawn.
-     */
+    /** Binds {@code resolvedClasspath}'s plugins into the current set, for {@code services}' project. See {@link PluginSet#bind}. */
     public static void bind(List<String> resolvedClasspath, StudioServices services) {
         bind(resolvedClasspath, services, false);
     }
 
-    /**
-     * {@link #bind(List, StudioServices)}, binding the classpath's dev builds too when {@code devMode} — the
-     * project's own setting, {@code StudioProjectSettings.devMode}. See {@link #devBuilds()}.
-     */
+    /** {@link #bind(List, StudioServices)}, binding the classpath's dev builds too when {@code devMode}. */
     public static void bind(List<String> resolvedClasspath, StudioServices services, boolean devMode) {
-        // A dev build of a plugin is bound only in dev mode (ReleasedPlugins); otherwise it is reported beside
-        // what failed to load.
-        ReleasedPlugins.Split released = ReleasedPlugins.split(resolvedClasspath, devMode);
-        // One groupId's copy of each artifact a pom names under both of BotMaker's (DuplicatePlugins): two
-        // copies on one loader is a mix of the two versions, class by class.
-        DuplicatePlugins.Split single = DuplicatePlugins.split(released.loadable());
-        // A community plugin loads only once the user agreed to run it here (PluginGate, 2026-10-23). Asked before
-        // the lock is taken: the question waits for the FX thread, which may itself be waiting on the lock to
-        // unbind. A catalog plugin is its coordinate, which the catalog pins, so nothing is compared after it
-        // loads (the id check went on 2026-10-27).
-        PluginGate checking = gate;
-        PluginGate.Admitted admitted = checking == null
-                ? new PluginGate.Admitted(single.loadable(), List.of())
-                : checking.admit(checking.catalog(), single.loadable(), released.dev());
-        bindAdmitted(services, released, single, admitted);
-    }
-
-    private static synchronized void bindAdmitted(StudioServices services, ReleasedPlugins.Split released,
-                                                  DuplicatePlugins.Split single, PluginGate.Admitted admitted) {
-        opening = services;
-        PluginLoader.Loaded loaded = PluginLoader.openReporting(admitted.loadable());
-        failures = concat(concat(concat(released.refused(), single.dropped()), admitted.refused()),
-                loaded.failures());
-        PluginLoader opened = loaded.loader();
-        // Not unbind() for a classpath that would not open: it is still a project opening, and saying "no project"
-        // here would leave the next close with nobody to tell.
-        swap(opened, opened == null ? List.of() : opened.plugins());
-        devBuilds = classes.bound(released.dev());
-        admittedJars = admitted.loadable();
-        loadedJars = classes.loadedJars();
-        // After swap, so the grammar it keeps is the one these plugins compose.
-        HostFolders.bound(plugins, admitted.loadable());
-        // A bind with no project told nobody it opened, so nobody is owed its close.
-        serving = services != null;
-        if (OWED.get() != null) windows.later(PluginHost::reopenOwed);
+        current().bind(resolvedClasspath, services, devMode);
     }
 
     /**
@@ -291,15 +200,17 @@ public final class PluginHost {
         bind(resolvedClasspath, null, devMode);
     }
 
-    /** What each {@link #bind} checks against the catalog; none until Studio installs one ({@link #guard}). */
-    private static volatile PluginGate gate;
-
     /**
-     * Makes every later {@link #bind} ask before a community plugin loads ({@link PluginGate}). Studio calls it
-     * once at start; a host that never does binds as before.
+     * Makes every later bind ask before a community plugin loads ({@link PluginGate}). Studio calls it once at start;
+     * a host that never does binds as before.
      */
     public static void guard(PluginGate checking) {
         gate = checking;
+    }
+
+    /** The gate every bind asks; null with none installed. */
+    static PluginGate gate() {
+        return gate;
     }
 
     /**
@@ -309,6 +220,11 @@ public final class PluginHost {
      */
     public static void windows(PluginWindows open) {
         windows = open == null ? PluginWindows.NONE : open;
+    }
+
+    /** The plugins' open windows, which every rebind closes first. */
+    static PluginWindows openWindows() {
+        return windows;
     }
 
     /**
@@ -346,133 +262,29 @@ public final class PluginHost {
         }
     }
 
-    /** What the last {@link #bind} bound, each with its jar. See {@link #loaded()}. */
-    private static volatile List<LoadedJar> loadedJars = List.of();
-
-    /**
-     * Every bound plugin that came from a jar in the Maven repository layout, with that jar — empty before a
-     * project binds. Rebuilt on every {@link #bind}.
-     */
+    /** {@link PluginSet#loaded} of the current set. */
     public static List<LoadedJar> loaded() {
-        return loadedJars;
+        return current().loaded();
     }
 
-    /**
-     * Binds the empty set and releases the project's jars.
-     *
-     * <p>Closing is required rather than tidy: an open {@code URLClassLoader} keeps every jar it read open,
-     * and on Windows that makes the file unreplaceable — so a project switch that skipped this would break
-     * the <em>next</em> project's dependency resolve rather than this one's.
-     */
-    public static synchronized void unbind() {
-        opening = null;
-        swap(null, List.of());
-        serving = false;
-        failures = List.of();
-        devBuilds = List.of();
-        admittedJars = List.of();
-        loadedJars = List.of();
+    /** Unbinds the current set. See {@link PluginSet#unbind}. */
+    public static void unbind() {
+        current().unbind();
     }
 
-    /**
-     * The classpath the last {@link #bind} loaded: the dev builds dev mode let through, one copy of each artifact,
-     * and no plugin its gate refused. Empty with no project. A dev reload's trial loads exactly this
-     * ({@link DevReloads}), so it constructs no plugin the user did not agree to run.
-     */
+    /** {@link PluginSet#admitted} of the current set. */
     public static List<String> admitted() {
-        return admittedJars;
+        return current().admitted();
     }
 
-    /**
-     * The dev builds the last {@link #bind} let through because the project is in dev mode, each as
-     * {@code <artifact> <version>}: empty outside dev mode, and empty in it when the pom pins only releases.
-     */
+    /** {@link PluginSet#devBuilds} of the current set. */
     public static List<String> devBuilds() {
-        return devBuilds;
+        return current().devBuilds();
     }
 
-    /**
-     * The plugins on the open project's classpath that did not load, and why — empty when everything did.
-     *
-     * <p><b>This is the missing half of three incidents in a row</b>, each of which reads the same way in the
-     * record: <i>an empty palette and one line on stderr</i>. A plugin that will not load is caught here on
-     * purpose — a classpath with no plugin on it is an ordinary state and must not stop a project opening —
-     * and until 2026-09-06 being caught was the end of it. Nothing above this layer could tell <i>the
-     * project pins no plugin</i> from <i>the project pins a plugin that is broken</i>, which are the same
-     * screen and completely different problems.
-     *
-     * <p>Rebuilt on every {@link #bind} and cleared by {@link #unbind}, exactly like the catalogs: it
-     * describes the classpath currently bound and nothing else.
-     */
+    /** {@link PluginSet#failures} of the current set. */
     public static List<PluginLoader.PluginFailure> failures() {
-        return failures;
-    }
-
-    private static void swap(PluginLoader opened, List<LoadedPlugin> bound) {
-        PluginComposition composed = PluginComposition.of(bound);
-        ValueGrammar merged = composed.grammar();
-        bound = composed.bound();
-        if (!composed.rejected().isEmpty()) {
-            // A plugin that cannot compose is dropped on its own, and every plugin beside it still binds.
-            // Until 2026-09-19 one clash threw out of the fold and the whole project fell back to the
-            // bundled set — which is empty, so a project pinning an SDK older than the release that moved
-            // the nine JDK value types into plugin-basics, plus basics itself, lost *every* editor it had
-            // and said so on stderr alone. Reported rather than printed for the reason `failures()` exists.
-            failures = concat(failures, composed.rejected());
-        }
-        // The plugins' windows first, while their classes still load: one left open ran them on the closed loader
-        // (2026-11-24, NoClassDefFoundError: GoalsView), and its close handlers are its plugin's own code.
-        // A bind before this one may still owe its windows: they are this one's to reopen now.
-        Owed unopened = OWED.getAndSet(null);
-        List<PluginWindows.Kept> kept = new ArrayList<>(unopened == null ? List.of() : unopened.kept());
-        kept.addAll(windows.closeAll());
-        Path was = servedDir;
-        servedDir = dirOf(opening);
-        // Before anything is replaced, and before the outgoing loader is closed at the end of this method:
-        // a plugin releasing a port or a nested display has to be able to run its own code to do it.
-        if (serving) PluginCalls.closeOutgoing(plugins);
-        // After the outgoing set has been told, never before: one plugin may serve both projects, and being
-        // handed the new one while it still believes it holds the old is how a release runs against the
-        // wrong project's paths.
-        openIncoming(bound, opening);
-
-        PluginLoader previous = loader;
-        loader = opened;
-        plugins = bound;
-        classes = new PluginClasses(bound, classLoader());
-        grammar = merged;
-        slots = new PluginSlots(bound);
-        bars = new PluginBars(bound);
-        managedValues = PluginDeclarations.mergeManagedValues(bound);
-        assistant = new PluginAssistant(bound);
-        parts = new PluginParts(bound);
-        pluginFiles = PluginFiles.holdersOf(bound);
-        palette = new PluginPalette(bound);
-        if (previous != null) previous.close();
-        // Reopened only on the project they were of: after a switch, a window of the old one has nothing to show.
-        // Asked once the bind is whole (bindAdmitted), so a reopened window reads this bind's folders and jars.
-        if (!kept.isEmpty() && was != null && was.equals(servedDir)) {
-            OWED.set(new Owed(List.copyOf(kept), bound, opening));
-        }
-    }
-
-    /** Windows a rebind closed and owes the set it bound, on the project it served. */
-    private record Owed(List<PluginWindows.Kept> kept, List<LoadedPlugin> bound, StudioServices services) {}
-
-    /** What the last rebind owes, until the UI thread reopens it or the next rebind takes it over. */
-    private static final AtomicReference<Owed> OWED = new AtomicReference<>();
-
-    /** Reopens what is owed, on the UI thread; a bind since has taken it over, and asks again itself. */
-    private static void reopenOwed() {
-        Owed owed = OWED.get();
-        if (owed == null || owed.bound() != plugins || !OWED.compareAndSet(owed, null)) return;
-        PluginCalls.reopen(owed.kept(), owed.bound(), owed.services());
-    }
-
-    /** {@code services}' project folder, absolute and normal, so two binds of one project compare equal. */
-    private static Path dirOf(StudioServices services) {
-        Path dir = services == null ? null : services.projectDir();
-        return dir == null ? null : dir.toAbsolutePath().normalize();
+        return current().failures();
     }
 
     /**
@@ -491,16 +303,9 @@ public final class PluginHost {
         PluginCalls.openIncoming(incoming, services);
     }
 
-    /**
-     * The value grammar over every type the bound plugins declare — what reads a value out of a user's Java
-     * and writes one back, for every plugin at once.
-     *
-     * <p>Two plugins declaring one type is refused at bind rather than resolved: first-wins would make a
-     * project open differently depending on load order, which is the one failure a user could never
-     * diagnose. See {@link PluginComposition#of}.
-     */
+    /** {@link PluginSet#grammar} of the current set; never throws. */
     public static ValueGrammar grammar() {
-        return grammar;
+        return current().grammar();
     }
 
     /**
@@ -511,29 +316,14 @@ public final class PluginHost {
         return PluginComposition.of(plugins).grammar();
     }
 
-    /**
-     * The loader the serving plugins came from — the open project's, or Studio's own with none bound. A
-     * call or a type a plugin's editor asks about is loaded here, so the {@code Class} it compares against is
-     * one that plugin could have named.
-     */
+    /** {@link PluginSet#classLoader} of the current set. */
     public static ClassLoader classLoader() {
-        PluginLoader bound = loader;
-        return bound != null ? bound.classLoader() : PluginHost.class.getClassLoader();
+        return current().classLoader();
     }
 
-    /**
-     * Every loaded plugin's slot editors, in plugin order, for a value the host is about to render.
-     *
-     * <p>Consulted <b>after</b> the host's own built-in editors, which is the rule
-     * {@link StudioPlugin#slotEditors()} states: a slot holding a project variable stays a variable no matter
-     * what a plugin claims about its type.
-     *
-     * <p>Memoised for the same reason the value catalog is — this is asked once per row of the Parameters
-     * window and once per slot the code editor draws — and cleared on {@link #bind}, since a plugin that has
-     * just been unloaded must stop offering editors that would run on a dead classloader.
-     */
+    /** {@link PluginSet#slotEditors} of the current set. */
     public static List<SlotEditor> slotEditors() {
-        return slots.editors();
+        return current().slotEditors();
     }
 
     /** What claims a slot, with the plugin it came from: an editor, or a filled type a UI draws. */
@@ -560,59 +350,37 @@ public final class PluginHost {
     /** A type the host declares for one plugin's {@code @Fills} method, with that plugin. */
     public record OwnedFilled(PluginCoordinate plugin, String pluginName, FilledType<?> type) implements OwnedSlot {}
 
-    /** Every loaded plugin's slot editors with their owner, in plugin order. */
+    /** {@link PluginSet#ownedSlotEditors} of the current set. */
     public static List<OwnedEditor> ownedSlotEditors() {
-        return slots.ownedEditors();
+        return current().ownedSlotEditors();
     }
 
-    /**
-     * Every slot claimant, in plugin order, a filled type in its plugin's place: what a UI turns into the editors
-     * a contest orders (a filled type's pill is drawn by the UI; the host draws nothing, so it runs with no UI).
-     * The same list until the next bind, so a UI may cache what it builds from it by identity.
-     */
+    /** {@link PluginSet#ownedSlots} of the current set. */
     public static List<OwnedSlot> ownedSlots() {
-        return slots.owned();
+        return current().ownedSlots();
     }
 
     /** A type a plugin declares, with that plugin — what the type chooser groups its list by. */
     public record OwnedType(PluginCoordinate plugin, String pluginName, Class<?> type) {}
 
-    /** Every bound plugin's declared types, in plugin order; one that throws costs only its own. */
+    /** {@link PluginSet#ownedTypes} of the current set. */
     public static List<OwnedType> ownedTypes() {
-        return PluginDeclarations.ownedTypes(plugins);
+        return current().ownedTypes();
     }
 
-    /** Binds the open project's editor verdicts. Called wherever its settings become the current ones. */
+    /** Binds the open project's editor verdicts into the current set. */
     public static void preferEditors(Map<String, String> byTypeName) {
-        preferredEditors = byTypeName == null ? Map.of() : Map.copyOf(byTypeName);
+        current().preferEditors(byTypeName);
     }
 
-    /**
-     * The plugin coordinate ({@code groupId:artifactId}) the user chose to draw {@code typeName}, or {@code null}
-     * for no verdict.
-     *
-     * @param typeName the fully qualified Java type — {@code ResolvedType.qualifiedName()} on the canvas,
-     *                 {@code ValueType.javaName()} in the Parameters window, which is one key space on
-     *                 purpose: a verdict given on a block applies to the row
-     */
+    /** {@link PluginSet#preferredEditorFor} of the current set. */
     public static String preferredEditorFor(String typeName) {
-        return typeName == null || typeName.isBlank() ? null : preferredEditors.get(typeName);
+        return current().preferredEditorFor(typeName);
     }
 
-    /**
-     * Every loaded plugin's toolbar items, sorted into the order the bar draws them.
-     *
-     * <p>Sorted here rather than at render time because the order is a property of the <em>set</em>, not of
-     * the bar: the contributing plugin's name, then its coordinate, then the item's own {@code order}, then its
-     * id. The plugin comes first because the bar gives each plugin a tab of its own (2026-10-28), and the
-     * coordinate is what stops two plugins of one name depending on which one the loader happened to find
-     * first — the same reasoning that makes the value catalog refuse a clash instead of letting the winner be
-     * decided by load order.
-     *
-     * <p>Studio's own items are <b>not</b> here. They are added by the toolbar itself, on a row of their own.
-     */
+    /** {@link PluginSet#toolbarItems} of the current set. */
     public static List<ToolbarItem> toolbarItems() {
-        return bars.items();
+        return current().toolbarItems();
     }
 
     /**
@@ -627,34 +395,23 @@ public final class PluginHost {
         }
     }
 
-    /** Every loaded plugin's bar items, one {@link PluginBar} per plugin that has any, by name. */
+    /** {@link PluginSet#barItemsByPlugin} of the current set. */
     public static List<PluginBar> barItemsByPlugin() {
-        return bars.byPlugin();
+        return current().barItemsByPlugin();
     }
 
-    /**
-     * Every loaded plugin's {@link ToolbarItem.Place#OVERLAY} items, in the merged order: what the overlay
-     * editor's Actions tab draws. The bar never shows one — its subject is the window the panel is beside.
-     */
+    /** {@link PluginSet#overlayItems} of the current set. */
     public static List<ToolbarItem> overlayItems() {
-        return bars.overlayItems();
+        return current().overlayItems();
     }
 
-    /**
-     * The Java a fresh value of the class named exactly {@code canonicalName} starts as — fully qualified — or
-     * {@code null} when no bound plugin declares it.
-     *
-     * <p>Asked on every seed and never memoised: {@code PluginType.fresh()} may read the plugin's live
-     * state, and the SDK's capture source is the project's <em>current</em> one. It was
-     * {@code sourceSeeds()} until 2026-09-22 — the same answer as Java text a plugin typed, which javac
-     * never looked at; now the plugin hands over a value and the grammar writes it.
-     */
+    /** {@link PluginSet#freshInitializer} of the current set. */
     public static String freshInitializer(String canonicalName) {
-        return grammar.named(canonicalName).flatMap(grammar::freshInitializer).map(JavaValue::source).orElse(null);
+        return current().freshInitializer(canonicalName);
     }
 
     /**
-     * A view of no source file that answers what the bound plugins know about types: the qualified name a facade
+     * A view of no source file that answers what the current set knows about types: the qualified name a facade
      * claims, and a type's fresh value. It serves a writer that has no project view, such as the palette's
      * defaults, so it does not lose the plugins' seeds.
      */
@@ -677,77 +434,56 @@ public final class PluginHost {
         }
     };
 
-    /**
-     * The values the bound plugins maintain through their own windows — what {@code LockResolver} asks
-     * before letting the canvas edit a managed method or class. Empty with no project, so nothing
-     * is locked by it.
-     */
+    /** {@link PluginSet#managedValues} of the current set. */
     public static List<ManagedValue<?>> managedValues() {
-        return managedValues;
+        return current().managedValues();
     }
 
-    /**
-     * The files the bound plugins own in a bot — each {@code plugins/<segment>/<Holder>.java} a plugin's
-     * managed values name — which {@code LockResolver} locks on the canvas and the explorer marks. Empty with
-     * no project, so no file is a plugin's.
-     */
+    /** {@link PluginSet#pluginFiles} of the current set. */
     public static List<PluginFiles.Holder> pluginFiles() {
-        return pluginFiles;
+        return current().pluginFiles();
     }
 
     /** A run overlay part with the plugin that offered it. */
     public record OwnedPart(PluginCoordinate plugin, RunOverlayPart part) {}
 
-    /**
-     * Every bound plugin's part of the run overlay, in plugin order; a part whose id its plugin already used
-     * is dropped, and a plugin that cannot list its parts costs only itself.
-     */
+    /** {@link PluginSet#runOverlayParts} of the current set. */
     public static List<OwnedPart> runOverlayParts() {
-        return parts.runOverlayParts();
+        return current().runOverlayParts();
     }
 
-    /**
-     * Whether the open project's bot can start now (2026-10-25): every bound plugin's {@link Readiness}, the least
-     * ready shown, the first plugin's among equals; empty when none has anything to say. Blocking — each plugin
-     * may read files or list windows — so never on the FX thread. A plugin whose check throws costs its own answer.
-     */
+    /** {@link PluginSet#readiness} of the current set; blocking, never on the FX thread. */
     public static Optional<Readiness> readiness() {
-        return parts.readiness();
+        return current().readiness();
     }
 
-    /**
-     * Every bound plugin's report views, in plugin order; one whose title an earlier plugin's view took is
-     * dropped, and a plugin that cannot list its views (one built on an older contract included) costs only itself.
-     */
+    /** {@link PluginSet#reportViews} of the current set. */
     public static List<ReportView> reportViews() {
-        return parts.reportViews();
+        return current().reportViews();
     }
 
     /** An overlay editor part with the plugin that declared it. */
     public record OwnedOverlay(PluginCoordinate plugin, String pluginName, OverlayPart part) {}
 
-    /**
-     * Every bound plugin's part of the overlay editor, in plugin order. A plugin that declared none, or whose
-     * supplier throws, costs only itself.
-     */
+    /** {@link PluginSet#overlayParts} of the current set. */
     public static List<OwnedOverlay> overlayParts() {
-        return parts.overlayParts();
+        return current().overlayParts();
     }
 
     /** An assistant tool with the plugin that offered it. */
     public record OwnedTool(PluginCoordinate plugin, String pluginName, AssistantTool<?> tool) {}
 
-    /** Every bound plugin's assistant tools, in plugin order, asked for once per bind. */
+    /** {@link PluginSet#assistantTools} of the current set. */
     public static List<OwnedTool> assistantTools() {
-        return assistant.tools();
+        return current().assistantTools();
     }
 
     /** A plugin's guide to the bot it expects, with the plugin that wrote it. */
     public record OwnedGuide(String pluginName, String text) {}
 
-    /** Every bound plugin's guide that says something, in plugin order, asked for once per bind. */
+    /** {@link PluginSet#assistantGuides} of the current set. */
     public static List<OwnedGuide> assistantGuides() {
-        return assistant.guides();
+        return current().assistantGuides();
     }
 
     /**
@@ -756,29 +492,14 @@ public final class PluginHost {
      */
     public record OwnedItem(PluginCoordinate plugin, String pluginName, Path jar, ToolbarItem item) {}
 
-    /** Every loaded plugin's toolbar items with their owner, in {@link #toolbarItems()}' order. */
+    /** {@link PluginSet#ownedToolbarItems} of the current set. */
     public static List<OwnedItem> ownedToolbarItems() {
-        return bars.owned();
+        return current().ownedToolbarItems();
     }
 
-    /** {@code first} then {@code second}, as one immutable list. */
-    private static List<PluginLoader.PluginFailure> concat(List<PluginLoader.PluginFailure> first,
-                                                           List<PluginLoader.PluginFailure> second) {
-        List<PluginLoader.PluginFailure> all = new ArrayList<>(first);
-        all.addAll(second);
-        return List.copyOf(all);
-    }
-
-    /**
-     * The palette every bound plugin offers, merged. {@link PaletteCatalog#mergedWith} is additive on
-     * purpose: a plugin curates its own surface and has no business removing another's.
-     *
-     * <p>No version argument since 2026-09-22. It took the SDK version the pom pinned, and no plugin ever
-     * read it: the plugin answering is the one inside the pinned jar already, which is what {@link #bind}
-     * is for.
-     */
+    /** {@link PluginSet#catalogFor} of the current set. */
     public static PaletteCatalog catalogFor() {
-        return palette.catalog();
+        return current().catalogFor();
     }
 
     /**
@@ -790,36 +511,14 @@ public final class PluginHost {
         return catalogFor();
     }
 
-    /**
-     * The packages the loaded plugins catalogue types in — what the type index treats as offerable library
-     * surface, and everything outside it is scanned for resolution but kept out of the menus.
-     *
-     * <p><b>It was the literal set of the SDK's {@code api} package until 2026-09-02</b>, on
-     * {@code TypeSummaryManager}, which is the editor holding one plugin's package name on that plugin's
-     * behalf — the same shape as every other thing that left this year, and the last of them with real
-     * behaviour behind it. Asking the catalog is strictly better than a list: a plugin that puts its API in
-     * two packages gets both, and a plugin nobody wrote yet gets its own without an edit here.
-     *
-     * <p>Derived from {@link #bundled()} rather than a pin, because the index is built once per project
-     * <em>load</em> and outlives any one catalog lookup; a package set that changed under the index would
-     * hide types that had already been indexed as visible. Empty when no plugin is loaded, which is the
-     * honest answer — with nothing catalogued there is no curated surface, and the menus fall back to
-     * everything the bot's own classpath resolves.
-     */
+    /** {@link PluginSet#cataloguedPackages} of the current set. */
     public static Set<String> cataloguedPackages() {
-        return palette.cataloguedPackages();
+        return current().cataloguedPackages();
     }
 
-    /**
-     * The bundled facade with this simple name, if exactly one plugin offers it.
-     *
-     * <p>The import path's question, and the reason a catalog holds real {@link Class} objects rather than
-     * names: this is what decides that {@code Point} in a bot's source means the SDK's and not
-     * {@code java.awt}'s. Empty when no plugin owns the name — the honest answer, and the one that leaves an
-     * unrecognised import alone rather than repointing it at a plausible guess.
-     */
+    /** {@link PluginSet#ownerOf} of the current set. */
     public static Optional<FacadeEntry> ownerOf(String simpleName) {
-        return palette.ownerOf(simpleName);
+        return current().ownerOf(simpleName);
     }
 
     /** The fully-qualified name a plugin owns for {@code simpleName}, or {@code null}. */
@@ -854,21 +553,13 @@ public final class PluginHost {
                 .toList();
     }
 
-    /**
-     * The jars and class directories the bound plugins were loaded from. A library class in one of them is
-     * a plugin's, reached through its catalogue or not at all — the library lists leave it out (2026-09-30:
-     * {@code Debug} and {@code BotSettings} came back through "Java &amp; Libraries" once the class dropdown
-     * stopped listing them).
-     */
+    /** {@link PluginSet#pluginJars} of the current set. */
     public static Set<Path> pluginJars() {
-        return classes.jars();
+        return current().pluginJars();
     }
 
-    /**
-     * Whether the class {@code binaryName} ships in a bound plugin's jar. Looked up without being
-     * initialised, once per name per bind; false for a name no plugin's loader can find.
-     */
+    /** {@link PluginSet#shipsInPlugin} of the current set. */
     public static boolean shipsInPlugin(String binaryName) {
-        return classes.ships(binaryName);
+        return current().shipsInPlugin(binaryName);
     }
 }
