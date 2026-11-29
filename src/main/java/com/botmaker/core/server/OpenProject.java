@@ -294,7 +294,7 @@ public final class OpenProject implements AutoCloseable {
         this.companions = RunEntries.Companions.bound(services);
         this.views = RunViews.bound(services, owner, () -> { });
         // The runs this core starts beside the bot are shown with this project's services, on its thread.
-        SideViews.ofThisCore().serve(services, owner);
+        SideViews.ofThisCore().serve(plugins, services, owner);
         this.values =HostPluginValues.writing(config, state, services, new PluginEdits());
         // Installed in this project's set, so a plugin of another open project reaches its own.
         this.runs = PluginHost.in(plugins, () -> {
@@ -1405,7 +1405,7 @@ public final class OpenProject implements AutoCloseable {
         companions.ended();
         views.close();
         notices.close();
-        SideViews.ofThisCore().serve(null, null);
+        SideViews.ofThisCore().serve(plugins, null, null);
         // This project's only: another open project keeps its own.
         PluginHost.in(plugins, () -> {
             HostPluginValues.clear();

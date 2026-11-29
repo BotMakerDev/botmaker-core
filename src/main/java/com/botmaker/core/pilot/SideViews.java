@@ -4,6 +4,7 @@
 package com.botmaker.core.pilot;
 
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.api.StudioServices;
@@ -32,8 +33,10 @@ public final class SideViews implements SideRunner.Told {
 
     private final Supplier<List<StudioPlugin>> plugins;
     private final Map<String, RunViews> byRun = new ConcurrentHashMap<>();
-    private volatile StudioServices services;
-    private volatile Executor asks;
+    /** What each open project lends, by its plugin set (plan phase 1, 2026-11-29: several projects open). */
+    private final Map<PluginSet, Lent> lent = new ConcurrentHashMap<>();
+
+    private record Lent(StudioServices services, Executor asks) {}
 
     SideViews(Supplier<List<StudioPlugin>> plugins) {
         this.plugins = plugins;
@@ -44,18 +47,32 @@ public final class SideViews implements SideRunner.Told {
         return THIS_CORE;
     }
 
-    /** An open project lends what a view is started with and asked on; {@code null}s take it back. */
+    /** The open project of the current set lends what a view is started with and asked on; {@code null}s take it back. */
     public void serve(StudioServices services, Executor asks) {
-        this.services = services;
-        this.asks = asks;
+        serve(PluginHost.current(), services, asks);
     }
 
+    /** The open project of {@code set} lends what a view is started with and asked on; {@code null}s take it back. */
+    public void serve(PluginSet set, StudioServices services, Executor asks) {
+        if (services == null || asks == null) lent.remove(set);
+        else lent.put(set, new Lent(services, asks));
+    }
+
+    /**
+     * A side run is shown with what the project that started it lends: the current set's, which a plugin's services
+     * bind; else the only project's lending.
+     */
     @Override
     public void started(String runId, String bot, Map<String, String> properties, CompletionStage<?> ended) {
-        StudioServices lent = services;
-        Executor on = asks;
-        if (runId == null || runId.isBlank() || lent == null || on == null) return;
-        RunViews views = new RunViews(plugins, lent, on, () -> { });
+        PluginSet set = PluginHost.current();
+        // A thread no project's set binds: the shown project's lending, else the only one.
+        if (!lent.containsKey(set)) set = PluginHost.shown();
+        if (!lent.containsKey(set) && lent.size() == 1) set = lent.keySet().iterator().next();
+        Lent from = lent.get(set);
+        if (runId == null || runId.isBlank() || from == null) return;
+        PluginSet lender = set;
+        // Its views list the plugins of the project that lends them, whichever thread asks.
+        RunViews views = new RunViews(() -> PluginHost.in(lender, plugins::get), from.services(), from.asks(), () -> { });
         views.started(() -> new ViewedRun(runId, bot, properties));
         RunViews previous = byRun.put(runId, views);
         if (previous != null) previous.close();

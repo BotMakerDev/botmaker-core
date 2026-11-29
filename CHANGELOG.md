@@ -222,6 +222,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   bots and its log too; the runs, values, history and calls it hands out make each later call inside that set too
   (a proxy), and a dev reload's restart thread runs in it. Since phase 0c `PluginWindows.closeAll` takes the set
   rebinding, so a client closes only that set's windows.
+- **The core holds several projects at once** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 1):
+  `Projects` keeps every open project by its folder. A client opening a bot no longer refuses or closes another: the
+  one it was on stays open while another client, the MCP (`open_project`) or a kept run holds it, and each takes its
+  own `.botmaker/core.lock`. The core's own tools act on the project opened last (or opened again), until phase 2 has
+  them name theirs; `close_project` closes that one, and `Projects.closeProject(dir, keepRun)` any. `core_status` says
+  `Open: a, b.` and `Studio shows: a.` with several; the dashboard's `Inside` gains `openProjects` and describes the
+  project the tools act on, its plugins read in its own set. The Remote Pilot follows one project and stops with it.
+  A plugin's `liveRuns()` and `sideRuns()` act in its project's set on any thread, `SideViews` keeps each project's
+  lending apart, and a dev reload under way refuses a second only for its own project.
 - **A parameter the bot writes during a run is set outside a run too** (2026-11-28, the user's call): the Parameters
   window and the `params` tool set its value like any other's, and the run starts from it; it was read-only, so a
   row a map way picks (`way_pick`) could not be chosen before a run. A plugin reads a string parameter

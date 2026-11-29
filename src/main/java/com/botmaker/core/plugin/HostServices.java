@@ -205,7 +205,8 @@ public final class HostServices implements StudioServices {
     /** A bot that is not the open one, run beside it: the same runner with or without a project. */
     @Override
     public SideRuns sideRuns() {
-        return sideRuns;
+        // The side run's views are lent by this project, whichever thread starts it (plan phase 1, 2026-11-29).
+        return bound(SideRuns.class, sideRuns, SideRuns.NONE);
     }
 
     /** The calls {@link #serveCalls} installed: {@code calls.HostCalls} in the core and in Studio, else none. */
@@ -240,7 +241,8 @@ public final class HostServices implements StudioServices {
     /** This PC's live runs, for setup work that holds what a run could be dealt. */
     @Override
     public LiveRuns liveRuns() {
-        return liveRuns;
+        // A hold reads this project's pools and grammar, whichever thread holds (plan phase 1, 2026-11-29).
+        return bound(LiveRuns.class, liveRuns, LiveRuns.NONE);
     }
 
     /**

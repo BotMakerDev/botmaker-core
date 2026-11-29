@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.server;
+
+import com.botmaker.core.edit.EditResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.OptionalLong;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * One core, several bots open (2026-11-29, plan {@code 2026-11-29-run-page-and-open-bots.md} phase 1): a client opening
+ * one never closes another that a client, the MCP or a kept run holds.
+ */
+class SeveralProjectsTest {
+
+    private static final CoreServer.Idle SLOW = new CoreServer.Idle(Duration.ofMinutes(10), Duration.ofSeconds(30));
+
+    private static final String RUNS = """
+            package com.mybot;
+            public class Mybot {
+                public static void main(String[] args) throws Exception {
+                    if (java.nio.file.Files.exists(java.nio.file.Path.of("loop"))) {
+                        Thread.sleep(600_000);
+                    }
+                }
+            }
+            """;
+
+    @Test
+    void twoChannelsOpenTwoBots(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient first = CoreClient.connect(at, "1.0", event -> { }, () -> { });
+                 CoreClient second = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                assertInstanceOf(EditResult.Accepted.class, first.open(a));
+                assertInstanceOf(EditResult.Accepted.class, second.open(b));
+
+                Projects open = core.projects();
+                assertEquals(List.of(a, b), open.projectDirs());
+                long pid = ProcessHandle.current().pid();
+                assertEquals(OptionalLong.of(pid), ProjectLock.owner(a), "a's lock");
+                assertEquals(OptionalLong.of(pid), ProjectLock.owner(b), "b's lock");
+                assertEquals(b, open.shown().orElseThrow(), "the bot a client opened last");
+                String status = open.coreStatus();
+                assertTrue(status.contains("Open: a, b."), status);
+                assertEquals(List.of("a", "b"), open.inside().openProjects());
+
+                second.leave();
+                awaitTrue(() -> open.projectDirs().equals(List.of(a)), () -> "b closes with its client gone: "
+                        + open.projectDirs());
+            }
+        }
+    }
+
+    @Test
+    void oneChannelOpeningAnotherLeavesTheFirstOpenForItsOtherClients(@TempDir Path cache, @TempDir Path projects)
+            throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient first = CoreClient.connect(at, "1.0", event -> { }, () -> { });
+                 CoreClient second = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                assertInstanceOf(EditResult.Accepted.class, first.open(a));
+                assertInstanceOf(EditResult.Accepted.class, second.open(a));
+
+                assertInstanceOf(EditResult.Accepted.class, first.open(b));
+
+                assertEquals(List.of(a, b), core.projects().projectDirs(), "a stays open, the second client on it");
+            }
+        }
+    }
+
+    @Test
+    void closingABotKeepsItsRunLive(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        Files.writeString(a.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(a.resolve("loop"), "");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            Projects open = core.projects();
+            open.open(a);
+            open.runBot();
+            OpenProject running = open.project(a).orElseThrow();
+            awaitTrue(running::running, () -> "a's bot never ran");
+
+            open.open(b);
+            assertEquals("a closes once its bot ends; stop ends it now.", open.closeProject(a, true));
+            assertEquals(List.of(a, b), open.projectDirs(), "a stays while its bot runs");
+            assertTrue(running.running(), "its run goes on");
+
+            running.ask(new Request.Stop(0)).join();
+            awaitTrue(() -> open.projectDirs().equals(List.of(b)), () -> "a closes once its run ended: "
+                    + open.projectDirs());
+        }
+    }
+
+    private static void awaitTrue(BooleanSupplier done, Supplier<String> why)
+            throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
+        while (!done.getAsBoolean()) {
+            assertTrue(System.nanoTime() < until, why);
+            Thread.sleep(20);
+        }
+    }
+
+    private static Path bot(Path projects, String name) throws IOException {
+        Path project = projects.resolve(name);
+        Path source = project.resolve("src/main/java/com/mybot/Mybot.java");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "package com.mybot;\npublic class Mybot {\n    public static void main(String[] args) {\n"
+                + "    }\n}\n");
+        Files.writeString(project.resolve("pom.xml"), """
+                <project><modelVersion>4.0.0</modelVersion><groupId>com.mybot</groupId>\
+                <artifactId>%s</artifactId><version>1.0</version></project>
+                """.formatted(name));
+        return project.toAbsolutePath().normalize();
+    }
+}

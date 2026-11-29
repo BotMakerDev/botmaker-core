@@ -269,6 +269,9 @@
     "Project": {
       card: () => !inside ? [] : !inside.project ? [line(span("muted", "no project open"))] : [
         line(span("big", inside.project)),
+        ...((inside.openProjects ?? []).length > 1
+            ? [line(span("muted", "also open: " + inside.openProjects.filter(p => p !== inside.project).join(", ")))]
+            : []),
         line("lock pid " + (inside.lockHolder ?? "—") + (inside.devMode ? " · dev mode" : "")),
         line(span("muted", history ? "undo " + (history.canUndo ? history.undoLabel : "—") : "no history heard"))
       ],

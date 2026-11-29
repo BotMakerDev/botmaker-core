@@ -151,7 +151,8 @@ class DashboardEventsTest {
 
     private static Inside inside() {
         return new Inside(1, 2, 3, "1.0", false, 4, 5, 6, Map.of("core", 6), List.of(), Optional.of("bot"),
-                Optional.empty(), false, List.of(), Optional.empty(), List.of(), List.of(), Optional.of(7L));
+                Optional.empty(), false, List.of(), Optional.empty(), List.of(), List.of(), Optional.of(7L),
+                List.of("bot"));
     }
 
     private record Frame(String name, String data) {}

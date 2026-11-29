@@ -12,8 +12,9 @@ import com.botmaker.plugin.host.PluginLoader;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -157,31 +158,34 @@ public final class DevReloads {
                     + "-SNAPSHOT build a reload would load. Turn it on in Plugins & Libraries.");
         }
         if (caller.isEmpty()) return new DevReload.Refused("Only a bound plugin reloads itself.");
-        if (!RESTARTING.compareAndSet(false, true)) {
+        if (!RESTARTING.add(project)) {
             return new DevReload.Refused("A reload is under way already: wait for its run.");
         }
         try {
             Optional<String> refused = refusal(trial.load(project.classpath()), caller.get(), entry);
             if (refused.isPresent()) {
-                RESTARTING.set(false);
+                RESTARTING.remove(project);
                 return new DevReload.Refused(refused.get() + " Nothing was stopped.");
             }
             restart.execute(() -> {
                 try {
                     restart(project, caller.get(), entry, stopWithin);
                 } finally {
-                    RESTARTING.set(false);
+                    RESTARTING.remove(project);
                 }
             });
         } catch (RuntimeException | LinkageError e) {
-            RESTARTING.set(false);
+            RESTARTING.remove(project);
             throw e;
         }
         return new DevReload.Started();
     }
 
-    /** One reload at a time: a second asked while the first stops, binds and starts is refused. */
-    private static final AtomicBoolean RESTARTING = new AtomicBoolean();
+    /**
+     * One reload at a time per project: a second asked while the first stops, binds and starts is refused; another open
+     * project's goes on (plan phase 1, 2026-11-29).
+     */
+    private static final Set<Project> RESTARTING = ConcurrentHashMap.newKeySet();
 
     /** Why {@code bound} would not start {@code coordinate}'s {@code entry}; empty when it would. */
     static Optional<String> refusal(Bound bound, PluginCoordinate coordinate, RunEntry entry) {

@@ -98,6 +98,14 @@ final class CoreWatch {
 
     /** The whole core now; {@code server} null in Studio's in-process core, {@code project} null with none open. */
     Inside inside(CoreServer server, OpenProject project) {
+        return inside(server, project, project == null ? List.of() : List.of(project));
+    }
+
+    /**
+     * The whole core now, {@code project} the one described (the core's tools act on it) and {@code open} every open one
+     * (plan phase 1, 2026-11-29).
+     */
+    Inside inside(CoreServer server, OpenProject project, List<OpenProject> open) {
         MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
         Map<String, Integer> byPrefix = new TreeMap<>();
         Thread.getAllStackTraces().keySet().forEach(thread -> byPrefix.merge(prefix(thread.getName()), 1, Integer::sum));
@@ -116,14 +124,18 @@ final class CoreWatch {
                         entry.getValue().watchingCalls, entry.getValue().requests.get(),
                         Optional.ofNullable(entry.getValue().lastRequest), Optional.empty()))
                 .toList();
-        List<Inside.PluginNow> plugins = PluginHost.plugins().stream().map(CoreWatch::plugin).toList();
+        // The described project's own plugins, else the home ones: each open project binds its own set.
+        List<LoadedPlugin> loaded = project == null ? PluginHost.plugins()
+                : PluginHost.in(project.plugins(), PluginHost::plugins);
+        List<Inside.PluginNow> plugins = loaded.stream().map(CoreWatch::plugin).toList();
         return new Inside(feed.now(), ManagementFactory.getRuntimeMXBean().getUptime(),
                 ProcessHandle.current().pid(), info == null ? "" : info.version(), info != null && info.ending(),
                 heap.getUsed(), heap.getMax(), byPrefix.values().stream().mapToInt(Integer::intValue).sum(), byPrefix,
                 CoreJars.changed(), projectName, lock, project != null && project.devMode(), now,
                 project == null ? Optional.empty() : project.runningTitle(),
                 project == null ? List.of() : project.companionsGoing(), plugins,
-                server == null ? Optional.empty() : server.idleLeftMillis());
+                server == null ? Optional.empty() : server.idleLeftMillis(),
+                open.stream().map(each -> each.directory().getFileName().toString()).toList());
     }
 
     /** A thread's name up to its first digit or separator: {@code core-idle}, {@code ForkJoinPool}, {@code qtp}. */

@@ -20,14 +20,17 @@ import java.util.Optional;
  * @param running         the title of what runs now: a bot's {@code main} or a plugin's entry
  * @param companions      the class names of the companions serving it
  * @param idleLeftMillis  how long until the core ends with nothing to do; empty while something keeps it up
+ * @param openProjects    every open project's folder name, in the order they opened ({@code project} among them;
+ *                        2026-11-29, several bots open)
  */
 public record Inside(long atMillis, long uptimeMillis, long pid, String version, boolean ending, long heapUsed,
                      long heapMax, int threads, Map<String, Integer> threadsByPrefix, List<String> rebuiltJars,
                      Optional<String> project, Optional<Long> lockHolder, boolean devMode, List<ClientNow> clients,
                      Optional<String> running, List<String> companions, List<PluginNow> plugins,
-                     Optional<Long> idleLeftMillis) {
+                     Optional<Long> idleLeftMillis, List<String> openProjects) {
 
     public Inside {
+        openProjects = List.copyOf(openProjects);
         threadsByPrefix = Map.copyOf(threadsByPrefix);
         rebuiltJars = List.copyOf(rebuiltJars);
         clients = List.copyOf(clients);
