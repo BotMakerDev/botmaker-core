@@ -206,16 +206,32 @@ public final class CoreClient implements AutoCloseable {
      * @throws IllegalArgumentException with why none started
      */
     public CoreEvent.RunsStarted runSeveral(SeveralAsk ask) throws IOException {
-        Request.RunSeveral request = new Request.RunSeveral(ids.incrementAndGet(), ask, UUID.randomUUID().toString());
-        several.put(request.token(), Optional.empty());
+        String token = UUID.randomUUID().toString();
+        return started(token, new Request.RunSeveral(ids.incrementAndGet(), ask, token));
+    }
+
+    /**
+     * Starts the runs {@code ask} asks for of the bot in {@code bot}, open or not, opening nothing
+     * ({@link Request.StartRuns}, Home's run page); answers what started.
+     *
+     * @throws IllegalArgumentException with why none started
+     */
+    public CoreEvent.RunsStarted startRuns(Path bot, SeveralAsk ask) throws IOException {
+        String token = UUID.randomUUID().toString();
+        return started(token, new Request.StartRuns(ids.incrementAndGet(), bot.toAbsolutePath().normalize().toString(),
+                ask, token));
+    }
+
+    private CoreEvent.RunsStarted started(String token, Request request) throws IOException {
+        several.put(token, Optional.empty());
         try {
             EditResult result = ask(request, SEVERAL_TIMEOUT);
             if (result instanceof EditResult.Refused refused) throw new IllegalArgumentException(refused.reason());
             // Told before the answer, on the one reader thread: there by now when it was told at all.
-            return several.get(request.token()).orElseThrow(() ->
+            return several.get(token).orElseThrow(() ->
                     new IllegalArgumentException("The runs were stopped before they started."));
         } finally {
-            several.remove(request.token());
+            several.remove(token);
         }
     }
 

@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`CoreClient.startRuns(bot, ask)`** (2026-11-30, plan `2026-11-29-run-page-and-open-bots.md` phase 5): a client
+  starts runs of any bot, open or not, by `Request.StartRuns`, and gets the `RunsStarted` back as `runSeveral` does;
+  Home's run page uses it.
+
 - **A client links, unlinks and updates a called bot** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 10):
   `Request.LinkBot`, `UnlinkBot` and `ApplyUpdate` (`CoreClient.linkBot`, `unlinkBot`, `applyUpdate`) write the pom
   through `CallLinks` or `ChainUpdate` on the project's thread and reload its libraries; a bot crosses as
