@@ -21,16 +21,23 @@ import com.botmaker.java.index.ValueTypeResolver;
 import com.botmaker.plugin.api.source.ManagedValue;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTNode;
+import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.Block;
+import org.eclipse.jdt.core.dom.ChildListPropertyDescriptor;
 import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
+import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.ReturnStatement;
+import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SimpleType;
+import org.eclipse.jdt.core.dom.StructuralPropertyDescriptor;
 import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
@@ -397,7 +404,7 @@ public final class NestedClasses {
         if (declared.isEmpty()) return source;
         VariableDeclarationFragment fragment = ast.newVariableDeclarationFragment();
         fragment.setName(ast.newSimpleName(name));
-        fragment.setInitializer(value.copyInto(ast));
+        fragment.setInitializer(ownFieldsBare(value.copyInto(ast), holderName, constant));
         FieldDeclaration field = ast.newFieldDeclaration(fragment);
         field.setType(declared.get());
         @SuppressWarnings("unchecked")
@@ -421,9 +428,55 @@ public final class NestedClasses {
         if (field == null || value == null) return source;
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
-        rewrite.set(fragment(field, name), VariableDeclarationFragment.INITIALIZER_PROPERTY, value.copyInto(ast), null);
+        rewrite.set(fragment(field, name), VariableDeclarationFragment.INITIALIZER_PROPERTY,
+                ownFieldsBare(value.copyInto(ast), holderName, constant), null);
         for (String each : value.imports()) ImportManager.addImportReplacing(unit, rewrite, each);
         return AstRewriteHelper.applyRewrite(rewrite, source);
+    }
+
+    /**
+     * {@code initializer} with each {@code <holder>.<constant>.field} written {@code field}: a field's initialiser runs
+     * while {@code constant} is still being built, so its own constant reads null there (2026-11-29, GoogleSignIn's
+     * {@code Do.press(Screens.GOOGLE_SERVICES.accept)} failed its class's init). {@code initializer} is a fresh copy.
+     */
+    static Expression ownFieldsBare(Expression initializer, String holderName, String constant) {
+        AST ast = initializer.getAST();
+        List<QualifiedName> own = new ArrayList<>();
+        initializer.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(QualifiedName name) {
+                if (name.getQualifier() instanceof QualifiedName owner
+                        && owner.getName().getIdentifier().equals(constant)
+                        && lastSegment(owner.getQualifier()).equals(holderName)) {
+                    own.add(name);
+                    return false;
+                }
+                return true;
+            }
+        });
+        Expression result = initializer;
+        for (QualifiedName name : own) {
+            SimpleName bare = ast.newSimpleName(name.getName().getIdentifier());
+            if (name == initializer) result = bare;
+            else replace(name, bare);
+        }
+        return result;
+    }
+
+    private static String lastSegment(Name name) {
+        return name instanceof QualifiedName qualified ? qualified.getName().getIdentifier()
+                : ((SimpleName) name).getIdentifier();
+    }
+
+    private static void replace(ASTNode node, ASTNode with) {
+        StructuralPropertyDescriptor where = node.getLocationInParent();
+        if (where instanceof ChildListPropertyDescriptor list) {
+            @SuppressWarnings("unchecked")
+            List<ASTNode> siblings = (List<ASTNode>) node.getParent().getStructuralProperty(list);
+            siblings.set(siblings.indexOf(node), with);
+        } else {
+            node.getParent().setStructuralProperty(where, with);
+        }
     }
 
     /** {@code source} with the class's setup returning {@code value}; unchanged when it has no single return. */

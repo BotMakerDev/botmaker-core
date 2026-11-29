@@ -5,6 +5,7 @@ package com.botmaker.core.plugin;
 
 import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedValue;
+import com.botmaker.core.project.managed.TestScreen;
 import com.botmaker.core.project.managed.TestValue;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +47,17 @@ class HostPluginValuesElementTest {
         assertEquals(CharSequence.class, DeclaredValues.fieldType(words, StringBuilder.class));
         assertEquals(Integer.class, DeclaredValues.fieldType(Optional.empty(), Integer.class),
                 "a set no plugin declares keeps the value's class");
+    }
+
+    @Test
+    void aNewFieldOfASetOfClassesKeepsItsValuesClass() {
+        // Screens.HOME.ore = Button.of(…) is a Button that Do.press takes; typed ScreenPart it did not compile, and an
+        // action, a Do, is no ScreenPart at all (2026-11-29).
+        Optional<ManagedOpenSet<?>> screens = Optional.of((ManagedOpenSet<?>) ManagedValue
+                .openSet(TestValue.Id.SCREENS).ofClasses(TestScreen.class)
+                .fields(Object.class, TestScreen::field).setup(TestScreen::setup).referredToAs(TestScreen::named)
+                .in(TestValue.Holder.SCREENS).because("Mine."));
+        assertEquals(TestScreen.Field.class, DeclaredValues.fieldType(screens, TestScreen.Field.class));
     }
 
     @Test

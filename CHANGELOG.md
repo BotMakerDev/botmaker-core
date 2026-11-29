@@ -167,6 +167,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A field of a nested class names its own class's fields bare** (2026-11-29): `Screens.HOME.ore` written into
+  `Home`'s own field read `HOME` while it was still being built, null, and the bot failed its class's init; it is
+  written `ore` now (`NestedClasses.ownFieldsBare`).
+- **A new field of a set of classes keeps its value's class** (2026-11-29): since the fix below, a button added to a
+  screen was declared as the set's field type (`ScreenPart`), which `Do.press` does not take; only a set of constants
+  declares a new one as its type now.
 - **A new constant of an open set is declared as the set's type** (2026-11-29): `PluginValues.add` declared it as its
   value's class, so the SDK's `edit_goals` wrote `public static final Goal.Of SIGNED_IN = Goal.of(…)`. That did not
   compile, because `Goal.of` returns a `Goal`. Now the field takes the set's own type (`DeclaredValues.fieldType`).

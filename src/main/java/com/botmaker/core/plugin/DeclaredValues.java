@@ -67,10 +67,11 @@ final class DeclaredValues {
     /**
      * The type a new constant of the set is declared as: the set's own ({@code Goal}), whose factories return it, not
      * the value's class ({@code Goal.Of}), which a field typed so could not hold (2026-11-29). A value that is no
-     * element, or a set no plugin declares, keeps its own class.
+     * element, or a set no plugin declares, keeps its own class. So does a field of a set of classes: its field type
+     * is what every field is ({@code ScreenField}), while a reader takes the field's own ({@code Do.press} a Button).
      */
     static Class<?> fieldType(Optional<ManagedOpenSet<?>> set, Class<?> valueClass) {
-        return set.map(declared -> declared instanceof ManagedClasses<?> nested ? nested.fieldType() : declared.type())
+        return set.filter(declared -> !(declared instanceof ManagedClasses<?>)).map(ManagedOpenSet::type)
                 .filter(element -> isA(valueClass, element.getName()))
                 .<Class<?>>map(element -> element)
                 .orElse(valueClass);
