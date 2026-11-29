@@ -4,6 +4,7 @@
 package com.botmaker.core.run;
 
 import com.botmaker.core.calls.CalledBots;
+import com.botmaker.core.calls.ChainParams;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
@@ -14,6 +15,7 @@ import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.vcs.Checkpoints;
 import com.botmaker.core.project.vcs.VersionOrigin;
 import com.botmaker.core.project.ProjectState;
+import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.core.run.tryhost.TryHost;
 import com.botmaker.core.project.params.JavaParameters;
@@ -513,6 +515,7 @@ public class CodeExecutionService {
      */
     public void fitParams() {
         fitBots();
+        fitChain();
         Path params = config.parametersPackageDir().toAbsolutePath().normalize();
         List<ParamsFitter.Fitted> fitted;
         try {
@@ -546,6 +549,30 @@ public class CodeExecutionService {
             return;
         }
         sourcesWritten.run();
+    }
+
+    /**
+     * Copies the parameters of the bots this bot calls into its {@code starting-params/} (spec 2026-11-29 §5.4), which
+     * the fit then carries into {@code params/}; one WARN per parameter callers cannot set, when a copy changed. A bot
+     * that links none and kept no copy is left alone; never asks the network, never throws.
+     */
+    private void fitChain() {
+        Path project = config.projectPath();
+        try {
+            // A pom that does not read lists no link: taken for an unlink, it would drop every copy.
+            if (CalledBots.coordinate(project).isEmpty()) return;
+            if (CalledBots.links(project).isEmpty() && !ChainParams.hasCopies(project)) return;
+            CalledBots.Chain chain = CalledBots.resolve(project, StudioProjectSettings.devModeIn(project),
+                    CalledBots.Places.ofThisPcOffline());
+            ChainParams.Fitted fitted = ChainParams.fit(state.level(), project,
+                    config.parametersPackageDir().toAbsolutePath().normalize(), config.mainPackage(), chain);
+            if (fitted.changed().isEmpty()) return;
+            fitted.notes().forEach(note -> warn("WARN " + note.bot() + "'s " + note.parameter() + " is left out of"
+                    + " this bot's copy: " + note.why() + "."));
+            sourcesWritten.run();
+        } catch (IOException | RuntimeException e) {
+            warn("WARN the parameters of the bots this bot calls could not be copied: " + e.getMessage());
+        }
     }
 
     /**

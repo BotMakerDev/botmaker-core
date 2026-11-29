@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A caller keeps the parameters of the bots it calls** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 6):
+  before each compile `calls.ChainParams` copies each chain bot's `starting-params/bot/` `@Param` groups, from its
+  folder in dev mode or its `.bmk`, into the caller's `starting-params/<group>/<artifact>/` under the caller's
+  package, and `params/` is fitted from it, so the caller's own values stay. A parameter of a type outside the JDK and
+  `com.botmaker.bot` is left out, its note kept in the folder's `.called-bot` (`ChainParams.notes`); a bot that leaves
+  the chain loses both copies, `params/`'s backed up in `.botmaker/values-removed`. The compile's resolve never asks
+  the network (`CalledBots.Places.ofThisPcOffline`).
+
 - **A bot links the bots it calls** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 5): `calls.CallLinks`
   writes a `<type>bmk</type>` dependency excluding `*:*` (`MavenService.linkBot`, `unlinkBot`, `readBotLinks`), and
   refuses, in words, a bot calling itself, a cycle, a called bot of the caller's base package, and a bot nobody serves

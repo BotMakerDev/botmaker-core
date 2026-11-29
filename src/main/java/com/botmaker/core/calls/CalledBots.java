@@ -103,6 +103,12 @@ public final class CalledBots {
             return new Places(AppPaths.projectsRoot(), Path.of(System.getProperty("user.home"), ".m2", "repository"),
                     (bot, version) -> MavenService.fetchBotFile(bot.groupId(), bot.artifactId(), version));
         }
+
+        /** This PC's places without the network: what a compile resolves with, a link having fetched what it needs. */
+        public static Places ofThisPcOffline() {
+            Places online = ofThisPc();
+            return new Places(online.projects(), online.localRepository(), (bot, version) -> Optional.empty());
+        }
     }
 
     private CalledBots() {}
@@ -112,7 +118,8 @@ public final class CalledBots {
         return resolve(caller, devMode, Places.ofThisPc());
     }
 
-    static Chain resolve(Path caller, boolean devMode, Places places) {
+    /** The chain of the bot in {@code caller}, looked for in {@code places}. */
+    public static Chain resolve(Path caller, boolean devMode, Places places) {
         return chainOf(caller, links(caller), devMode, places);
     }
 
@@ -195,7 +202,7 @@ public final class CalledBots {
     }
 
     /** The coordinate the pom in {@code project} gives itself, its parent's groupId when it names none. */
-    static Optional<CalledBot> coordinate(Path project) {
+    public static Optional<CalledBot> coordinate(Path project) {
         Path pom = project.resolve("pom.xml");
         if (!Files.isRegularFile(pom)) return Optional.empty();
         try (InputStream in = Files.newInputStream(pom)) {
