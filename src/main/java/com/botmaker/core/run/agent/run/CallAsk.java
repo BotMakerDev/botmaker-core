@@ -89,7 +89,8 @@ public record CallAsk(String bot, List<Value> values) {
             return UNKNOWN;
         }
 
-        static Optional<Type> of(Object value) {
+        /** What {@code value} crosses as; empty for one that does not cross. */
+        public static Optional<Type> of(Object value) {
             return Optional.ofNullable(switch (value) {
                 case String ignored -> STRING;
                 case Boolean ignored -> BOOLEAN;
@@ -107,7 +108,8 @@ public record CallAsk(String bot, List<Value> values) {
             });
         }
 
-        String words(Object value) {
+        /** {@code value}, of this type, in its words as it crosses. */
+        public String words(Object value) {
             return switch (this) {
                 case ENUM -> ((Enum<?>) value).getDeclaringClass().getName() + "#" + ((Enum<?>) value).name();
                 case SECRET -> ((Secret) value).name();

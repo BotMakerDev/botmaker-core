@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A plugin calls a bot** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 8): `calls.HostCalls` serves the
+  contract's `StudioServices.calls()` (installed by `CoreMain` and Studio, `HostServices.serveCalls`). Only a bot the
+  calling plugin's jar pom links (`CalledBots.pluginLinks`); a `-SNAPSHOT` link runs its folder. The values are checked
+  against the called bot's compiled `params/bot/` groups (by name and type), the named claims are claimed for the call
+  before its start, and the call runs as a bot's does (`CallRunner.started`), with no caller: `start` answers once it
+  started.
 - **A bot calls another at run time** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 7): bot-api's
   `Calls.bot(...).run()` in a run the core started goes to the core as a `call` ask (`run.agent.run.RunCalls`,
   `CallAsk`), and `calls.CallRunner` runs the linked bot as its own process: compiled for calls into

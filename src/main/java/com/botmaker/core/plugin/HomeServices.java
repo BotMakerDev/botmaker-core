@@ -10,6 +10,7 @@ import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioServices;
 import com.botmaker.plugin.api.Theme;
 import com.botmaker.plugin.api.run.LiveRuns;
+import com.botmaker.plugin.api.run.BotCalls;
 import com.botmaker.plugin.api.run.SideRuns;
 import com.botmaker.plugin.api.source.PluginValues;
 
@@ -79,6 +80,12 @@ public final class HomeServices implements StudioServices {
     @Override
     public SideRuns sideRuns() {
         return BARE.sideRuns();
+    }
+
+    /** A call of a bot the plugin links: it needs none open. */
+    @Override
+    public BotCalls calls() {
+        return BARE.calls();
     }
 
     /** The live runs of this PC: they need no bot. */

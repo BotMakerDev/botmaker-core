@@ -136,12 +136,18 @@ public final class CallRunner implements CallHost {
         Optional<HeldRun> opened = HeldRun.open(registry, SeveralRuns.bot(dir), parent);
         if (opened.isEmpty()) return new CallResult.Failed(bot.artifactId() + " could not be held with the runs");
         try (HeldRun held = opened.get()) {
-            return started(bot, dir, build, held, pooled, parent, events);
+            return started(bot, dir, build, held, pooled, parent, events, new AtomicReference<>(),
+                    new AtomicBoolean());
         }
     }
 
-    private CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held,
-                               List<RunPlan.Pooled> pooled, String parent, Consumer<CoreEvent> events) {
+    /**
+     * Runs {@code bot}'s {@code build} as {@code held} until it ends: its process in {@code live} while it lives, and
+     * {@code stopped} set by whoever stops it (its caller's end, a plugin's stop), which then ends it {@code Stopped}.
+     */
+    CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held,
+                       List<RunPlan.Pooled> pooled, String parent, Consumer<CoreEvent> events,
+                       AtomicReference<Process> live, AtomicBoolean stopped) {
         Path endWords = held.forgetsAtEnd(build.classes().resolveSibling("end-" + held.runId() + ".txt"));
         CallRunner itsCalls = new CallRunner(dir, devMode, places, libraries, registry);
         ProcessBuilder channel = new ProcessBuilder();
@@ -152,13 +158,13 @@ public final class CallRunner implements CallHost {
             String value = channel.environment().get(name);
             if (value != null) environment.put(name, value);
         }
-        AtomicBoolean stopped = new AtomicBoolean();
         // The caller's end hook stays on its process until that ends: it holds the call only while the call lives.
-        AtomicReference<Process> live = new AtomicReference<>();
         try {
             Files.deleteIfExists(endWords);
             Process process = SideRunner.startCall(build, held, pooled, endWords, environment);
             live.set(process);
+            // A stop asked while it was starting found no process to end.
+            if (stopped.get() && live.getAndSet(null) != null) stop(process);
             // A caller already gone (its entry dropped with its process) ends the call at once.
             CompletableFuture<?> callerEnd = parent.isEmpty() ? new CompletableFuture<>()
                     : parentProcess(parent).<CompletableFuture<?>>map(ProcessHandle::onExit)
@@ -171,11 +177,15 @@ public final class CallRunner implements CallHost {
             });
             int exit = process.waitFor();
             live.set(null);
-            return ended(bot, exit, stopped.get(), words(endWords));
+            // A bot that ended done before a stop reached it is done.
+            return ended(bot, exit, stopped.get() && exit != 0, words(endWords));
         } catch (IOException e) {
             return new CallResult.Failed(bot.artifactId() + " could not start: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            // Its entry and claims go with this call: its process must not outlive them.
+            Process call = live.getAndSet(null);
+            if (call != null) stop(call);
             return new CallResult.Stopped();
         } finally {
             if (server != null) server.close();
@@ -207,7 +217,12 @@ public final class CallRunner implements CallHost {
 
     /** Where {@code bot}'s sources are: its linked folder, or its {@code .bmk} unpacked. */
     private Optional<Path> folderOf(CalledBot bot) throws IOException {
-        Optional<CalledBots.Linked> linked = CalledBots.resolve(caller, devMode.get(), places).bots().stream()
+        return folderIn(CalledBots.resolve(caller, devMode.get(), places), bot);
+    }
+
+    /** Where {@code bot}'s sources are, a bot of {@code chain}: empty when the chain has none. */
+    static Optional<Path> folderIn(CalledBots.Chain chain, CalledBot bot) throws IOException {
+        Optional<CalledBots.Linked> linked = chain.bots().stream()
                 .filter(each -> each.bot().equals(bot)).findFirst();
         if (linked.isEmpty()) return Optional.empty();
         return Optional.of(switch (linked.get().source()) {
@@ -246,7 +261,7 @@ public final class CallRunner implements CallHost {
         }
     }
 
-    private static void stop(Process process) {
+    static void stop(Process process) {
         process.destroy();
         process.onExit().orTimeout(5, TimeUnit.SECONDS)
                 .exceptionally(late -> {

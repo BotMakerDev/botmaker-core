@@ -234,21 +234,45 @@ public final class CalledBots {
             ZipEntry pom = zip.getEntry("pom.xml");
             if (pom == null) return List.of();
             try (InputStream in = zip.getInputStream(pom)) {
-                Model model = new MavenXpp3Reader().read(in);
-                List<Link> links = new ArrayList<>();
-                for (Dependency d : model.getDependencies()) {
-                    if (!"bmk".equals(d.getType())) continue;
-                    String version = d.getVersion();
-                    if (version != null && version.startsWith("${") && version.endsWith("}")) {
-                        version = model.getProperties().getProperty(version.substring(2, version.length() - 1));
-                    }
-                    links.add(new Link(CalledBot.from(d.getGroupId() + ":" + d.getArtifactId()), version));
-                }
-                return links;
+                return linksOf(new MavenXpp3Reader().read(in));
             }
         } catch (Exception unreadable) {
             return List.of();
         }
+    }
+
+    /**
+     * The bots the plugin in {@code jar} links, in pom order: the {@code <type>bmk</type>} dependencies of the one pom
+     * in it that declares the plugin ({@code botmaker.plugin}); none for a jar that is unreadable or declares none.
+     */
+    public static List<Link> pluginLinks(Path jar) {
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            List<? extends ZipEntry> poms = zip.stream()
+                    .filter(entry -> entry.getName().startsWith("META-INF/maven/") && entry.getName().endsWith("/pom.xml"))
+                    .toList();
+            for (ZipEntry pom : poms) {
+                try (InputStream in = zip.getInputStream(pom)) {
+                    Model model = new MavenXpp3Reader().read(in);
+                    if (model.getProperties().getProperty("botmaker.plugin") != null) return linksOf(model);
+                }
+            }
+            return List.of();
+        } catch (Exception unreadable) {
+            return List.of();
+        }
+    }
+
+    private static List<Link> linksOf(Model model) {
+        List<Link> links = new ArrayList<>();
+        for (Dependency d : model.getDependencies()) {
+            if (!"bmk".equals(d.getType())) continue;
+            String version = d.getVersion();
+            if (version != null && version.startsWith("${") && version.endsWith("}")) {
+                version = model.getProperties().getProperty(version.substring(2, version.length() - 1));
+            }
+            links.add(new Link(CalledBot.from(d.getGroupId() + ":" + d.getArtifactId()), version));
+        }
+        return links;
     }
 
     /** The base package of the bot {@code source} holds: the package of its {@code main}, as a project's is found. */

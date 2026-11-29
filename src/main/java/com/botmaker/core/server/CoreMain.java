@@ -4,6 +4,7 @@
 package com.botmaker.core.server;
 
 import com.botmaker.core.assist.McpConfig;
+import com.botmaker.core.calls.HostCalls;
 import com.botmaker.core.config.AppVersion;
 import com.botmaker.core.pilot.Pilot;
 import com.botmaker.core.pilot.PilotPreferences;
@@ -38,6 +39,7 @@ public final class CoreMain {
         CountDownLatch ended = new CountDownLatch(1);
         HostServices.serveSideRuns(new SideRunner(SideViews.ofThisCore()));
         HostServices.serveLiveRuns(RegistryHolds.ofThisPc());
+        HostServices.serveCalls(HostCalls.ofThisPc());
         Running core = serveOnMcpPort(dir, ended::countDown);
         Runtime.getRuntime().addShutdownHook(new Thread(core::close, "core-shutdown"));
         System.out.println("BotMaker's core " + AppVersion.label() + " serves on port " + core.server().port() + ".");

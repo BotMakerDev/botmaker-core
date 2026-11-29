@@ -9,6 +9,7 @@ import com.botmaker.plugin.api.PluginLog;
 import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioServices;
 import com.botmaker.plugin.api.Theme;
+import com.botmaker.plugin.api.run.BotCalls;
 import com.botmaker.plugin.api.run.DevReload;
 import com.botmaker.plugin.api.run.LiveRuns;
 import com.botmaker.plugin.api.run.RunEntry;
@@ -146,6 +147,23 @@ public final class HostServices implements StudioServices {
     @Override
     public SideRuns sideRuns() {
         return sideRuns;
+    }
+
+    /** The calls {@link #serveCalls} installed: {@code calls.HostCalls} in the core and in Studio, else none. */
+    private static volatile BotCalls calls = BotCalls.NONE;
+
+    /**
+     * Makes {@code runner} what every plugin's {@link #calls()} starts through, with or without a bot open; null takes
+     * it away. Installed by each process's start, for the reason {@link #serveSideRuns} is.
+     */
+    public static void serveCalls(BotCalls runner) {
+        calls = runner == null ? BotCalls.NONE : runner;
+    }
+
+    /** A plugin's call of a bot its pom links. */
+    @Override
+    public BotCalls calls() {
+        return calls;
     }
 
     /** The registry {@link #serveLiveRuns} installed: {@code run.claims.RegistryHolds} in the core and in Studio. */
