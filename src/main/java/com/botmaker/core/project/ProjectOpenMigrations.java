@@ -48,6 +48,12 @@ public final class ProjectOpenMigrations {
         report.addAll(ProjectSchema.migrate(config,
                 updated -> refreshCachedSource(state, activeFileRewritten, config.mainSourceFile(), updated)));
 
+        // 1b. The bot contract (2026-11-29): the pom names botmaker-bot-api and, for a bot on GitHub, its coordinate;
+        //     each import of a type that moved there names its new package. Idempotent, so not schema-numbered.
+        BotApiMigration.Result contract = BotApiMigration.run(config);
+        report.addAll(contract.report());
+        contract.rewritten().forEach((file, updated) -> refreshCachedSource(state, activeFileRewritten, file, updated));
+
         // 2. Restore what was deleted outside the Studio.
         //
         //    Two passes used to sit above this one and both are gone with the generator they served.

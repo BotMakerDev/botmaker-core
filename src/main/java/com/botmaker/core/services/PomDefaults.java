@@ -3,6 +3,8 @@
 
 package com.botmaker.core.services;
 
+import com.botmaker.core.config.HostBotApi;
+import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.runtime.JavacRelease;
 import org.apache.maven.model.Dependency;
@@ -158,7 +160,8 @@ final class PomDefaults {
                             Stream.concat(
                                             BLANK_DEPENDENCIES.stream(), BOT_DEPENDENCIES.stream())
                                     .map(d -> d.groupId() + ":" + d.artifactId()),
-                            RETIRED_GROUP_ARTIFACTS.stream())
+                            Stream.concat(RETIRED_GROUP_ARTIFACTS.stream(),
+                                    Stream.of(HostBotApi.GROUP_ID + ":" + HostBotApi.ARTIFACT_ID)))
                     .collect(Collectors.toUnmodifiableSet());
 
     /**
@@ -201,12 +204,14 @@ final class PomDefaults {
      * knows the whole dependency set (the SDK is only one plugin), and a failed creation still leaves
      * nothing behind.
      */
-    static String pomXml(ProjectConfig cfg, String resolvedSdkVersion) {
+    static String pomXml(ProjectConfig cfg, String resolvedSdkVersion, BotIdentity identity) {
         List<Dep> dependencies = resolvedSdkVersion == null ? BLANK_DEPENDENCIES : BOT_DEPENDENCIES;
         Model model = new Model();
         model.setModelVersion("4.0.0");
-        model.setGroupId("com." + cfg.packageName());
-        model.setArtifactId(cfg.projectName());
+        // The bot's coordinate other bots link it by (2026-11-29, spec 2026-11-29-bot-contract-design.md §5.2a); it
+        // was com.<package>:<name> until then.
+        model.setGroupId(identity.groupId());
+        model.setArtifactId(identity.artifactId());
         model.setVersion("0.0.1-SNAPSHOT");
         model.setPackaging("jar");
 
@@ -221,6 +226,13 @@ final class PomDefaults {
             repo.setUrl(url);
             model.addRepository(repo);
         });
+
+        // What every bot uses, whatever its plugins: a library, not a plugin, so a blank project names it too.
+        Dependency botApi = new Dependency();
+        botApi.setGroupId(HostBotApi.GROUP_ID);
+        botApi.setArtifactId(HostBotApi.ARTIFACT_ID);
+        botApi.setVersion(HostBotApi.version());
+        model.addDependency(botApi);
 
         for (Dep d : dependencies) {
             Dependency dep = new Dependency();

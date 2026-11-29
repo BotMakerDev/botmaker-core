@@ -6,7 +6,9 @@ package com.botmaker.core.services;
 import com.botmaker.cli.bmk.BotFile;
 import com.botmaker.cli.bmk.BotFiles;
 import com.botmaker.plugin.host.PluginPoms;
+import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.shared.github.GitHubAuth;
 import com.botmaker.core.project.UserLibrary;
 import org.apache.maven.model.Model;
 
@@ -61,6 +63,13 @@ public final class MavenService {
      */
     public static final String CONTRACT_FALLBACK_VERSION = "0.20.0";
 
+    /**
+     * The {@code botmaker-bot-api} a dev build writes into a project outside dev mode ({@code config/HostBotApi}).
+     * Hand-typed, moved by the release on every {@code --bot-api} release; pinned ahead to the first release
+     * (2026-11-29, the user's call), so until bot-api is released only a dev-mode project resolves it.
+     */
+    public static final String BOT_API_FALLBACK_VERSION = "0.1.0";
+
     // There is no MIN_SDK_VERSION any more, and its absence is deliberate (2026-08-25).
     //
     // The floor was a statement about generation: below it Studio could not render a generated file, because
@@ -108,7 +117,20 @@ public final class MavenService {
      * SDK carries, and {@link PomDefaults#BLANK_DEPENDENCIES} for why creation no longer writes that one.
      */
     public static String blankPomXml(ProjectConfig cfg) {
-        return PomDefaults.pomXml(cfg, null);
+        return blankPomXml(cfg, signedInLogin());
+    }
+
+    /**
+     * {@link #blankPomXml(ProjectConfig)} for the GitHub account {@code gitHubLogin}, which with the folder's name
+     * makes the pom's coordinate ({@link BotIdentity#coordinate}).
+     */
+    public static String blankPomXml(ProjectConfig cfg, Optional<String> gitHubLogin) {
+        return PomDefaults.pomXml(cfg, null, BotIdentity.coordinate(cfg.projectPath(), gitHubLogin));
+    }
+
+    /** The GitHub account last signed in on this PC, read offline; empty when nobody has. */
+    public static Optional<String> signedInLogin() {
+        return Optional.ofNullable(GitHubAuth.rememberedLogin()).filter(login -> !login.isBlank());
     }
 
     /**
@@ -121,7 +143,7 @@ public final class MavenService {
      */
     public static String botPomXml(ProjectConfig cfg, String sdkVersion) {
         return PomDefaults.pomXml(cfg, sdkVersion == null || sdkVersion.isBlank()
-                ? SDK_FALLBACK_VERSION : sdkVersion.trim());
+                ? SDK_FALLBACK_VERSION : sdkVersion.trim(), BotIdentity.coordinate(cfg.projectPath(), signedInLogin()));
     }
 
     /**
@@ -389,6 +411,11 @@ public final class MavenService {
      */
     public static boolean declareIfAbsent(Path projectDir, UserLibrary library) throws IOException {
         return new PomEdits(projectDir).declareIfAbsent(library);
+    }
+
+    /** The pom's own {@code groupId:artifactId} set to {@code identity}'s; answers whether it differed. */
+    public static boolean setIdentity(Path projectDir, BotIdentity identity) throws IOException {
+        return new PomEdits(projectDir).setIdentity(identity);
     }
 
     /**

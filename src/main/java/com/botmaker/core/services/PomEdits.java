@@ -4,6 +4,7 @@
 package com.botmaker.core.services;
 
 import com.botmaker.core.plugin.DuplicatePlugins;
+import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.UserLibrary;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
@@ -111,6 +112,17 @@ final class PomEdits {
         dep.setArtifactId(library.artifactId());
         dep.setVersion(library.version());
         model.getDependencies().add(dep);
+        PomModel.writeModel(projectDir, model);
+        return true;
+    }
+
+    boolean setIdentity(BotIdentity identity) throws IOException {
+        Model model = PomModel.requireModel(projectDir);
+        if (identity.groupId().equals(model.getGroupId()) && identity.artifactId().equals(model.getArtifactId())) {
+            return false;
+        }
+        model.setGroupId(identity.groupId());
+        model.setArtifactId(identity.artifactId());
         PomModel.writeModel(projectDir, model);
         return true;
     }

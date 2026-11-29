@@ -62,17 +62,27 @@ public final class HostContract {
 
     /** A SNAPSHOT tag as it is; anything else as {@link #orReleased} reads it. */
     public static String devVersion(String tag) {
+        return devVersion(tag, MavenService.CONTRACT_FALLBACK_VERSION);
+    }
+
+    /** A SNAPSHOT tag as it is; anything else as {@link #orReleased(String, String)} reads it over {@code fallback}. */
+    static String devVersion(String tag, String fallback) {
         if (tag != null && !tag.contains("${") && tag.trim().toUpperCase(Locale.ROOT).endsWith("-SNAPSHOT")) {
             return tag.trim();
         }
-        return orReleased(tag);
+        return orReleased(tag, fallback);
     }
 
     /** A blank, still-unfiltered or SNAPSHOT value is the released fallback. */
     public static String orReleased(String tag) {
+        return orReleased(tag, MavenService.CONTRACT_FALLBACK_VERSION);
+    }
+
+    /** A blank, still-unfiltered or SNAPSHOT value is {@code fallback}. */
+    static String orReleased(String tag, String fallback) {
         if (tag == null || tag.isBlank() || tag.contains("${")
                 || tag.toUpperCase(Locale.ROOT).endsWith("-SNAPSHOT")) {
-            return MavenService.CONTRACT_FALLBACK_VERSION;
+            return fallback;
         }
         return tag.trim();
     }

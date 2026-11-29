@@ -9,6 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A bot opened takes the bot contract** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 4): the open-time
+  pass `project.BotApiMigration` declares `botmaker-bot-api` in the pom (dev mode's `-SNAPSHOT`, else
+  `MavenService.BOT_API_FALLBACK_VERSION`, pinned ahead to 0.1.0 and moved by sluice's text pin), sets the pom's
+  coordinate to `com.github.<owner>:<repo>` for a bot whose `origin` is on GitHub (`project.BotIdentity`;
+  `upstream` decides nothing), and renames each import of `Param`, `Pools`, `Pool`, `Claims`, `Params` and `Secret`
+  to its `com.botmaker.bot.*` package in `src/` and `starting-params/`, through JDT, nothing else of the file
+  changed. A second open changes nothing. A new project's pom names bot-api and the coordinate
+  (`com.github.<login>:<folder>`, else `local.<folder>:<folder>`); bot-api never reads as a user library.
+
 - **The Remote Pilot's phone sees each run's cards and answers its ask** (2026-11-29): `PilotServer` sends a
   `status` message per run when it changes (cards from the run registry, the first picture inline up to 512 KiB, the
   open ask), an ended run's once empty, and every held one on connect; the phone's `answer` command goes through
