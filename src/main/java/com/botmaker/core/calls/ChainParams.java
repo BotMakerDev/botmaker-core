@@ -26,6 +26,8 @@ import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 
+import javax.lang.model.SourceVersion;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -278,7 +280,8 @@ public final class ChainParams {
                 String name = entry.getName();
                 if (!name.startsWith(BOT_GROUPS) || !name.endsWith(".java")) continue;
                 String file = name.substring(BOT_GROUPS.length());
-                if (file.contains("/")) continue;
+                // a group's file name is its class's: anything else (a separator, "..") could leave the folder
+                if (!SourceVersion.isIdentifier(file.substring(0, file.length() - ".java".length()))) continue;
                 try (InputStream in = zip.getInputStream(entry)) {
                     out.put(file, new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 }

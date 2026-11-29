@@ -9,10 +9,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static com.botmaker.java.parse.JavaLevel.LATEST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -229,6 +232,21 @@ class ChainParamsTest {
         assertFalse(Files.exists(caller.resolve("starting-params/com_github_x/b/" + ChainParams.MARK)));
         assertEquals(List.of(new ChainParams.CopyNote(CalledBot.from("com.github.x:b"), "*", ChainParams.TAKEN)),
                 fitted.notes());
+    }
+
+    @Test
+    void aBmkEntryThatIsNotAClassNameIsSkipped() throws IOException {
+        Path bmk = root.resolve("b.bmk");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(bmk))) {
+            for (String name : List.of("starting-params/bot/Choosing.java", "starting-params/bot/..\\..\\Evil.java",
+                    "starting-params/bot/../Evil.java", "starting-params/bot/sub/Evil.java")) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.write(CHOOSING.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        assertEquals(List.of("Choosing.java"),
+                List.copyOf(ChainParams.groupsOf(new CalledBots.Source.Bmk(bmk)).keySet()));
     }
 
     private static void write(Path dir, String relative, String text) throws IOException {
