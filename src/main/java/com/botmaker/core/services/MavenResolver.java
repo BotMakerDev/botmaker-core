@@ -142,6 +142,18 @@ final class MavenResolver {
         }
     }
 
+    /** One artifact of {@code extension}, from {@code ~/.m2} or the default repositories; empty when none has it. */
+    static Optional<Path> fetchArtifact(String groupId, String artifactId, String extension, String version) {
+        RepositorySystem system = new RepositorySystemSupplier().get();
+        ArtifactRequest request = new ArtifactRequest(new DefaultArtifact(groupId, artifactId, "", extension, version),
+                buildRemoteRepositories(new Model()), null);
+        try {
+            return Optional.ofNullable(system.resolveArtifact(newSession(system), request).getArtifact().getPath());
+        } catch (ArtifactResolutionException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
     /** The pom's dependencies resolved, with what failed. */
     private record Collected(List<ArtifactResult> results, List<String> problems) {}
 
@@ -193,6 +205,9 @@ final class MavenResolver {
         // Studio differed from the one `mvn dependency:list` makes, which the catalog rebuilds (2026-10-25).
         for (Dependency d : model.getDependencies()) {
             if ("sources".equals(d.getClassifier())) continue;
+            // A bot this one calls is no code of its classpath; the core finds it (calls.CalledBots), and a dev
+            // link's -SNAPSHOT is no artifact any repository has.
+            if (PomEdits.isBotLink(d)) continue;
             String classifier = d.getClassifier() == null ? "" : d.getClassifier();
             // A template pins its plugin as ${botmaker.sdk.version}; handed the placeholder, the resolver looked
             // for a version of that name and the project bound no plugin at all (until 2026-10-01).
@@ -205,7 +220,7 @@ final class MavenResolver {
         // The pom's own <dependencyManagement> pins transitive versions as Maven does. An imported BOM is not read.
         if (model.getDependencyManagement() != null) {
             for (Dependency d : model.getDependencyManagement().getDependencies()) {
-                if ("import".equals(d.getScope())) continue;
+                if ("import".equals(d.getScope()) || PomEdits.isBotLink(d)) continue;
                 String classifier = d.getClassifier() == null ? "" : d.getClassifier();
                 Artifact artifact = new DefaultArtifact(
                         d.getGroupId(), d.getArtifactId(), classifier, "jar", PomModel.versionOf(model, d));

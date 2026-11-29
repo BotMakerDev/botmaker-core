@@ -47,7 +47,8 @@ final class PluginShadows {
         List<Dependency> plugins = new ArrayList<>();
         for (Dependency d : model.getDependencies()) {
             String scope = d.getScope() == null ? "compile" : d.getScope();
-            if (!"compile".equals(scope) && !"runtime".equals(scope)) continue;
+            // A bot this one calls is no jar: asked for one, the resolver went to JitPack each time.
+            if (!"compile".equals(scope) && !"runtime".equals(scope) || PomEdits.isBotLink(d)) continue;
             // A template pins its plugin as ${botmaker.basics.version}; a resolver handed the placeholder
             // resolves nothing, and the plugin would never be seen.
             MavenResolver.resolveArtifact(model, d.getGroupId(), d.getArtifactId(), "", PomModel.versionOf(model, d))
@@ -79,7 +80,8 @@ final class PluginShadows {
         List<Dependency> plugins = new ArrayList<>();
         for (Dependency d : model.getDependencies()) {
             String scope = d.getScope() == null ? "compile" : d.getScope();
-            if (!"compile".equals(scope) && !"runtime".equals(scope)) continue;
+            // A bot this one calls is no jar: asked for one, the resolver went to JitPack each time.
+            if (!"compile".equals(scope) && !"runtime".equals(scope) || PomEdits.isBotLink(d)) continue;
             if (d == direct || excludes(d, contract)) continue;
             MavenResolver.resolveArtifact(model, d.getGroupId(), d.getArtifactId(), "", PomModel.versionOf(model, d))
                     .filter(MavenService::declaresPlugin).ifPresent(jar -> plugins.add(d));

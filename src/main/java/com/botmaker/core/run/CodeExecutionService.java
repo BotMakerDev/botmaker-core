@@ -3,9 +3,11 @@
 
 package com.botmaker.core.run;
 
+import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
+import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.project.ProjectConfig;
@@ -510,6 +512,7 @@ public class CodeExecutionService {
      * they were.
      */
     public void fitParams() {
+        fitBots();
         Path params = config.parametersPackageDir().toAbsolutePath().normalize();
         List<ParamsFitter.Fitted> fitted;
         try {
@@ -521,6 +524,27 @@ public class CodeExecutionService {
         }
         if (fitted.isEmpty()) return;
         fitted.forEach(each -> warn("WARN params/" + each.sentence() + " A copy is in " + VALUES_BACKUPS + "."));
+        sourcesWritten.run();
+    }
+
+    /**
+     * Writes {@code <base>.calls.Bots} from the pom's bot links when it differs (spec 2026-11-29 §5.3): one constant
+     * per linked bot. A bot that links none and has no such file gets none. Never throws.
+     */
+    private void fitBots() {
+        Path file = config.mainPackageDir().resolve(BotsWriter.PACKAGE).resolve(BotsWriter.CLASS + ".java");
+        try {
+            List<BotsWriter.Pinned> links = CalledBots.links(config.projectPath()).stream()
+                    .map(link -> new BotsWriter.Pinned(link.bot(), link.version())).toList();
+            if (links.isEmpty() && !Files.exists(file)) return;
+            String source = BotsWriter.source(state.level(), config.mainPackage(), links);
+            if (Files.isRegularFile(file) && Files.readString(file).equals(source)) return;
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, source);
+        } catch (IOException | RuntimeException e) {
+            warn("WARN the names of the bots this bot calls could not be written: " + e.getMessage());
+            return;
+        }
         sourcesWritten.run();
     }
 

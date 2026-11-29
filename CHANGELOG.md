@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A bot links the bots it calls** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 5): `calls.CallLinks`
+  writes a `<type>bmk</type>` dependency excluding `*:*` (`MavenService.linkBot`, `unlinkBot`, `readBotLinks`), and
+  refuses, in words, a bot calling itself, a cycle, a called bot of the caller's base package, and a bot nobody serves
+  at that version. `calls.CalledBots` resolves the chain, nearest link winning: dev mode's `-SNAPSHOT` is the bot
+  list's project of that coordinate, else the run copy's `calls/<g>/<a>-<v>.bmk`, `~/.m2`, then JitPack. Before each
+  compile the core writes `<base>.calls.Bots` from the pom's links when it differs. A `bmk` dependency is never put
+  on the classpath nor listed as a user library.
+
 - **A bot opened takes the bot contract** (2026-11-29, plan `2026-11-29-bot-calls-local.md` phase 4): the open-time
   pass `project.BotApiMigration` declares `botmaker-bot-api` in the pom (dev mode's `-SNAPSHOT`, else
   `MavenService.BOT_API_FALLBACK_VERSION`, pinned ahead to 0.1.0 and moved by sluice's text pin), sets the pom's

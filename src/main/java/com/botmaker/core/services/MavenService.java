@@ -413,6 +413,32 @@ public final class MavenService {
         return new PomEdits(projectDir).declareIfAbsent(library);
     }
 
+    /** The bots {@code projectDir/pom.xml} links to call: its {@code <type>bmk</type>} dependencies, in pom order. */
+    public static List<UserLibrary> readBotLinks(Path projectDir) {
+        return new PomEdits(projectDir).readBotLinks();
+    }
+
+    /**
+     * Links {@code bot} at its version: a {@code bmk} dependency excluding {@code *:*}, replacing any dependency on its
+     * coordinate. Answers whether the pom changed. The checks a link needs first are {@code calls.CallLinks}'.
+     */
+    public static boolean linkBot(Path projectDir, UserLibrary bot) throws IOException {
+        return new PomEdits(projectDir).linkBot(bot);
+    }
+
+    /** Removes the link to {@code groupId:artifactId}; answers whether there was one. */
+    public static boolean unlinkBot(Path projectDir, String groupId, String artifactId) throws IOException {
+        return new PomEdits(projectDir).unlinkBot(groupId, artifactId);
+    }
+
+    /**
+     * The {@code .bmk} of {@code groupId:artifactId:version}, from {@code ~/.m2} or else fetched from the repositories
+     * every bot's pom names (JitPack); empty when none serves it.
+     */
+    public static Optional<Path> fetchBotFile(String groupId, String artifactId, String version) {
+        return MavenResolver.fetchArtifact(groupId, artifactId, PomEdits.BOT_LINK, version);
+    }
+
     /** The pom's own {@code groupId:artifactId} set to {@code identity}'s; answers whether it differed. */
     public static boolean setIdentity(Path projectDir, BotIdentity identity) throws IOException {
         return new PomEdits(projectDir).setIdentity(identity);

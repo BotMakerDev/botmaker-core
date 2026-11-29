@@ -7,6 +7,7 @@ import com.botmaker.core.plugin.DuplicatePlugins;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.UserLibrary;
 import org.apache.maven.model.Dependency;
+import org.apache.maven.model.Exclusion;
 import org.apache.maven.model.Model;
 
 import java.io.IOException;
@@ -34,15 +35,62 @@ final class PomEdits {
         Model model = PomModel.readModel(projectDir);
         if (model == null) return List.of();
         return model.getDependencies().stream()
-                .filter(d -> !PomDefaults.isDefaultDependency(d))
+                .filter(d -> !PomDefaults.isDefaultDependency(d) && !isBotLink(d))
                 .map(d -> new UserLibrary(d.getGroupId(), d.getArtifactId(), d.getVersion()))
                 .collect(Collectors.toList());
+    }
+
+    /** A dependency of type {@code bmk}: a bot this one calls, never a library (spec 2026-11-29 §5.2). */
+    static boolean isBotLink(Dependency d) {
+        return BOT_LINK.equals(d.getType());
+    }
+
+    static final String BOT_LINK = "bmk";
+
+    List<UserLibrary> readBotLinks() {
+        Model model = PomModel.readModel(projectDir);
+        if (model == null) return List.of();
+        return model.getDependencies().stream()
+                .filter(PomEdits::isBotLink)
+                .map(d -> new UserLibrary(d.getGroupId(), d.getArtifactId(), PomModel.versionOf(model, d)))
+                .collect(Collectors.toList());
+    }
+
+    /** Writes the link to {@code bot}, replacing any dependency on its coordinate; answers whether the pom changed. */
+    boolean linkBot(UserLibrary bot) throws IOException {
+        Model model = PomModel.requireModel(projectDir);
+        boolean same = model.getDependencies().stream().anyMatch(d -> isBotLink(d)
+                && PomModel.sameArtifact(d, bot.groupId(), bot.artifactId()) && bot.version().equals(d.getVersion()));
+        if (same) return false;
+        model.getDependencies().removeIf(d -> PomModel.sameArtifact(d, bot.groupId(), bot.artifactId()));
+        Dependency dep = new Dependency();
+        dep.setGroupId(bot.groupId());
+        dep.setArtifactId(bot.artifactId());
+        dep.setVersion(bot.version());
+        dep.setType(BOT_LINK);
+        // Nothing of the called bot's own dependencies reaches this bot's classpath.
+        Exclusion everything = new Exclusion();
+        everything.setGroupId("*");
+        everything.setArtifactId("*");
+        dep.addExclusion(everything);
+        model.getDependencies().add(dep);
+        PomModel.writeModel(projectDir, model);
+        return true;
+    }
+
+    boolean unlinkBot(String groupId, String artifactId) throws IOException {
+        Model model = PomModel.requireModel(projectDir);
+        boolean removed = model.getDependencies().removeIf(d -> isBotLink(d)
+                && PomModel.sameArtifact(d, groupId, artifactId));
+        if (removed) PomModel.writeModel(projectDir, model);
+        return removed;
     }
 
     List<UserLibrary> readDeclaredLibraries() {
         Model model = PomModel.readModel(projectDir);
         if (model == null) return List.of();
         return model.getDependencies().stream()
+                .filter(d -> !isBotLink(d))
                 .map(d -> new UserLibrary(d.getGroupId(), d.getArtifactId(), d.getVersion()))
                 .collect(Collectors.toList());
     }
@@ -147,8 +195,9 @@ final class PomEdits {
         Model model = PomModel.requireModel(projectDir);
 
         // Keep the built-in deps, drop the previous user deps, then append the new ones.
+        // The bots this one calls are no library either: Manage Libraries never drops them.
         List<Dependency> kept = model.getDependencies().stream()
-                .filter(PomDefaults::isDefaultDependency)
+                .filter(d -> PomDefaults.isDefaultDependency(d) || isBotLink(d))
                 .collect(Collectors.toList());
         for (UserLibrary lib : libs) {
             Dependency dep = new Dependency();
