@@ -3,6 +3,7 @@
 
 package com.botmaker.core;
 
+import com.botmaker.bot.pools.Pool;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.plugin.api.meta.Refactor;
 import org.junit.jupiter.api.Assumptions;
@@ -36,6 +37,19 @@ public final class TestSources {
     public static String contractOnClasspath() {
         try {
             return Path.of(Refactor.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The contract and {@code botmaker-bot-api}, as resolved-classpath entries: what a bot's {@code @Pools} group reads
+     * against since {@code Pool} moved to bot-api (2026-11-29).
+     */
+    public static List<String> contractAndBotApi() {
+        try {
+            return List.of(contractOnClasspath(),
+                    Path.of(Pool.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString());
         } catch (URISyntaxException e) {
             throw new IllegalStateException(e);
         }

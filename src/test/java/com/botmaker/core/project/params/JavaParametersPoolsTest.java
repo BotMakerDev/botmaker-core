@@ -58,7 +58,7 @@ class JavaParametersPoolsTest {
                     public Pool<String> notes() { return Pool.of("a").fills(Farm::login); }
                 }
                 """);
-        BotIndex index = BotIndex.uncached(sources, List.of(TestSources.contractOnClasspath()), root);
+        BotIndex index = BotIndex.uncached(sources, TestSources.contractAndBotApi(), root);
 
         List<PoolReader.Reading> pools = JavaParameters.pools(index, TestValues.GRAMMAR);
 

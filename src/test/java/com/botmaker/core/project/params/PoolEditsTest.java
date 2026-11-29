@@ -122,7 +122,7 @@ class PoolEditsTest {
         Map<Path, String> sources = new LinkedHashMap<>();
         sources.put(root.resolve("com/refbot/params/bot/Farm.java"), FARM);
         sources.put(root.resolve("com/refbot/params/bot/FarmPools.java"), pools);
-        BotIndex index = BotIndex.uncached(sources, List.of(TestSources.contractOnClasspath()), root);
+        BotIndex index = BotIndex.uncached(sources, TestSources.contractAndBotApi(), root);
         return JavaParameters.pools(index, TestValues.GRAMMAR);
     }
 }

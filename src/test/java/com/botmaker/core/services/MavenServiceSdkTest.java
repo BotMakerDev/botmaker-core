@@ -34,6 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MavenServiceSdkTest {
 
+    /** Every pom names bot-api from creation (2026-11-29): a library, not a plugin. */
+    private static final String BOT_API = "com.github.BotMakerDev:botmaker-bot-api";
+
     @TempDir
     Path projectsRoot;
 
@@ -46,7 +49,7 @@ class MavenServiceSdkTest {
 
         MavenService.writeBlankPom(projectDir, cfg);
 
-        assertEquals(List.of("org.junit.jupiter:junit-jupiter"), groupArtifacts(projectDir));
+        assertEquals(List.of(BOT_API, "org.junit.jupiter:junit-jupiter"), groupArtifacts(projectDir));
         assertTrue(MavenService.readSdkVersion(projectDir).isEmpty(),
                 "a pom naming no SDK must answer empty, not the fallback");
     }
@@ -264,7 +267,7 @@ class MavenServiceSdkTest {
         MavenService.removePlugin(projectDir, MavenService.SDK_GROUP_ID, MavenService.SDK_ARTIFACT_ID,
                 SDK_EDITOR_DEPENDENCIES);
 
-        assertEquals(List.of("org.junit.jupiter:junit-jupiter"), groupArtifacts(projectDir));
+        assertEquals(List.of(BOT_API, "org.junit.jupiter:junit-jupiter"), groupArtifacts(projectDir));
         assertTrue(MavenService.readSdkVersion(projectDir).isEmpty());
     }
 
@@ -282,7 +285,7 @@ class MavenServiceSdkTest {
         MavenService.installPlugin(projectDir,
                 new UserLibrary("com.example", "shiny-plugin", "0.1.0"), List.of());
 
-        assertEquals(List.of("org.junit.jupiter:junit-jupiter", "com.example:shiny-plugin"),
+        assertEquals(List.of(BOT_API, "org.junit.jupiter:junit-jupiter", "com.example:shiny-plugin"),
                 groupArtifacts(projectDir));
     }
 
@@ -314,7 +317,7 @@ class MavenServiceSdkTest {
 
         MavenService.removePlugin(projectDir, plugin.groupId(), plugin.artifactId(), companions);
 
-        assertEquals(List.of("org.junit.jupiter:junit-jupiter"), groupArtifacts(projectDir));
+        assertEquals(List.of(BOT_API, "org.junit.jupiter:junit-jupiter"), groupArtifacts(projectDir));
     }
 
     /** Every dependency, defaults included — the question Manage Plugins asks. */
