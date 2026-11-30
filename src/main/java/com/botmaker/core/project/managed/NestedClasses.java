@@ -28,18 +28,23 @@ import org.eclipse.jdt.core.dom.ChildListPropertyDescriptor;
 import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.Expression;
+import org.eclipse.jdt.core.dom.ExpressionMethodReference;
+import org.eclipse.jdt.core.dom.FieldAccess;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SimpleType;
+import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.StructuralPropertyDescriptor;
 import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
+import org.eclipse.jdt.core.dom.TypeMethodReference;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
@@ -546,20 +551,84 @@ public final class NestedClasses {
 
     private static List<ManagedSets.Member> fields(Path file, String source, String holder, String constant,
                                                    TypeDeclaration nested, ValueGrammar grammar) {
+        List<FieldDeclaration> declared = Arrays.stream(nested.getFields()).filter(NestedClasses::isMember).toList();
+        Set<String> own = new LinkedHashSet<>();
+        for (FieldDeclaration field : declared) {
+            for (Object each : field.fragments()) {
+                own.add(((VariableDeclarationFragment) each).getName().getIdentifier());
+            }
+        }
         List<ManagedSets.Member> out = new ArrayList<>();
-        for (FieldDeclaration field : nested.getFields()) {
-            int flags = field.getModifiers();
-            if (!Modifier.isPublic(flags) || !Modifier.isFinal(flags) || Modifier.isStatic(flags)) continue;
+        for (FieldDeclaration field : declared) {
             for (Object each : field.fragments()) {
                 VariableDeclarationFragment fragment = (VariableDeclarationFragment) each;
                 if (fragment.getInitializer() == null) continue;
                 out.add(new ManagedSets.Member(file, holder, fragment.getName().getIdentifier(),
                         fragment.getName().getStartPosition(),
                         ValueTypeResolver.of(grammar, field.getType(), fragment.getExtraDimensions(), Set.of()),
-                        JavaParameterSource.text(source, fragment.getInitializer()), constant));
+                        ownFieldsQualified(source, fragment.getInitializer(), holder, constant, own), constant));
             }
         }
         return List.copyOf(out);
+    }
+
+    private static boolean isMember(FieldDeclaration field) {
+        int flags = field.getModifiers();
+        return Modifier.isPublic(flags) && Modifier.isFinal(flags) && !Modifier.isStatic(flags);
+    }
+
+    /**
+     * What {@link #ownFieldsBare} wrote, read back: the initialiser as written, or, when it names one of the class's
+     * {@code own} fields bare, with each such name {@code <holder>.<constant>.field}. A member's initialiser is read
+     * away from its class, where a bare name says nothing (2026-11-30, GoogleSignIn's
+     * {@code Do.press(iAgreeButton)} was no action of the map).
+     */
+    private static String ownFieldsQualified(String source, Expression initializer, String holder, String constant,
+                                             Set<String> own) {
+        // A lambda's own parameter of a field's name is that parameter.
+        Set<String> shadowing = new LinkedHashSet<>();
+        initializer.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(VariableDeclarationFragment declared) {
+                shadowing.add(declared.getName().getIdentifier());
+                return true;
+            }
+
+            @Override
+            public boolean visit(SingleVariableDeclaration declared) {
+                shadowing.add(declared.getName().getIdentifier());
+                return true;
+            }
+        });
+        AST ast = AST.newAST(initializer.getAST().apiLevel(), false);
+        Expression copy = (Expression) ASTNode.copySubtree(ast, initializer);
+        List<SimpleName> bare = new ArrayList<>();
+        copy.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(SimpleName name) {
+                if (own.contains(name.getIdentifier()) && !shadowing.contains(name.getIdentifier())
+                        && namesAValue(name)) {
+                    bare.add(name);
+                }
+                return false;
+            }
+        });
+        if (bare.isEmpty()) return JavaParameterSource.text(source, initializer);
+        Expression result = copy;
+        for (SimpleName name : bare) {
+            Name qualified = ast.newName(new String[] {holder, constant, name.getIdentifier()});
+            if (name == copy) result = qualified;
+            else replace(name, qualified);
+        }
+        return result.toString();
+    }
+
+    /** Whether {@code name} stands where a variable is read, not where a member, a type or a method is named. */
+    private static boolean namesAValue(SimpleName name) {
+        StructuralPropertyDescriptor where = name.getLocationInParent();
+        return where != QualifiedName.NAME_PROPERTY && where != FieldAccess.NAME_PROPERTY
+                && where != MethodInvocation.NAME_PROPERTY && where != ExpressionMethodReference.NAME_PROPERTY
+                && where != TypeMethodReference.NAME_PROPERTY && where != SimpleType.NAME_PROPERTY;
     }
 
     private static String setupText(String source, TypeDeclaration nested, String setupName) {

@@ -174,6 +174,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A field of a nested class names its own class's fields bare** (2026-11-29): `Screens.HOME.ore` written into
   `Home`'s own field read `HOME` while it was still being built, null, and the bot failed its class's init; it is
   written `ore` now (`NestedClasses.ownFieldsBare`).
+- **What is written bare is read back** (2026-11-30): a plugin read `Do.press(ore)` as nothing, so a screen's action
+  was no action of the map and served no goal. A field's value is read with each such name qualified.
 - **A new field of a set of classes keeps its value's class** (2026-11-29): since the fix below, a button added to a
   screen was declared as the set's field type (`ScreenPart`), which `Do.press` does not take; only a set of constants
   declares a new one as its type now.

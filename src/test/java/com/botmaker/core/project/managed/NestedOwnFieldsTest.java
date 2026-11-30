@@ -4,8 +4,14 @@
 package com.botmaker.core.project.managed;
 
 import com.botmaker.java.grammar.JavaValue;
+import com.botmaker.java.grammar.ValueGrammar;
+import com.botmaker.java.parse.BotParser;
+import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,6 +47,22 @@ class NestedOwnFieldsTest {
                 JavaValue.parse("String.join(Screens.HOME.ore, Screens.SHOP.buy)").orElseThrow());
         assertTrue(added.contains("take = String.join(ore, Screens.SHOP.buy)"), added);
         assertFalse(added.contains("Screens.HOME.ore"), added);
+    }
+
+    /** What was written bare is read qualified: no reader knows which class a bare name was written in. */
+    @Test
+    void aFieldsBareNamesAreReadQualified() {
+        String source = SCREENS.replace("public final String buy = \"buy\";",
+                "public final String buy = \"buy\";\n"
+                        + "public final String both = String.join(buy, buy.trim(), Screens.HOME.ore);");
+        TypeDeclaration screens = (TypeDeclaration) ManagedSets.topLevel(BotParser.syntax(source), "Screens");
+        List<String> read = NestedClasses.of(null, source, screens, ValueGrammar.empty(), null).stream()
+                .flatMap(nested -> nested.fields().stream())
+                .map(ManagedSets.Member::initializer)
+                .toList();
+
+        assertEquals(List.of("\"ore\"", "\"buy\"",
+                "String.join(Screens.SHOP.buy,Screens.SHOP.buy.trim(),Screens.HOME.ore)"), read);
     }
 
     @Test
