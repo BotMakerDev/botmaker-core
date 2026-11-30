@@ -5,7 +5,7 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.4.0] — 2026-11-30
 
 ### Added
 
@@ -268,6 +268,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   pick names a key another live run holds or claimed, or a row of the same dealing took, is not complete, and the
   reason names the key and who holds it (`pointer:this-pc/desktop is held by a run of Firestone`). The run holds the
   keys from its start (`LiveRun.claims`), so its own `Claims.claim` of one is granted and another run's is refused.
+- Built against botmaker-sdk 1.13.0 (was 1.12.2).
+- Built against botmaker-shared 0.12.0 (was 0.10.1).
+- Built against botmaker-session 0.10.0 (was 0.9.1).
+- Built against botmaker-studio-api 0.22.0 (was 0.20.0).
+- Built against botmaker-plugin-host 0.15.0 (was 0.14.2).
+- Built against botmaker-cli 0.15.0 (was 0.14.3).
+- Built against botmaker-java 0.5.0 (was 0.4.2).
+- Built against botmaker-bot-api 0.1.0.
 
 ## [0.3.3] — 2026-11-24
 
