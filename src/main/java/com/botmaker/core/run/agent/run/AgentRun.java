@@ -119,7 +119,8 @@ public final class AgentRun implements RunLines {
             Path live = plan.registry().orElseThrow(
                     () -> new IllegalStateException("one of several runs was given no live runs to check"));
             RunRegistry registry = new RunRegistry(live, RunRegistry.Alive.PROCESSES);
-            RunClaims.serve(registry, plan.runId().get());
+            // A bot without bot-api can claim nothing: naming Claims.Service would fail the run's whole start.
+            if (botHas(ClassLoader.getSystemClassLoader(), CLAIMS_SERVICE)) RunClaims.serve(registry, plan.runId().get());
             held = new Held(registry, plan.runId().get());
         }
         plan.hostValues().ifPresent(AgentRun::serveHostValues);
@@ -138,10 +139,23 @@ public final class AgentRun implements RunLines {
         AgentRun run = new AgentRun(plan.trace(), folder, botFolder, client, debugAtStart(), System.currentTimeMillis());
         run.held = held;
         // Only a run with a channel to BotMaker can call: the core runs every call.
-        if (client != null) RunCalls.serve(client);
+        if (client != null && botHas(ClassLoader.getSystemClassLoader(), CALLS_SERVICE)) RunCalls.serve(client);
         run.diag = DiagBridge.attach(run);
         BotPlugins.start(run);
         return run;
+    }
+
+    static final String CLAIMS_SERVICE = "com.botmaker.bot.pools.Claims$Service";
+    static final String CALLS_SERVICE = "com.botmaker.bot.calls.Calls$Service";
+
+    /** Whether the bot's own classpath has {@code type}: bot-api is the bot's, and a bot may name none of it. */
+    static boolean botHas(ClassLoader bot, String type) {
+        try {
+            Class.forName(type, false, bot);
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
     }
 
     /** plugin-host's run half of the values of this PC, by name: the bot's own copy, beside the bot's grammar. */

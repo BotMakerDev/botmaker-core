@@ -33,6 +33,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AgentRunTest {
 
     @Test
+    void aBotWithoutBotApiServesNoClaimsOrCalls() {
+        String claims = "com.botmaker.bot.pools.Claims$Service";
+        ClassLoader without = ClassLoader.getPlatformClassLoader();
+        assertFalse(AgentRun.botHas(without, claims));
+        assertFalse(AgentRun.botHas(without, "com.botmaker.bot.calls.Calls$Service"));
+        assertTrue(AgentRun.botHas(AgentRunTest.class.getClassLoader(), claims));
+    }
+
+    @Test
     void aQuietRunWritesItsLastFiftyLinesBeforeAProblem(@TempDir Path bot) {
         AgentRun run = run(bot, false);
         IntStream.rangeClosed(1, 60).forEach(i -> run.accept(line(Level.DEBUG, "d" + i), null, false));
