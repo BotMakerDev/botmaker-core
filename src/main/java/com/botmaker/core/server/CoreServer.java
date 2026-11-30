@@ -93,9 +93,18 @@ public final class CoreServer implements AutoCloseable {
      * @param pilot  what {@link #PILOT} drives; {@link PilotPort#NONE} from a server with no core behind it
      * @param sessions what each MCP session works on, told of the sessions heard; a held bot keeps the core from a
      *                 quit
+     * @param stale  whether the jars the core runs from were rebuilt and left alone since it started: {@link #INFO}
+     *               then ends the core when nothing uses it, and its asker starts a fresh one
      */
     public record Hooks(Idle idle, BooleanSupplier busy, Consumer<Channel> opened, Runnable exit,
-                        Supplier<Inside> inside, DashboardFeed feed, PilotPort pilot, McpSessions sessions) {
+                        Supplier<Inside> inside, DashboardFeed feed, PilotPort pilot, McpSessions sessions,
+                        BooleanSupplier stale) {
+
+        /** Never stale: a server whose core runs from no jars of its own. */
+        public Hooks(Idle idle, BooleanSupplier busy, Consumer<Channel> opened, Runnable exit,
+                     Supplier<Inside> inside, DashboardFeed feed, PilotPort pilot, McpSessions sessions) {
+            this(idle, busy, opened, exit, inside, feed, pilot, sessions, () -> false);
+        }
 
         /** With no assistant's bots: a server whose core opens none. */
         public Hooks(Idle idle, BooleanSupplier busy, Consumer<Channel> opened, Runnable exit,
@@ -235,6 +244,10 @@ public final class CoreServer implements AutoCloseable {
 
     public Info info() {
         return new Info(version, ProcessHandle.current().pid(), clients(), hooks.busy().getAsBoolean(), ending.get());
+    }
+
+    private static Info answered(Info now) {
+        return new Info(now.version(), now.pid(), now.clients(), now.busy(), true);
     }
 
     /** Stops serving; every channel's stream ends. Does not call {@link Hooks#exit}. */
@@ -394,8 +407,14 @@ public final class CoreServer implements AutoCloseable {
     private final class InfoServlet extends HttpServlet {
         @Override
         protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            // A core on jars rebuilt since, that nothing uses, ends as it answers: its asker waits it out and starts
+            // a fresh one on the new jars. One in use stays, and the asker uses it.
+            boolean replaced = !ending.get() && hooks.stale().getAsBoolean() && keepsRunning(false, null).isEmpty();
+            Info answer = info();
             response.setContentType("application/json");
-            response.getOutputStream().write(JSON.writeValueAsBytes(info()));
+            response.getOutputStream().write(JSON.writeValueAsBytes(replaced ? answered(answer) : answer));
+            response.flushBuffer();
+            if (replaced) end();
         }
     }
 

@@ -153,6 +153,11 @@ per user.
   from `<cache>/plugin-cp`. A path from a class's code source may be a copy's: `ClasspathSnapshot.origin` it before
   showing, writing or comparing it (`PluginClasses.jarOf`). `PluginSet.admitted()` and `LoadedPlugin.jar()` are
   originals, which a dev reload watches; `DevReloads`' trial and `StagedPlugin` open the originals and close them.
+- A stale core is replaced (phase 4): `/core/info` (`Hooks.stale`, `CoreJars.settledChanges`: a jar changed 5 s or
+  more ago, one fresher may be half installed) ends a core `keepsRunning(false)` allows and answers `ending`, so
+  every client that asks (`CoreLauncher.running`) waits it out and starts anew. Never end one in use. The saved
+  `core-command.json` of a checkout (`-cp` with a folder or a `-SNAPSHOT` jar, all existing) is not replaced by a
+  released command (`CoreLauncher.remember`).
 - Plugins load in both processes since phase 10c (2026-11-05). The core alone resolves the pom and tells
   `LibrariesResolved`, and Studio binds its copy to it. Each copy's writes are `PluginWrite`s that the core makes on the
   project's thread (`Request.PluginWriting`, `Request.Batch`). Studio's copy forwards over the channel

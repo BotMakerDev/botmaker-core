@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A core on jars rebuilt since it started is replaced (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 4):
+  `/core/info` ends a core nothing uses (no window, no run, no held bot) once a jar changed over 5 s ago, and answers
+  `ending`, so the client that asked starts a fresh one on the new jars. One in use stays, and `open_project` says
+  which jars were rebuilt. A released Studio's start never replaces the saved `core-command.json` of a checkout whose
+  folders and `-SNAPSHOT` jars still exist.
 - The core runs from a private copy of its class folders and `-SNAPSHOT` jars, and opens a project's dev-build
   plugins from one too (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 3): a `mvn install` under it no
   longer fails it with `NoClassDefFoundError`, and `core_status` still names what was rebuilt.

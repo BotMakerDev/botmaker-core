@@ -150,12 +150,49 @@ public final class CoreLauncher {
     static void remember(Path dir, List<String> command) {
         try {
             Path file = dir.resolve(COMMAND_FILE);
+            if (!fromCheckout(command) && kept(file)) return;
             Path written = Files.createTempFile(dir, COMMAND_FILE, ".tmp");
             JSON.writeValue(written.toFile(), Map.of("command", command));
             Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             System.err.println("How to start BotMaker's core was not saved for the MCP bridge: " + e.getMessage());
         }
+    }
+
+    /**
+     * Whether {@code file} holds a checkout's command whose every classpath entry still exists: on a PC with a
+     * checkout, a released Studio's start never takes the bridge's core off the developer's jars (2026-11-30).
+     */
+    private static boolean kept(Path file) {
+        try {
+            if (!Files.isRegularFile(file)) return false;
+            List<String> saved = new ArrayList<>();
+            JSON.readTree(file.toFile()).path("command").forEach(each -> saved.add(each.asText()));
+            return fromCheckout(saved) && classpath(saved).stream().allMatch(Files::exists);
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    /** A command whose {@code -cp} holds a class folder or a {@code -SNAPSHOT} jar: a checkout's build. */
+    static boolean fromCheckout(List<String> command) {
+        return classpath(command).stream().anyMatch(entry -> Files.isDirectory(entry)
+                || entry.getFileName().toString().contains(SNAPSHOT));
+    }
+
+    private static List<Path> classpath(List<String> command) {
+        int at = command.indexOf("-cp");
+        if (at < 0 || at + 1 >= command.size()) return List.of();
+        List<Path> out = new ArrayList<>();
+        for (String entry : command.get(at + 1).split(File.pathSeparator)) {
+            if (entry.isBlank()) continue;
+            try {
+                out.add(Path.of(entry));
+            } catch (java.nio.file.InvalidPathException wildcard) {
+                // A `lib/*` entry names no one file: it makes the command no checkout's.
+            }
+        }
+        return out;
     }
 
     /** The core's command line: this Java, the native access the bot's capture needs, both paths, its cache dir. */

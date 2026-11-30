@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -180,6 +181,26 @@ class CoreLauncherTest {
         assertTrue(CoreMain.holder(dir, other).isEmpty(), "another port");
         new CoreFile("1.0", core.file().pid(), other).write(dir);
         assertTrue(CoreMain.holder(dir, other).isEmpty(), "a killed core's file, its port held by something else");
+    }
+
+    @Test
+    void aReleasedCommandNeverReplacesACheckoutsOne() throws Exception {
+        Path classes = Files.createDirectories(dir.resolve("checkout/target/classes"));
+        List<String> checkout = List.of("java", "-cp", classes.toString(), "Main");
+        List<String> released = List.of("java", "-cp", dir.resolve("botmaker-core-0.4.0.jar").toString(), "Main");
+        Path saved = dir.resolve(CoreLauncher.COMMAND_FILE);
+
+        CoreLauncher.remember(dir, released);
+        assertTrue(Files.readString(saved).contains("0.4.0"), "a released command is saved when none is");
+        CoreLauncher.remember(dir, checkout);
+        assertTrue(Files.readString(saved).contains("target"), "a checkout's replaces a released one");
+        CoreLauncher.remember(dir, released);
+        assertTrue(Files.readString(saved).contains("target"), "a released one never replaces it, a Studio of "
+                + "another install would otherwise start the bridge's core on old jars");
+
+        Files.delete(classes);
+        CoreLauncher.remember(dir, released);
+        assertTrue(Files.readString(saved).contains("0.4.0"), "replaced once its checkout is gone");
     }
 
     private CoreMain.Running start(Path d, String version) {

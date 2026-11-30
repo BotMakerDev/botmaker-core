@@ -6,6 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.core.TestSources;
 import com.botmaker.core.assist.McpEndpoint;
 import com.botmaker.core.dashboard.DashboardAccess;
+import com.botmaker.core.dashboard.DashboardFeed;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
 import com.botmaker.core.edit.EditResult;
@@ -32,6 +33,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +44,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -517,6 +520,43 @@ class CoreServerTest {
             Thread.sleep(20);
         } while (System.nanoTime() < until);
         throw new AssertionError("heard " + sources.size() + " of " + count + " changes: " + heard);
+    }
+
+    @Test
+    void aStaleUnusedCoreAnswersEndingAndEnds() throws Exception {
+        CountDownLatch ended = new CountDownLatch(1);
+        try (CoreServer server = CoreServer.start(0, TOKEN, "1.0",
+                stale(() -> false, new McpSessions(Clock.systemUTC()), ended::countDown))) {
+            CoreServer.Info answered = CoreLauncher.info(new CoreLauncher.Address(server.port(), TOKEN)).orElseThrow();
+            assertTrue(answered.ending(), "the client that asks waits it out and starts a fresh core");
+            assertTrue(ended.await(5, TimeUnit.SECONDS), "an unused stale core ends");
+        }
+    }
+
+    @Test
+    void aStaleCoreInUseStays() throws Exception {
+        McpSessions holding = new McpSessions(Clock.systemUTC());
+        holding.opened("assistant", Path.of("/bots/Farm"));
+        CountDownLatch ended = new CountDownLatch(1);
+        // A bot runs, a Studio window is attached, an assistant holds a bot: each alone keeps it.
+        try (CoreServer running = CoreServer.start(0, TOKEN, "1.0",
+                stale(() -> true, new McpSessions(Clock.systemUTC()), ended::countDown));
+             CoreServer held = CoreServer.start(0, TOKEN, "1.0", stale(() -> false, holding, ended::countDown));
+             CoreServer attached = CoreServer.start(0, TOKEN, "1.0",
+                     stale(() -> false, new McpSessions(Clock.systemUTC()), ended::countDown))) {
+            ChannelClient window = ChannelClient.open(new CoreLauncher.Address(attached.port(), TOKEN), "1.0",
+                    message -> { }, () -> { });
+            for (CoreServer server : List.of(running, held, attached)) {
+                assertFalse(CoreLauncher.info(new CoreLauncher.Address(server.port(), TOKEN)).orElseThrow().ending());
+            }
+            assertFalse(ended.await(1, TimeUnit.SECONDS), "a core in use is not ended for being stale");
+            window.close();
+        }
+    }
+
+    private static CoreServer.Hooks stale(BooleanSupplier busy, McpSessions sessions, Runnable exit) {
+        return new CoreServer.Hooks(SLOW, busy, channel -> { }, exit, () -> null, new DashboardFeed(Clock.systemUTC()),
+                PilotPort.NONE, sessions, () -> true);
     }
 
     private static CoreServer.Hooks hooks(CoreServer.Idle idle, Runnable exit) {

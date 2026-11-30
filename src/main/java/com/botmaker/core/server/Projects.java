@@ -888,7 +888,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         });
         if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
         List<Path> open = projectDirs();
-        if (session.isPresent()) {
+        return openedAnswer(wanted, open, session.isPresent()) + staleNote();
+    }
+
+    private String openedAnswer(Path wanted, List<Path> open, boolean bySession) {
+        if (bySession) {
             return wanted.getFileName() + " is open in BotMaker's core: your file and run tools act on it"
                     + (open.size() > 1 ? ", unless they name another by project." : ".");
         }
@@ -898,6 +902,16 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         }
         return wanted.getFileName() + " is open in BotMaker's core: the file and run tools act on it"
                 + (open.size() > 1 ? " when they name it by project." : ".");
+    }
+
+    /**
+     * One line when this core runs on jars rebuilt since: it is in use, or the call would have found it replaced, so
+     * it says why it is not (2026-11-30).
+     */
+    private static String staleNote() {
+        List<String> rebuilt = CoreJars.settledChanges();
+        return rebuilt.isEmpty() ? "" : "\nThis core runs on jars rebuilt since it started (" + String.join(", ", rebuilt)
+                + "); it is replaced once nothing uses it: quit_core, or close what holds it.";
     }
 
     /**

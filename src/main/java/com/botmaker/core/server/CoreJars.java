@@ -25,6 +25,9 @@ import java.util.stream.Stream;
  */
 final class CoreJars {
 
+    /** How long a rebuilt jar must lie untouched before the core counts as stale: an {@code mvn install} writes for seconds. */
+    static final long SETTLE_MILLIS = 5_000;
+
     private static final Map<Path, Long> AT_START = started(classpath());
 
     private CoreJars() {}
@@ -56,6 +59,26 @@ final class CoreJars {
     /** The jars and class folders changed since the core started, by file name. */
     static List<String> changed() {
         return changed(AT_START, stamps(AT_START.keySet().stream().toList()));
+    }
+
+    /**
+     * The jars and class folders a build changed and left alone for {@link #SETTLE_MILLIS}: the ones a fresh core is
+     * worth starting for. One written a moment ago may be half of an {@code mvn install}, and one missing is mid-copy.
+     */
+    static List<String> settledChanges() {
+        return settled(AT_START, stamps(AT_START.keySet().stream().toList()), System.currentTimeMillis());
+    }
+
+    /** What {@code now} stamps differently from {@code before}, {@link #SETTLE_MILLIS} or more before {@code at}. Pure. */
+    static List<String> settled(Map<Path, Long> before, Map<Path, Long> now, long at) {
+        List<String> out = new ArrayList<>();
+        before.forEach((path, stamp) -> {
+            Long built = now.get(path);
+            if (built != null && built >= 0 && built > stamp && at - built >= SETTLE_MILLIS) {
+                out.add(String.valueOf(path.getFileName()));
+            }
+        });
+        return out;
     }
 
     /** What {@code now} stamps differently from {@code before}. Pure. */

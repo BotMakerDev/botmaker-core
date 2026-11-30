@@ -135,7 +135,8 @@ public final class CoreMain {
                         awaitQuietly(started);
                         self[0].close();
                         ended.run();
-                    }, projects::inside, projects.feed(), projects, projects.sessions()));
+                    }, projects::inside, projects.feed(), projects, projects.sessions(),
+                    () -> !CoreJars.settledChanges().isEmpty()));
         } catch (IOException e) {
             projects.close();
             throw e;
