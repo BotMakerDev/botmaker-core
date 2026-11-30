@@ -155,7 +155,7 @@ public class ProjectManager {
      * {@code "Bot (2)"}, is never shortened: only {@link #fromFile} says a number was added.
      */
     public void restoreProject(String name) throws IOException {
-        Path source = archiveRoot.resolve(name);
+        Path source = archived(name);
         if (!Files.exists(source)) {
             throw new IOException("Archived project '" + name + "' does not exist.");
         }
@@ -175,6 +175,15 @@ public class ProjectManager {
         Path candidate = dir.resolve(name);
         for (int n = 2; Files.exists(candidate); n++) candidate = dir.resolve(name + " (" + n + ")");
         return candidate;
+    }
+
+    /** The archived folder {@code name} names: one segment directly under the archive, never a path out of it. */
+    private Path archived(String name) throws IOException {
+        Path dir = archiveRoot.resolve(name).normalize();
+        if (name.isBlank() || !archiveRoot.equals(dir.getParent())) {
+            throw new IOException("“" + name + "” is not an archived project's name.");
+        }
+        return dir;
     }
 
     /** Beside an archived folder that got a number, the name it was archived from: {@code .archive/<name>.from}. */
@@ -207,7 +216,7 @@ public class ProjectManager {
      * hard-deleted; live projects must be archived first, keeping the destructive action one step removed.
      */
     public void deleteProject(String name) throws IOException {
-        Path dir = archiveRoot.resolve(name);
+        Path dir = archived(name);
         if (!Files.exists(dir)) {
             throw new IOException("Archived project '" + name + "' does not exist.");
         }

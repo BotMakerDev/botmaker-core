@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `ProjectManager.deleteProject` and `restoreProject` refuse a name that is not one folder directly under the archive
+  (2026-12-01, plan `2026-12-01-source-writer.md` phase 1): `../Live` no longer reaches a live project.
 - A bot without bot-api keeps its run log (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 6): the run's agent
   serves claims and calls only when the bot's classpath has bot-api's `Claims.Service` and `Calls.Service`; it no
   longer fails to start the log with `this run keeps no log`.
