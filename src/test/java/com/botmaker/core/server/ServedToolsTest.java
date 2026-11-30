@@ -4,11 +4,14 @@
 package com.botmaker.core.server;
 
 import com.botmaker.core.assist.CoreHome;
+import com.botmaker.core.assist.LiveBot;
+import com.botmaker.core.assist.PluginTools;
 import com.botmaker.core.assist.RunLog;
 import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.shared.tools.UserDirs;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
@@ -18,9 +21,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,15 +36,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,27 +61,225 @@ class ServedToolsTest {
     private final McpJsonMapper json = new JacksonMcpJsonMapper(new ObjectMapper());
 
     /**
-     * Studio registers its own tools on attaching, which stand in for the core's home and run tools; it has no
-     * {@code device}, so the core's must stay (click-test, 2026-11-11: the Assistant window's session had none).
+     * A client's tool never takes a name the core serves (plan 2026-11-30 core coexistence): a Studio attaching used
+     * to take an assistant's {@code open_project} and drop the core's home and run tools.
      */
     @Test
-    void theDeviceToolStaysServedWithAClientAttached() throws Exception {
+    void aClientsToolNeverShadowsTheCores() throws Exception {
         ServedTools tools = new ServedTools();
-        CoreHome.Host host = (CoreHome.Host) Proxy.newProxyInstance(CoreHome.Host.class.getClassLoader(),
-                new Class<?>[]{CoreHome.Host.class}, (proxy, method, args) -> null);
+        CoreHome.Host host = anyHost();
         try (RunLog log = new RunLog(Clock.systemUTC(), () -> false)) {
             tools.fallback(CoreHome.served(json, host, log));
             tools.held(CoreHome.device(json));
             tools.lasting(CoreHome.lasting(json, host));
+            tools.own(Path.of("/bots/abot"), anyBot());
             assertTrue(tools.chosen().containsKey("device"), "with no client");
 
             Channel studio = new Channel("studio", null, null);
+            tools.register(studio, new Request.Tools(1,
+                    List.of(tool("run_bot"), tool("open_project"), tool("ui")), false));
+            Map<String, SyncToolSpecification> chosen = tools.chosen();
+            Set<String> served = chosen.keySet();
+            assertTrue(served.containsAll(List.of("ui", "device", "list_projects", "read_trace", "reports",
+                    "list_files", "core_status", "quit_core", "close_project", "reload_plugins")), served::toString);
+            // The client's own are described by their names here; the core's are not.
+            assertNotEquals("run_bot", chosen.get("run_bot").tool().description());
+            assertNotEquals("open_project", chosen.get("open_project").tool().description());
+        }
+    }
+
+    @Test
+    void aNameServedBeforeAndAfterIsNeverAbsent() throws Exception {
+        ServedTools tools = new ServedTools();
+        CoreHome.Host host = anyHost();
+        Set<String> live = new HashSet<>();
+        List<Set<String>> samples = new ArrayList<>();
+        try (RunLog log = new RunLog(Clock.systemUTC(), () -> false)) {
+            tools.fallback(CoreHome.served(json, host, log));
+            tools.lasting(CoreHome.lasting(json, host));
+            tools.serveOn(new ServedTools.Surface() {
+                @Override
+                public void add(SyncToolSpecification tool) {
+                    live.add(tool.tool().name());
+                    samples.add(Set.copyOf(live));
+                }
+
+                @Override
+                public void remove(String name) {
+                    live.remove(name);
+                    samples.add(Set.copyOf(live));
+                }
+
+                @Override
+                public void changed() {
+                }
+            });
+            Set<String> before = Set.copyOf(live);
+            Channel studio = new Channel("studio", null, null);
+            samples.clear();
             tools.register(studio, new Request.Tools(1, List.of(tool("run_bot"), tool("ui")), true));
-            Set<String> served = tools.chosen().keySet();
-            assertTrue(served.contains("device"), served::toString);
-            assertTrue(served.containsAll(List.of("run_bot", "ui", "core_status", "quit_core", "close_project",
-                    "reload_plugins")), served::toString);
-            assertFalse(served.contains("list_projects"), "a home tool still gives way to the client's: " + served);
+            tools.own(Path.of("/bots/abot"), anyBot());
+            tools.register(studio, new Request.Tools(2, List.of(), false));
+            Set<String> stayed = new HashSet<>(before);
+            stayed.retainAll(live);
+            assertTrue(stayed.contains("run_bot"), stayed::toString);
+            for (Set<String> sample : samples) assertTrue(sample.containsAll(stayed), sample::toString);
+        }
+    }
+
+    /** A tool only Studio serves acts on Studio's bot, so a session working on another is refused (plan 2026-11-30). */
+    @Test
+    void aProjectToolOfStudioRefusesASessionOnAnotherBot() throws Exception {
+        Path a = Path.of("/bots/abot");
+        Path b = Path.of("/bots/bbot");
+        ServedTools tools = new ServedTools();
+        McpSessions sessions = new McpSessions(Clock.systemUTC());
+        tools.bySessions(sessions);
+        FakeClient studio = new FakeClient(tools);
+        resolving(tools, sessions, b, studio.channel, b);
+        tools.register(studio.channel, new Request.Tools(1,
+                List.of(tool("versions"), tool("ui"), tool("show_project")), true));
+        sessions.opened("one", a);
+
+        McpSchema.CallToolResult refused = callAs("one", tools, "versions", Map.of());
+        assertTrue(refused.isError(), text(refused));
+        assertTrue(text(refused).contains("abot") && text(refused).contains("bbot"), text(refused));
+        assertEquals(List.of(), studio.asked);
+
+        assertEquals("studio", text(callAs("two", tools, "versions", Map.of())), "a session on no bot follows Studio");
+        assertEquals("studio", text(callAs("one", tools, "ui", Map.of())), "the screen is Studio's whoever asks");
+        assertEquals("studio", text(callAs("one", tools, "show_project", Map.of())));
+        assertEquals(Optional.empty(), sessions.current("one"), "it asked Studio to show a bot, so it follows");
+        assertEquals("studio", text(callAs("one", tools, "versions", Map.of())));
+        assertEquals(List.of("RUN versions", "RUN ui", "RUN show_project", "RUN versions"), studio.asked);
+    }
+
+    @Test
+    void aToolThatNeedsAScreenGoesToStudioOnTheSameBot() throws Exception {
+        Path a = Path.of("/bots/abot");
+        Path b = Path.of("/bots/bbot");
+        ServedTools tools = new ServedTools();
+        McpSessions sessions = new McpSessions(Clock.systemUTC());
+        tools.bySessions(sessions);
+        FakeClient studio = new FakeClient(tools);
+        AtomicReference<Path> studioOn = new AtomicReference<>(a);
+        tools.resolveBy((named, session) -> ServedTools.Resolved.of(a),
+                (named, session) -> ServedTools.Resolved.of(a),
+                channel -> Optional.of(studioOn.get()));
+        tools.plugins(a, List.of(SyncToolSpecification.builder()
+                .tool(json.readValue(tool("sdk_click"), McpSchema.Tool.class))
+                .callHandler((exchange, request) -> McpSchema.CallToolResult.builder()
+                        .addTextContent("no screen").isError(true)
+                        .meta(Map.of(PluginTools.NEEDS_SCREEN, true)).build())
+                .build()));
+        tools.register(studio.channel, new Request.Tools(1, List.of(tool("sdk_click")), true));
+
+        assertEquals("studio", text(callAs("one", tools, "sdk_click", Map.of())));
+        assertEquals(List.of("ADMIT sdk_click", "RUN sdk_click"), studio.asked);
+        studioOn.set(b);
+        assertEquals("no screen", text(callAs("one", tools, "sdk_click", Map.of())),
+                "Studio's copy would click in its own bot");
+    }
+
+    /** Studio's question on screen or plugin move holds calls on its own bot, not on another's (plan 2026-11-30). */
+    @Test
+    void studioAdmitsOnlyCallsOnItsBot() throws Exception {
+        Path a = Path.of("/bots/abot");
+        Path b = Path.of("/bots/bbot");
+        ServedTools tools = new ServedTools();
+        McpSessions sessions = new McpSessions(Clock.systemUTC());
+        tools.bySessions(sessions);
+        FakeClient studio = new FakeClient(tools);
+        resolving(tools, sessions, b, studio.channel, b);
+        tools.own(a, anyBot());
+        tools.own(b, anyBot());
+        tools.register(studio.channel, new Request.Tools(1, List.of(), true));
+
+        callAs("one", tools, "list_files", Map.of("project", "abot"));
+        assertEquals(List.of(), studio.asked);
+        callAs("one", tools, "list_files", Map.of("project", "bbot"));
+        assertEquals(List.of("ADMIT list_files"), studio.asked);
+    }
+
+    /** The core's plugin and run tools are held as Studio's own were: by its question or its plugin move. */
+    @Test
+    void studioAdmitsTheCoresPluginAndRunTools() throws Exception {
+        Path b = Path.of("/bots/bbot");
+        ServedTools tools = new ServedTools();
+        McpSessions sessions = new McpSessions(Clock.systemUTC());
+        tools.bySessions(sessions);
+        FakeClient studio = new FakeClient(tools);
+        resolving(tools, sessions, b, studio.channel, b);
+        tools.plugins(b, List.of(answering("sdk_click")));
+        tools.fallback(List.of(answering("run_bot")));
+        tools.register(studio.channel, new Request.Tools(1, List.of(), true));
+
+        callAs("one", tools, "sdk_click", Map.of());
+        callAs("one", tools, "run_bot", Map.of());
+        assertEquals(List.of("ADMIT sdk_click", "ADMIT run_bot"), studio.asked);
+    }
+
+    private SyncToolSpecification answering(String name) throws Exception {
+        return SyncToolSpecification.builder().tool(json.readValue(tool(name), McpSchema.Tool.class))
+                .callHandler((exchange, request) -> McpSchema.CallToolResult.builder()
+                        .addTextContent("done").isError(false).build())
+                .build();
+    }
+
+    /** Resolves a named bot under /bots, else the session's, else {@code shown}; {@code client} is on {@code its}. */
+    private static void resolving(ServedTools tools, McpSessions sessions, Path shown, Channel client, Path its) {
+        ServedTools.Which which = (named, session) -> ServedTools.Resolved.of(named != null
+                ? Path.of("/bots", named) : sessions.current(session).orElse(shown));
+        tools.resolveBy(which, which, channel -> channel == client ? Optional.of(its) : Optional.empty());
+    }
+
+    private static McpSchema.CallToolResult callAs(String session, ServedTools tools, String tool,
+                                                   Map<String, Object> arguments) {
+        return ScopedValue.where(ServedTools.SESSION, session).call(() -> tools.chosen().get(tool).callHandler()
+                .apply(null, new McpSchema.CallToolRequest(tool, arguments)));
+    }
+
+    private static CoreHome.Host anyHost() {
+        return (CoreHome.Host) Proxy.newProxyInstance(CoreHome.Host.class.getClassLoader(),
+                new Class<?>[]{CoreHome.Host.class}, (proxy, method, args) -> null);
+    }
+
+    private static LiveBot anyBot() {
+        return (LiveBot) Proxy.newProxyInstance(LiveBot.class.getClassLoader(), new Class<?>[]{LiveBot.class},
+                (proxy, method, args) -> null);
+    }
+
+    /** A client's channel that answers each call at once with the text {@code studio}, keeping what it was asked. */
+    private static final class FakeClient {
+
+        final List<String> asked = new CopyOnWriteArrayList<>();
+        final Channel channel;
+
+        FakeClient(ServedTools tools) {
+            ObjectMapper mapper = new ObjectMapper();
+            McpJsonMapper results = new JacksonMcpJsonMapper(mapper);
+            OutputStream out = new OutputStream() {
+                private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+
+                @Override
+                public void write(int b) throws IOException {
+                    if (b != '\n') {
+                        line.write(b);
+                        return;
+                    }
+                    JsonNode call = mapper.readTree(line.toByteArray());
+                    line.reset();
+                    String kind = call.get("kind").asText();
+                    asked.add(kind + " " + call.get("tool").asText());
+                    // As Studio with no news: an admission adds nothing to the answer.
+                    McpSchema.CallToolResult answer = McpSchema.CallToolResult.builder()
+                            .content(kind.equals("ADMIT") ? List.of() : List.of(new McpSchema.TextContent("studio")))
+                            .isError(false).build();
+                    tools.called(channel, new Request.Called(1, call.get("call").asLong(),
+                            results.writeValueAsString(answer)));
+                }
+            };
+            this.channel = new Channel("studio", null, out);
         }
     }
 
@@ -118,10 +327,10 @@ class ServedToolsTest {
         try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
             core.projects().open(project);
             assertTrue(core.projects().reloadPlugins().startsWith("mybot"), "reloaded with it open");
-            assertEquals("mybot is closed.", core.projects().closeProject(false));
+            assertEquals("mybot is closed.", core.projects().closeProject(false, false));
             assertTrue(core.projects().projectDir().isEmpty(), "nothing is open after");
             IllegalArgumentException none = assertThrows(IllegalArgumentException.class,
-                    () -> core.projects().closeProject(false));
+                    () -> core.projects().closeProject(false, false));
             assertEquals("No project is open.", none.getMessage());
         }
     }
@@ -135,7 +344,7 @@ class ServedToolsTest {
             try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
                 assertInstanceOf(EditResult.Accepted.class, studio.open(project));
                 IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
-                        () -> core.projects().closeProject(false));
+                        () -> core.projects().closeProject(false, false));
                 assertEquals("Studio holds mybot: close it there.", refused.getMessage());
                 assertTrue(core.projects().projectDir().isPresent(), "still open");
             }

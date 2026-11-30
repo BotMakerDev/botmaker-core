@@ -133,7 +133,7 @@ class CoreLauncherTest {
         servers.add(old.get());
         file.write(dir);
         CoreLauncher.Address at = new CoreLauncher.Address(port, token);
-        old.get().quit(false);
+        old.get().quit(false, null);
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (!CoreLauncher.info(at).map(CoreServer.Info::ending).orElse(false) && System.nanoTime() < until) {
             Thread.sleep(20);

@@ -36,6 +36,7 @@ import org.eclipse.jetty.server.ServerConnector;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumSet;
@@ -90,9 +91,17 @@ public final class CoreServer implements AutoCloseable {
      * @param inside what the core is now, for the dashboard; null from a server with no core behind it (a test's)
      * @param feed   what the dashboard shows happened
      * @param pilot  what {@link #PILOT} drives; {@link PilotPort#NONE} from a server with no core behind it
+     * @param sessions what each MCP session works on, told of the sessions heard; a held bot keeps the core from a
+     *                 quit
      */
     public record Hooks(Idle idle, BooleanSupplier busy, Consumer<Channel> opened, Runnable exit,
-                        Supplier<Inside> inside, DashboardFeed feed, PilotPort pilot) {
+                        Supplier<Inside> inside, DashboardFeed feed, PilotPort pilot, McpSessions sessions) {
+
+        /** With no assistant's bots: a server whose core opens none. */
+        public Hooks(Idle idle, BooleanSupplier busy, Consumer<Channel> opened, Runnable exit,
+                     Supplier<Inside> inside, DashboardFeed feed, PilotPort pilot) {
+            this(idle, busy, opened, exit, inside, feed, pilot, new McpSessions(Clock.systemUTC()));
+        }
 
         /** With no pilot: a server whose core has none to show. */
         public Hooks(Idle idle, BooleanSupplier busy, Consumer<Channel> opened, Runnable exit,
@@ -270,18 +279,20 @@ public final class CoreServer implements AutoCloseable {
     }
 
     /**
-     * Ends the core for an assistant's {@code quit_core} (2026-11-10): refused while a bot runs, and while a client is
-     * attached unless {@code force}, when Studio joins a fresh core. Ends a moment later, so this answer goes out first.
+     * Ends the core for an assistant's {@code quit_core} (2026-11-10): refused while a bot runs, and, unless
+     * {@code force}, while a client is attached, when Studio joins a fresh core, or an MCP session other than
+     * {@code caller} holds a bot. Ends a moment later, so this answer goes out first.
      *
+     * @param caller the calling MCP session; null for none
      * @throws IllegalArgumentException with why it keeps running
      */
-    public String quit(boolean force) {
-        Optional<String> refused = keepsRunning(force);
+    public String quit(boolean force, String caller) {
+        Optional<String> refused = keepsRunning(force, caller);
         if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
         try {
             // Asked again when it ends: a run started in between keeps the core.
             ticks.schedule(() -> {
-                if (keepsRunning(force).isEmpty()) end();
+                if (keepsRunning(force, caller).isEmpty()) end();
             }, 500, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException closing) {
             return "BotMaker's core is already ending.";
@@ -291,10 +302,10 @@ public final class CoreServer implements AutoCloseable {
     }
 
     /**
-     * Why a quit is refused now, the one rule {@link #QUIT} and {@link #quit} share: a bot runs, or a client is
-     * attached and the quit is not forced.
+     * Why a quit is refused now, the one rule {@link #QUIT} and {@link #quit} share: a bot runs, or, the quit not
+     * forced, a client is attached or an MCP session other than {@code caller} holds a bot.
      */
-    private Optional<String> keepsRunning(boolean force) {
+    private Optional<String> keepsRunning(boolean force, String caller) {
         if (hooks.busy().getAsBoolean()) {
             return Optional.of("A bot runs or the Remote Pilot is on in BotMaker's core: stop it first, then quit.");
         }
@@ -303,6 +314,12 @@ public final class CoreServer implements AutoCloseable {
             return Optional.of("BotMaker Studio is attached to the core (" + attached + " window"
                     + (attached == 1 ? "" : "s") + "): close it first, or quit with force, after which Studio joins a "
                     + "fresh core.");
+        }
+        List<Path> held = hooks.sessions().heldByOthers(caller);
+        if (!held.isEmpty() && !force) {
+            return Optional.of("An assistant session works on " + String.join(", ", held.stream()
+                    .map(bot -> String.valueOf(bot.getFileName())).toList())
+                    + ": close it there, or quit with force.");
         }
         return Optional.empty();
     }
@@ -316,7 +333,13 @@ public final class CoreServer implements AutoCloseable {
 
     private Filter activity() {
         return (request, response, chain) -> {
-            if (!DashboardAccess.isDashboard((HttpServletRequest) request)) lastActive.set(System.nanoTime());
+            HttpServletRequest http = (HttpServletRequest) request;
+            if (!DashboardAccess.isDashboard(http)) lastActive.set(System.nanoTime());
+            String session = http.getHeader("Mcp-Session-Id");
+            if (session != null) {
+                if ("DELETE".equals(http.getMethod())) hooks.sessions().ended(session);
+                else hooks.sessions().seen(session);
+            }
             chain.doFilter(request, response);
         };
     }
@@ -380,7 +403,7 @@ public final class CoreServer implements AutoCloseable {
     private final class QuitServlet extends HttpServlet {
         @Override
         protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-            if (keepsRunning(false).isPresent()) {
+            if (keepsRunning(false, null).isPresent()) {
                 response.sendError(HttpServletResponse.SC_CONFLICT, "The core is in use");
                 return;
             }

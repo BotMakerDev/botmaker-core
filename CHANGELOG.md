@@ -5,6 +5,23 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Changed
+
+- **An assistant session keeps its own bot** (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 1): after
+  `open_project`, a call naming no project means that bot, whatever Studio opens or shows. A session that opened none
+  follows Studio.
+- **A client's tool never replaces the core's.** `open_project`, the run tools and `reload_plugins` are the core's
+  with Studio attached too. Studio's `open_project` is now `show_project`, which shows a bot in its window and makes
+  the session follow it. Studio still holds the core's file, plugin and run tools on its bot while it asks its user
+  a question or moves plugins.
+- Studio's screen tools and a plugin's screen tools are refused to a session working on a bot Studio does not show.
+  On Studio's bot, a plugin tool that needs the screen runs in Studio.
+- The refusal of a newer core that is still in use names assistant sessions and `botmaker core quit --force`.
+- `close_project`, `quit_core`, `/core/quit` and a restart refuse while another assistant session works on a bot they
+  would close; `force` goes on anyway.
+
 ## [0.4.0] — 2026-11-30
 
 ### Added

@@ -58,7 +58,7 @@ class HomeToolsTest {
     @Test
     void theHomeServesItsToolsBesideUi() {
         List<String> names = HomeTools.of(new Stub()).stream().map(t -> t.name()).toList();
-        assertEquals(List.of("list_projects", "open_project", "list_bots", "create_project"), names);
+        assertEquals(List.of("list_projects", "show_project", "list_bots", "create_project"), names);
     }
 
     @Test

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.cli.mcp.CoreTools;
 import com.botmaker.cli.mcp.McpBridge;
 import com.botmaker.core.assist.McpEndpoint;
 import com.botmaker.core.edit.EditResult;
@@ -24,6 +25,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -78,7 +80,7 @@ class McpWithoutStudioTest {
                 assertTrue(before.containsAll(List.of("list_projects", "open_project", "run_bot", "stop")), before::toString);
                 assertFalse(before.contains("edit_code"), "no project open: no file tools");
 
-                assertEquals(project.getFileName() + " is open in BotMaker's core: the file and run tools act on it.",
+                assertEquals(project.getFileName() + " is open in BotMaker's core: your file and run tools act on it.",
                         call(toBridge, "open_project", JSON.createObjectNode().put("path", project.toString())));
                 assertTrue(toolNames(toBridge).contains("edit_code"), "the open project's file tools");
 
@@ -91,6 +93,23 @@ class McpWithoutStudioTest {
                 String ran = call(toBridge, "run_bot", JSON.createObjectNode().put("wait", 50));
                 assertTrue(ran.contains("hello from the bot"), ran);
             }
+        }
+    }
+
+    /** A command's session ends with it, or it would keep its bot from the next command's close or quit. */
+    @Test
+    void aCliSessionThatEndedHoldsNothing(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path project = bot(projects);
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            McpBridge.Upstream at = new McpBridge.Upstream(
+                    URI.create("http://127.0.0.1:" + core.server().port() + McpEndpoint.PATH), CoreLauncher.token(cache));
+            try (CoreTools cli = new CoreTools.Bridged((launch, in, out, poll) ->
+                    new McpBridge(() -> Optional.of(at), Optional.empty(), in, out, poll))) {
+                CoreTools.Answer opened = cli.call("open_project", Map.of("path", project.toString()));
+                assertFalse(opened.error(), opened::text);
+                assertEquals(List.of(project), core.projects().sessions().heldByOthers(null));
+            }
+            assertEquals(List.of(), core.projects().sessions().heldByOthers(null));
         }
     }
 

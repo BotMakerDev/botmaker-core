@@ -90,8 +90,9 @@ per user.
 - Since phase 10d (2026-11-05) the core serves the MCP for every client: its own edit tools over the open project
   (`OpenProject.bot()`, an `AssistTurn` run on the project's thread and committed there), and each client's tools,
   registered over its channel (`Request.Tools`) and called back (`Reply.Call`, `RUN` or `ADMIT`; the client answers
-  `Request.Called`). `ServedTools` keeps the list: own first, then each client's, the first of a name wins; a client's
-  tools go with its channel. `CoreLink` is a client's lasting tie: a core that stops is started again and `Rejoin`
+  `Request.Called`). `ServedTools` keeps the list: own first, then the plugins', the home plugins', `CoreHome`'s, the
+  held and lasting ones, then each client's, the first of a name wins; a client's tools go with its channel.
+  `CoreLink` is a client's lasting tie: a core that stops is started again and `Rejoin`
   reopens what the client was on. The open-time passes (`ProjectOpenMigrations`) run in the core before it reads the
   sources, and a client hears what they did as `CoreEvent.Opened`. The core binds `McpConfig`'s port, else a free one.
 - One core at a time (2026-11-28, plan `2026-11-28-core-bridge-fixes.md`): `CoreLauncher.running` and the cli's
@@ -112,11 +113,12 @@ per user.
   it is `NONE`, javac judges. A run or a fit writes to disk and `sourcesWritten` has the owner read back; what changed
   beside the open file is told by name (`SourcesChanged`), never its text: a parameter's value stays off the channel.
 - Since phase 11 (2026-11-05) the MCP works with no client: `ServedTools` adds `CoreHome`'s tools (`list_projects`,
-  `open_project`, the run tools over `Projects`' own `RunLog`) after every client's, so Studio's shadow them. `Projects`
+  `open_project`, the run tools over `Projects`' own `RunLog`), which no client's tool shadows. `Projects`
   keeps a project open with no client while the MCP opened it or a kept run goes (`Request.Close(keepRun)`), and the
   core stays up while one runs. `CoreLauncher` saves its start command as `core-command.json` for `botmaker mcp-bridge`.
 - `read_trace`'s `from` (phase 12) is a cursor over `RunLog.since`: its first line `next= starts= ends= busy= skipped=`
-  is read by `botmaker bot run` (the cli's `BotRun.HEAD`), so a change to that line changes both. Likewise
+  is read by `botmaker bot run` (the cli's `BotRun.HEAD`), so a change to that line changes both. The cli names its
+  bot's folder as `project` on every call after its open, and ends its MCP session when it ends. Likewise
   `run_bot {runs}`'s first words, `K of N can run` for a dry run and `K of N started` (`PooledRuns.Outcome.words`),
   are read by `botmaker bot run --runs` (the cli's `SeveralStart`). `operations`' JSON keys (`assist.Operations`) are
   read by `botmaker tool` (the cli's `mcp.Operations`).
@@ -128,8 +130,21 @@ per user.
   page acts on nothing. `botmaker core` (the cli's `core.CoreFeed` and `CoreCards`) reads that stream with the bearer,
   by field name: `Inside`'s component names and each `seen` frame's keys (`type` first, `source`, `kind`, `atMillis`,
   `told`), so a rename changes both. Its acts are MCP tools by name: `core_status`, `quit_core`, `stop`,
-  `open_project`, `close_project {keep_run}` and `reload_plugins` (`CoreHome.lasting`). A `tools/call` that the cli's
-  bridge answers with no core carries `_meta {"botmaker/unreached": true}` (the cli's `McpBridge.UNREACHED`).
+  `open_project`, `close_project {keep_run, force}` and `reload_plugins` (`CoreHome.lasting`). A `tools/call` that the
+  cli's bridge answers with no core carries `_meta {"botmaker/unreached": true}` (the cli's `McpBridge.UNREACHED`).
+- An assistant session keeps its own bot (2026-11-30, plan `2026-11-30-core-coexistence.md`): `server.McpSessions`
+  knows each MCP session by its `Mcp-Session-Id`, live for 30 s after its last request (the cli's bridge pings every
+  2 s) and gone with its `DELETE`. `open_project` makes the bot the session's own, and `ServedTools` binds the session
+  to each call (`callingSession()`), so a call naming no `project` means that bot, whatever Studio shows. A session
+  that opened none follows Studio; one that did stays on it until it calls Studio's `show_project` (its
+  `open_project` until 2026-11-30). A client's tool acts on the client's bot, so it is refused to a session on another
+  (`ANY_SESSION` aside), and a plugin's screen tool goes only to a client on the same bot. A client is on the bot its
+  channel opened, else the shown one: Studio registers its tools on a channel that opens nothing. A plugin's tool needs
+  a screen when it throws for want of JavaFX, or refuses after asking the screenless context for the frame or the
+  watched area. The client with a screen admits the core's own, plugin and `ON_A_PROJECT` tools on its bot, so its
+  question or plugin move holds them. `close_project`,
+  `quit_core`, `/core/quit` and so a restart refuse without `force` while another live session holds a bot they would
+  close; Studio opening or closing a bot moves no assistant's.
 - Plugins load in both processes since phase 10c (2026-11-05). The core alone resolves the pom and tells
   `LibrariesResolved`, and Studio binds its copy to it. Each copy's writes are `PluginWrite`s that the core makes on the
   project's thread (`Request.PluginWriting`, `Request.Batch`). Studio's copy forwards over the channel

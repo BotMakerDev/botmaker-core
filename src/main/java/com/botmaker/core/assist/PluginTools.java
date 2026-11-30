@@ -23,6 +23,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -36,6 +38,12 @@ public final class PluginTools {
     static final String PLUGIN_META = "botmaker/plugin";
 
     private PluginTools() {}
+
+    /**
+     * The {@code _meta} key of an answer saying its tool needs a screen, which the core's server answers from a Studio
+     * on the same bot instead.
+     */
+    public static final String NEEDS_SCREEN = "botmaker/needs-screen";
 
     /** A plugin tool's MCP description: its own, then the plugin it comes from. */
     public static String described(String description, String pluginName) {
@@ -94,25 +102,41 @@ public final class PluginTools {
                     return McpTools.result(owned.name() + " is no longer served: its plugin was removed. List the "
                             + "tools again.", true);
                 }
-                AgentReply reply;
                 try {
-                    AgentContext context = screenless(services.get());
-                    reply = ToolCalls.once(() -> live.get().tool().invoke(McpTools.arguments(request), context));
+                    return answered(context -> ToolCalls.once(
+                            () -> live.get().tool().invoke(McpTools.arguments(request), context)), services.get());
                 } catch (RuntimeException | LinkageError e) {
                     Optional<String> needsBot = needsBot(e);
                     if (needsBot.isPresent()) return McpTools.result(owned.name() + ": " + needsBot.get(), true);
-                    return McpTools.result(needsScreen(e) ? needsStudio(owned.name())
-                            : owned.name() + " could not start: " + e.getMessage(), true);
+                    return needsScreen(e) ? needsScreenAnswer(owned.name())
+                            : McpTools.result(owned.name() + " could not start: " + e.getMessage(), true);
                 }
-                return McpTools.reply(reply);
             }));
         }
         return out;
     }
 
+    /**
+     * What {@code call} answers with no screen. A refusal after it asked for the frame or the watched area is marked
+     * {@link #NEEDS_SCREEN}: a plugin refuses a missing screen in its own words, so only the asking tells.
+     */
+    static McpSchema.CallToolResult answered(Function<AgentContext, AgentReply> call, StudioServices services) {
+        AtomicBoolean looked = new AtomicBoolean();
+        McpSchema.CallToolResult result = McpTools.reply(call.apply(screenless(services, () -> looked.set(true))));
+        if (!looked.get() || !Boolean.TRUE.equals(result.isError())) return result;
+        return McpSchema.CallToolResult.builder().content(result.content()).isError(true)
+                .meta(Map.of(NEEDS_SCREEN, true)).build();
+    }
+
     /** What a tool that reached for Studio's screen answers with none. */
     static String needsStudio(String tool) {
         return tool + " needs BotMaker Studio open, for its screen: start_studio, then call it again.";
+    }
+
+    /** {@link #needsStudio} as an answer marked {@link #NEEDS_SCREEN}. */
+    static McpSchema.CallToolResult needsScreenAnswer(String tool) {
+        return McpSchema.CallToolResult.builder().addTextContent(needsStudio(tool)).isError(true)
+                .meta(Map.of(NEEDS_SCREEN, true)).build();
     }
 
     /** What a home plugin's tool met when it reached for a bot none is open for ({@link HomeServices.NeedsBot}). */
@@ -139,8 +163,8 @@ public final class PluginTools {
         return false;
     }
 
-    /** A context with no screen: no frame, no watched area, no marks. */
-    static AgentContext screenless(StudioServices services) {
+    /** A context with no screen: no frame, no watched area, no marks; {@code asked} runs when a tool wants one. */
+    static AgentContext screenless(StudioServices services, Runnable asked) {
         return new AgentContext() {
             @Override
             public StudioServices services() {
@@ -149,11 +173,13 @@ public final class PluginTools {
 
             @Override
             public Optional<BufferedImage> frame() {
+                asked.run();
                 return Optional.empty();
             }
 
             @Override
             public Optional<Area> watchedArea() {
+                asked.run();
                 return Optional.empty();
             }
         };

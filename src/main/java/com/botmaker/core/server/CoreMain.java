@@ -133,7 +133,7 @@ public final class CoreMain {
                         awaitQuietly(started);
                         self[0].close();
                         ended.run();
-                    }, projects::inside, projects.feed(), projects));
+                    }, projects::inside, projects.feed(), projects, projects.sessions()));
         } catch (IOException e) {
             projects.close();
             throw e;

@@ -116,6 +116,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private final Set<OpenProject> held = ConcurrentHashMap.newKeySet();
     /** Projects whose last client left keeping their run going. On the opener's thread, and by {@link #close}. */
     private final Set<OpenProject> kept = ConcurrentHashMap.newKeySet();
+    /** What each MCP session works on: where its calls naming no bot go, and who holds which. */
+    private final McpSessions sessions = new McpSessions(Clock.systemUTC());
     /** The project the Remote Pilot's background follows and stops with; null with none. On the opener's thread. */
     private OpenProject piloted;
     /** The catalog's plugins bound with no project open, resolved once; null until the server runs. On the opener's thread. */
@@ -141,7 +143,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         this.tools = tools;
         this.pilot = pilot;
         tools.watch(event -> watch.feed().told(event, "mcp"));
-        tools.resolveBy(this::resolve, this::resolveBot);
+        tools.bySessions(sessions);
+        tools.resolveBy(this::resolve, this::resolveBot, this::on);
         tools.fallback(CoreHome.served(JSON, this, log));
         tools.held(CoreHome.device(JSON));
         tools.lasting(CoreHome.lasting(JSON, this));
@@ -172,6 +175,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         return tools;
     }
 
+    /** What each MCP session works on, which the server tells of the sessions it hears. */
+    McpSessions sessions() {
+        return sessions;
+    }
+
     /** Whether a project is open. */
     public boolean hasOpen() {
         return !opened.isEmpty();
@@ -194,10 +202,19 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     }
 
     /**
-     * The open project a tool call names, by its folder's name or its folder; with none named, the bot Studio shows,
-     * else the only one open; else refused, naming the open ones (plan 2026-11-29 phase 2).
+     * The folder of the bot {@code client}'s tools act on: the one its channel is on, else the one Studio shows, since
+     * Studio registers its tools on a channel of their own, which opens nothing.
      */
-    ServedTools.Resolved resolve(String named) {
+    private Optional<Path> on(Channel client) {
+        return Optional.ofNullable(attached.get(client)).map(OpenProject::directory).or(this::shown);
+    }
+
+    /**
+     * The open project a tool call names, by its folder's name or its folder; with none named, the one {@code session}
+     * works on, refused if it closed since (plan 2026-11-30 core coexistence), else the bot Studio shows, else the only
+     * one open; else refused, naming the open ones (plan 2026-11-29 phase 2).
+     */
+    ServedTools.Resolved resolve(String named, String session) {
         Map<Path, OpenProject> now = opened;
         if (named != null) {
             List<Path> matching = now.keySet().stream().filter(dir -> names(dir, named)).toList();
@@ -206,8 +223,12 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 return ServedTools.Resolved.refused("Several open bots are named " + named + ": say which by its "
                         + "folder.");
             }
-            return ServedTools.Resolved.refused(named + " is not open" + (now.isEmpty() ? "" : " (open: "
-                    + names(now.keySet()) + ")") + ": open_project opens it.");
+            return notOpen(named, now.keySet());
+        }
+        Optional<Path> mine = sessions.current(session);
+        if (mine.isPresent()) {
+            return now.containsKey(mine.get()) ? ServedTools.Resolved.of(mine.get())
+                    : notOpen(mine.get().getFileName().toString(), now.keySet());
         }
         Optional<Path> studio = shown();
         if (studio.isPresent()) return ServedTools.Resolved.of(studio.get());
@@ -217,12 +238,17 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 + "): say which by project.");
     }
 
+    private static ServedTools.Resolved notOpen(String name, Collection<Path> open) {
+        return ServedTools.Resolved.refused(name + " is not open" + (open.isEmpty() ? "" : " (open: " + names(open)
+                + ")") + ": open_project opens it.");
+    }
+
     /**
      * As {@link #resolve}, a named bot that is not open found too: its folder, absolute or by its name under
      * {@link AppPaths#projectsRoot()}, when it holds a bot (plan 2026-11-29 phase 3, the run tools).
      */
-    ServedTools.Resolved resolveBot(String named) {
-        ServedTools.Resolved open = resolve(named);
+    ServedTools.Resolved resolveBot(String named, String session) {
+        ServedTools.Resolved open = resolve(named, session);
         if (named == null || open.refused() == null || opened.keySet().stream().anyMatch(dir -> names(dir, named))) {
             return open;
         }
@@ -305,7 +331,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private OpenProject called() {
         Path dir = ServedTools.calledOn().orElse(null);
         if (dir == null) {
-            ServedTools.Resolved on = resolve(null);
+            ServedTools.Resolved on = resolve(null, ServedTools.callingSession().orElse(null));
             if (on.refused() != null) throw new IllegalArgumentException(on.refused());
             dir = on.dir();
             if (dir == null) return null;
@@ -725,6 +751,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         opened = Collections.unmodifiableMap(now);
         held.remove(project);
         kept.remove(project);
+        sessions.closed(project.directory());
         OpenProject next = target();
         // Its tools go first; the other open projects' stay.
         tools.own(project.directory(), null);
@@ -833,22 +860,31 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     @Override
     public String open(Path dir) {
         Path wanted = dir.toAbsolutePath().normalize();
+        // Read here: the opener's thread is bound to no session.
+        Optional<String> session = ServedTools.callingSession();
         Optional<String> refused = inTurnAwaited(() -> {
             Opening opening = opened(wanted);
             if (opening.refused().isPresent()) return opening.refused();
-            if (!opening.fresh()) return Optional.<String>empty();
-            held.add(opening.project());
-            try {
-                prepare(opening.project());
-            } catch (RuntimeException | LinkageError failed) {
-                // Half prepared is not open: no file tools would act on it.
-                close(opening.project());
-                return Optional.of(wanted.getFileName() + " could not be opened: " + said(failed));
+            if (opening.fresh()) {
+                held.add(opening.project());
+                try {
+                    prepare(opening.project());
+                } catch (RuntimeException | LinkageError failed) {
+                    // Half prepared is not open: no file tools would act on it.
+                    close(opening.project());
+                    return Optional.of(wanted.getFileName() + " could not be opened: " + said(failed));
+                }
             }
+            // In this turn: a close after it releases what the session holds.
+            session.ifPresent(id -> sessions.opened(id, wanted));
             return Optional.<String>empty();
         });
         if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
         List<Path> open = projectDirs();
+        if (session.isPresent()) {
+            return wanted.getFileName() + " is open in BotMaker's core: your file and run tools act on it"
+                    + (open.size() > 1 ? ", unless they name another by project." : ".");
+        }
         if (open.size() > 1 && shown().isEmpty()) {
             return wanted.getFileName() + " is open in BotMaker's core beside " + names(open.stream()
                     .filter(each -> !each.equals(wanted)).toList()) + ": name it by project in each file and run tool.";
@@ -1003,21 +1039,31 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     public String quitCore(boolean force) {
         CoreServer serving = server;
         if (serving == null) throw new IllegalArgumentException("This core runs inside Studio: quit Studio instead.");
-        return serving.quit(force);
+        return serving.quit(force, ServedTools.callingSession().orElse(null));
     }
 
-    /** Closes the project the call names, else the shown or only one ({@link #called}). */
+    /**
+     * Closes the project the call goes to ({@link #called}); unless {@code force}, not one another MCP session holds.
+     */
     @Override
-    public String closeProject(boolean keepRun) {
-        Optional<Path> named = ServedTools.calledOn();
+    public String closeProject(boolean keepRun, boolean force) {
+        // The opener's thread carries no call: the call's project and session cross by hand.
+        String session = ServedTools.callingSession().orElse(null);
+        Path dir = ServedTools.calledOn().orElseGet(() -> {
+            OpenProject called = called();
+            return called == null ? null : called.directory();
+        });
+        if (dir == null) throw new IllegalArgumentException("No project is open.");
         return inTurnAwaited(() -> {
-            // The opener's thread carries no call: the call's project crosses by hand.
-            OpenProject project = named.isPresent() ? opened.get(named.get()) : called();
-            if (named.isPresent() && project == null) {
-                throw new IllegalArgumentException(named.get().getFileName() + " is not open.");
+            OpenProject project = opened.get(dir);
+            if (project == null) throw new IllegalArgumentException(dir.getFileName() + " is not open.");
+            if (!force && sessions.heldByOthers(session).contains(dir)) {
+                throw new IllegalArgumentException("Another assistant session works on " + dir.getFileName()
+                        + ": close it there, or with force.");
             }
-            if (project == null) throw new IllegalArgumentException("No project is open.");
-            return closed(project, keepRun);
+            String words = closed(project, keepRun);
+            sessions.released(session, dir);
+            return words;
         });
     }
 

@@ -17,10 +17,9 @@ import java.util.List;
 import static com.botmaker.core.assist.McpTools.said;
 
 /**
- * The tools the core serves itself while no client with a screen serves its own (plan phase 11): the user's projects,
- * opening one, and its runs. A client's tool of the same name wins, so with Studio attached these are Studio's. And,
- * with or without a client, the core itself ({@link #lasting}) and {@code device} ({@link #device}), the emulators on
- * this computer (2026-11-10; served with Studio attached since 2026-11-11).
+ * The tools the core serves itself, with or without a client (plan 2026-11-30 core coexistence; a client's of the same
+ * name never replaces one): the user's projects, opening one, its runs, the core itself ({@link #lasting}) and
+ * {@code device} ({@link #device}), the emulators on this computer.
  */
 public final class CoreHome {
 
@@ -44,12 +43,12 @@ public final class CoreHome {
         String quitCore(boolean force);
 
         /**
-         * Closes the open project, which no client with a screen holds; with {@code keepRun}, a bot running now
-         * finishes first.
+         * Closes the open project, which no client with a screen holds, nor, unless {@code force}, another assistant
+         * session; with {@code keepRun}, a bot running now finishes first.
          *
          * @throws IllegalArgumentException with why it stays open
          */
-        String closeProject(boolean keepRun);
+        String closeProject(boolean keepRun, boolean force);
 
         /**
          * The open project's libraries resolved again and its plugins bound again, as after a client changed them.
@@ -62,12 +61,14 @@ public final class CoreHome {
     record Open(@Describe("the project's folder, absolute, as list_projects gives it") String path) {
     }
 
-    record Quit(@Describe(value = "true to quit with Studio attached, which then joins a fresh core", optional = true)
-                Boolean force) {
+    record Quit(@Describe(value = "true to quit with Studio attached, which then joins a fresh core, or while another "
+            + "assistant session works on a bot", optional = true) Boolean force) {
     }
 
     record Close(@Describe(value = "true to let a bot running now finish before the project closes", optional = true)
-                 Boolean keep_run) {
+                 Boolean keep_run,
+                 @Describe(value = "true to close a bot another assistant session works on", optional = true)
+                 Boolean force) {
     }
 
     private CoreHome() {
@@ -78,17 +79,16 @@ public final class CoreHome {
         List<AssistantTool<?>> tools = new ArrayList<>();
         tools.add(said("list_projects", "List the projects under ~/BotMakerProjects, newest first: each one's name "
                 + "and folder.", CoreHome::listProjects));
-        tools.add(said("open_project", "Open a project in BotMaker's core, with no Studio, beside any open already: "
-                + "the file and run tools then act on it, named by project while several are open. Studio, when it "
-                + "opens, shows the same project.", Open.class,
+        tools.add(said("open_project", "Open a project in BotMaker's core, beside any open already: your file and "
+                + "run tools then act on it, whatever Studio shows; project names another open one. show_project "
+                + "shows one in Studio's window.", Open.class,
                 call -> host.open(HomeTools.projectAt(call.path()))));
         tools.addAll(RunTools.headless(host, log));
         return tools.stream().map(tool -> McpTools.served(json, tool)).toList();
     }
 
     /**
-     * {@code device}, which no client serves: served with Studio attached too, and admitted by it as the core's own
-     * tools are, since it acts on an emulator (a client's tool of the same name still wins).
+     * {@code device}, admitted by the client with a screen as the core's own tools are, since it acts on an emulator.
      */
     public static List<SyncToolSpecification> device(McpJsonMapper json) {
         return List.of(McpTools.served(json, DeviceTools.tool()));
@@ -96,7 +96,7 @@ public final class CoreHome {
 
     /**
      * {@code core_status}, {@code quit_core}, {@code close_project} and {@code reload_plugins}, the core itself, and
-     * {@code operations}, what its bound plugins offer ({@link Operations}): served with Studio attached too.
+     * {@code operations}, what its bound plugins offer ({@link Operations}).
      */
     public static List<SyncToolSpecification> lasting(McpJsonMapper json, Host host) {
         List<AssistantTool<?>> tools = new ArrayList<>();
@@ -104,12 +104,14 @@ public final class CoreHome {
                 + "the open project, whether a bot runs, and the jars rebuilt since it started (then quit_core).",
                 host::coreStatus));
         tools.add(said("quit_core", "End BotMaker's core, so the next call starts a fresh one on the jars built now; "
-                + "refused while a bot runs, and while Studio is attached unless force.", Quit.class,
+                + "refused while a bot runs, and, unless force, while Studio is attached or another assistant "
+                + "session works on a bot.", Quit.class,
                 call -> host.quitCore(Boolean.TRUE.equals(call.force()))));
-        tools.add(said("close_project", "Close a project open in BotMaker's core (project names which while several "
-                + "are open); refused while Studio holds it, which closes it itself. keep_run lets a running bot "
-                + "finish first.", Close.class,
-                call -> host.closeProject(Boolean.TRUE.equals(call.keep_run()))));
+        tools.add(said("close_project", "Close a project open in BotMaker's core (yours, unless project names "
+                + "another); refused while Studio holds it, which closes it itself, and, unless force, while another "
+                + "assistant session works on it. keep_run lets a running bot finish first.", Close.class,
+                call -> host.closeProject(Boolean.TRUE.equals(call.keep_run()),
+                        Boolean.TRUE.equals(call.force()))));
         tools.add(said("reload_plugins", "Resolve the open project's libraries again and bind its plugins again, as "
                 + "after its pom changed (a local build in dev mode included).", host::reloadPlugins));
         tools.add(Operations.tool(host));

@@ -87,8 +87,9 @@ public final class HomeTools {
         return List.of(
                 said("list_projects", "List My bots as the bot list shows them, newest first: each one's name, "
                         + "whose, its version and its folder.", () -> listProjects(shell)),
-                said("open_project", "Open a project in the editor, or the Runner. The editor's tools join these "
-                                + "on this address once it is open; the Runner serves none, so these stay.",
+                said("show_project", "Show a project in Studio's window: the editor, or the Runner with run. Your "
+                                + "calls naming no project then follow Studio. The editor's tools join these on this "
+                                + "address once it is open; the Runner serves none, so these stay.",
                         OpenProject.class, call -> openProject(shell, call.path(), Boolean.TRUE.equals(call.run()))),
                 said("list_bots", "List the published bots create_project can start from.", shell::publishedBots),
                 said("create_project", "Create a project, blank or cloned from a published bot's release, and "

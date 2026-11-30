@@ -6,6 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.assist.LiveBot;
 import com.botmaker.core.assist.McpTools;
+import com.botmaker.core.assist.PluginTools;
 import com.botmaker.core.event.CoreEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -35,15 +36,23 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
- * The tools the core's MCP serves (plan phase 10d): its own, over the open project's files while a project is open,
- * each attached client's, registered over its channel ({@link Request.Tools}) and forwarded to it call by call
- * ({@link Reply.Call}), and last its home and run tools, which a client's of the same name shadow (phase 11). Studio's screen, runs and plugin windows are Studio's tools, so they come and go with Studio; the
- * bot's Java is the core's.
+ * The tools the core's MCP serves (plan phase 10d): its own over the open projects' files, its plugins', home and run
+ * tools, and each attached client's, registered over its channel ({@link Request.Tools}) and forwarded to it call by
+ * call ({@link Reply.Call}). A client's tool never takes a name the core serves (plan 2026-11-30 core coexistence),
+ * so a Studio attaching changes nothing an assistant already calls: it adds its screen, versions and window tools,
+ * which come and go with it.
  *
- * <p>A call of the core's own tool is first admitted by the client with a screen ({@link Request.Tools#admits}): a
- * question on screen or a plugin move in Studio holds it, as Studio's own tools are held there.
+ * <p>Two callers are kept apart. A call naming no project goes to the bot its MCP session works on
+ * ({@link McpSessions}); a client's tool acts on the client's bot, so it is refused to a session on another one
+ * ({@link #ANY_SESSION} excepted). A plugin's tool that needs a screen is answered by the client on the same bot.
+ *
+ * <p>A call of the core's own tool on the bot of the client with a screen is first admitted by that client
+ * ({@link Request.Tools#admits}): a question on screen or a plugin move in Studio holds it, as Studio's own tools are
+ * held there.
  */
 public final class ServedTools {
 
@@ -65,16 +74,36 @@ public final class ServedTools {
      * go and stop without opening it.
      */
     static final Set<String> ANY_BOT = Set.of("run_bot", "stop", "run_state", "read_trace");
-    /** The open project a call of a tool of {@link #ON_A_PROJECT} acts on, bound while it runs. */
+    /**
+     * A client's tools any session may call, whatever bot it works on: the client's window ({@code ui},
+     * {@code quit_studio}, {@code show_project}), and what acts on no open bot.
+     */
+    private static final Set<String> ANY_SESSION =
+            Set.of("ui", "quit_studio", "show_project", "list_bots", "create_project");
+    /** The open project a call of a tool acting on one runs on, bound while it runs. */
     private static final ScopedValue<Path> CALLED_ON = ScopedValue.newInstance();
+    /** The MCP session whose call runs on this thread. */
+    static final ScopedValue<String> SESSION = ScopedValue.newInstance();
 
     /** Which open project a call acts on. */
     interface Which {
         /**
-         * The open project {@code named} names, its folder name or its folder; with none named, the bot Studio shows,
-         * else the only one open. Refused with the words to answer; neither with none open.
+         * The open project {@code named} names, its folder name or its folder; with none named, the one
+         * {@code session} works on (refused if it closed), else the bot Studio shows, else the only one open. Refused
+         * with the words to answer; neither with none open.
          */
-        Resolved resolve(String named);
+        Resolved resolve(String named, String session);
+    }
+
+    /** What serves the tools: the MCP server. */
+    interface Surface {
+        /** Serves {@code tool}, in place of one of its name. */
+        void add(SyncToolSpecification tool);
+
+        void remove(String name);
+
+        /** The list changed. */
+        void changed();
     }
 
     /** An open project's folder, or why a call has none; neither with none open. */
@@ -98,28 +127,31 @@ public final class ServedTools {
     private final Map<Channel, Map<String, SyncToolSpecification>> theirs = new LinkedHashMap<>();
     /** The client the core's own tools ask first, the last one that said it admits. */
     private volatile Channel admitting;
-    private volatile Which projects = named -> Resolved.NONE_OPEN;
+    private volatile Which projects = (named, session) -> Resolved.NONE_OPEN;
     /** As {@link #projects}, a named bot that is not open found too: the tools of {@link #ANY_BOT}. */
-    private volatile Which bots = named -> Resolved.NONE_OPEN;
+    private volatile Which bots = (named, session) -> Resolved.NONE_OPEN;
+    /** The bot a client is on; empty on none. */
+    private volatile Function<Channel, Optional<Path>> on = channel -> Optional.empty();
+    private volatile McpSessions sessions = new McpSessions(Clock.systemUTC());
     /** The core's own tools over each open project's files, by its folder, in the order they opened. */
     private final Map<Path, List<SyncToolSpecification>> own = new LinkedHashMap<>();
-    /** The core's home and run tools, served after every client's, so a client's of the same name wins. */
+    /** The core's home and run tools. */
     private List<SyncToolSpecification> fallback = List.of();
-    /** Each open project's bound plugins' tools with no screen, served like {@link #fallback}, before it. */
+    /** Each open project's bound plugins' tools with no screen. */
     private final Map<Path, List<SyncToolSpecification>> plugins = new LinkedHashMap<>();
     /** The catalog's plugins' tools, bound with no project open. */
     private List<SyncToolSpecification> homePlugins = List.of();
     /** What each project tool is served as, by name: kept while its tool stays the same, so it stays served. */
     private final Map<String, SyncToolSpecification> routed = new LinkedHashMap<>();
-    /** The core's tools no client stands in for that act ({@link #held}), served with or without a client. */
+    /** The core's tools that act on something of this PC ({@link #held}). */
     private List<SyncToolSpecification> held = List.of();
-    /** The core's tools about itself, served with or without a client, after every other. */
+    /** The core's tools about itself. */
     private List<SyncToolSpecification> lasting = List.of();
     /** Every tool served now by name, so a change removes and adds exactly what changed. */
     private final Map<String, SyncToolSpecification> served = new LinkedHashMap<>();
     /** Every call of a served tool, told to the clients ({@link #watch}). */
     private final ToolCallLog log = new ToolCallLog(json, Clock.systemUTC());
-    private McpSyncServer mcp;
+    private Surface surface;
 
     /** A call sent to a client, answered by its {@link Request.Called}. */
     private record Pending(Channel channel, CompletableFuture<String> answer) {
@@ -134,47 +166,77 @@ public final class ServedTools {
     }
 
     /** Serves on {@code server} from now on what was registered before. */
-    synchronized void serveOn(McpSyncServer server) {
-        this.mcp = server;
+    void serveOn(McpSyncServer server) {
+        serveOn(new Surface() {
+            @Override
+            public void add(SyncToolSpecification tool) {
+                server.addTool(tool);
+            }
+
+            @Override
+            public void remove(String name) {
+                server.removeTool(name);
+            }
+
+            @Override
+            public void changed() {
+                server.notifyToolsListChanged();
+            }
+        });
+    }
+
+    synchronized void serveOn(Surface surface) {
+        this.surface = surface;
         refresh();
     }
 
-    /** Which open project each call acts on, from now on. */
-    void resolveBy(Which projects, Which bots) {
+    /** Which open project each call acts on, and the bot each client is on, from now on. */
+    void resolveBy(Which projects, Which bots, Function<Channel, Optional<Path>> on) {
         this.projects = projects;
         this.bots = bots;
+        this.on = on;
+    }
+
+    /** What each MCP session works on, from now on. */
+    void bySessions(McpSessions sessions) {
+        this.sessions = sessions;
     }
 
     /**
-     * The project the running call of a tool of {@link #ON_A_PROJECT} acts on, open, or for {@link #ANY_BOT} a bot's
-     * folder that may not be; empty outside one.
+     * The project the running call of a tool acting on one runs on, open, or for {@link #ANY_BOT} a bot's folder that
+     * may not be; empty outside one.
      */
     static Optional<Path> calledOn() {
         return CALLED_ON.isBound() ? Optional.of(CALLED_ON.get()) : Optional.empty();
     }
 
+    /** The MCP session whose call runs on this thread; empty for a call of no session. */
+    static Optional<String> callingSession() {
+        return SESSION.isBound() ? Optional.of(SESSION.get()) : Optional.empty();
+    }
+
     /** The core's own tools over {@code bot}, the files of the open project {@code dir}; a null {@code bot} drops them. */
     synchronized void own(Path dir, LiveBot bot) {
         if (bot == null) own.remove(dir);
-        else own.put(dir, McpTools.own(json, bot).stream().map(this::admitted).toList());
+        else own.put(dir, McpTools.own(json, bot));
         refresh();
     }
 
-    /** The core's own home and run tools ({@code CoreHome}), served after every client's. */
+    /** The core's own home and run tools ({@code CoreHome}). */
     synchronized void fallback(List<SyncToolSpecification> tools) {
         fallback = List.copyOf(tools);
         refresh();
     }
 
-    /** The core's tools about itself ({@code core_status}, {@code quit_core}), served whoever is attached. */
+    /** The core's tools about itself ({@code core_status}, {@code quit_core}). */
     synchronized void lasting(List<SyncToolSpecification> tools) {
         lasting = List.copyOf(tools);
         refresh();
     }
 
     /**
-     * The core's tools no client serves that act on something ({@code device}): served whoever is attached, before
-     * {@link #lasting}, and admitted by the client with a screen as the core's own are.
+     * The core's tools that act on something of this PC ({@code device}), admitted by the client with a screen as the
+     * core's own are.
      */
     synchronized void held(List<SyncToolSpecification> tools) {
         held = tools.stream().map(this::admitted).toList();
@@ -182,9 +244,9 @@ public final class ServedTools {
     }
 
     /**
-     * The open project {@code dir}'s bound plugins' tools the core serves with no screen ({@code PluginTools.headless}),
-     * while no client serves its own: Studio's copy of each, with its screen, wins once it attaches (2026-11-10). None
-     * drops them.
+     * The open project {@code dir}'s bound plugins' tools the core serves with no screen
+     * ({@code PluginTools.headless}); a call that needs a screen goes to a client on {@code dir} serving the same name.
+     * None drops them.
      */
     synchronized void plugins(Path dir, List<SyncToolSpecification> tools) {
         if (tools.isEmpty()) plugins.remove(dir);
@@ -218,7 +280,7 @@ public final class ServedTools {
                 SyncToolSpecification kept = before.get(tool.name());
                 specs.put(tool.name(), kept != null && kept.tool().equals(tool) ? kept
                         : SyncToolSpecification.builder().tool(tool)
-                        .callHandler((exchange, request) -> forward(channel, Reply.Call.Kind.RUN, request)).build());
+                        .callHandler((exchange, request) -> clients(channel, request)).build());
             }
             theirs.put(channel, specs);
             if (tools.admits()) admitting = channel;
@@ -245,19 +307,53 @@ public final class ServedTools {
                 .forEach(p -> p.answer().completeExceptionally(new IOException("the client went away")));
     }
 
-    /** The core's own {@code tool}, asking the client with a screen first, and adding what it says after the answer. */
+    /**
+     * A call of {@code channel}'s own tool: refused to a session working on another bot than the client is on, since
+     * the tool acts on the client's.
+     */
+    private CallToolResult clients(Channel channel, CallToolRequest request) {
+        String name = request.name();
+        String session = callingSession().orElse(null);
+        Optional<Path> mine = sessions.current(session);
+        if (!ANY_SESSION.contains(name) && mine.isPresent()) {
+            Optional<Path> its = on.apply(channel);
+            if (!mine.equals(its)) {
+                String own = String.valueOf(mine.get().getFileName());
+                return failed(its.map(dir -> "Studio's " + name + " acts on " + dir.getFileName()
+                                + ", but this session works on " + own + ": open_project " + dir.getFileName()
+                                + " first, or do it in Studio.")
+                        .orElse("Studio's " + name + " acts on the bot Studio shows, and it shows none; this session "
+                                + "works on " + own + ": show_project shows it there."));
+            }
+        }
+        CallToolResult answer = forward(channel, Reply.Call.Kind.RUN, request);
+        // Asked to show a bot, the session follows Studio again.
+        if (name.equals("show_project") && !Boolean.TRUE.equals(answer.isError())) sessions.follow(session);
+        return answer;
+    }
+
+    /** {@code tool}, each call {@link #admitted(CallToolRequest, Supplier) admitted}. */
     private SyncToolSpecification admitted(SyncToolSpecification tool) {
-        return SyncToolSpecification.builder().tool(tool.tool()).callHandler((exchange, request) -> {
-            Channel screen = admitting;
-            if (screen == null || !screen.isOpen()) return tool.callHandler().apply(exchange, request);
-            CallToolResult admitted = ask(screen, Reply.Call.Kind.ADMIT, request, ADMIT_TIMEOUT);
-            if (Boolean.TRUE.equals(admitted.isError())) return admitted;
-            CallToolResult answer = tool.callHandler().apply(exchange, request);
-            if (admitted.content() == null || admitted.content().isEmpty()) return answer;
-            List<McpSchema.Content> content = new ArrayList<>(answer.content() == null ? List.of() : answer.content());
-            content.addAll(admitted.content());
-            return CallToolResult.builder().content(content).isError(answer.isError()).meta(answer.meta()).build();
-        }).build();
+        return SyncToolSpecification.builder().tool(tool.tool()).callHandler((exchange, request) ->
+                admitted(request, () -> tool.callHandler().apply(exchange, request))).build();
+    }
+
+    /**
+     * What {@code call} of the core's answers {@code request}, asking the client with a screen first, and adding what it
+     * says after the answer; a call on another bot than that client's is not its to hold.
+     */
+    private CallToolResult admitted(CallToolRequest request, Supplier<CallToolResult> call) {
+        Channel screen = admitting;
+        if (screen == null || !screen.isOpen() || calledOn().isPresent() && !calledOn().equals(on.apply(screen))) {
+            return call.get();
+        }
+        CallToolResult admitted = ask(screen, Reply.Call.Kind.ADMIT, request, ADMIT_TIMEOUT);
+        if (Boolean.TRUE.equals(admitted.isError())) return admitted;
+        CallToolResult answer = call.get();
+        if (admitted.content() == null || admitted.content().isEmpty()) return answer;
+        List<McpSchema.Content> content = new ArrayList<>(answer.content() == null ? List.of() : answer.content());
+        content.addAll(admitted.content());
+        return CallToolResult.builder().content(content).isError(answer.isError()).meta(answer.meta()).build();
     }
 
     private CallToolResult forward(Channel channel, Reply.Call.Kind kind, CallToolRequest request) {
@@ -295,48 +391,54 @@ public final class ServedTools {
     }
 
     /**
-     * What is served made what is registered now; a name taken by an earlier tool keeps the first. The core's own are
-     * served with no client registered (plan phase 11, the MCP without Studio) or while a client with a screen admits
-     * them: a Studio that stopped serving stops them too. Only what changed is removed and added, so a call of a tool
-     * that stays never finds it gone. Under this.
+     * What is served made what is registered now. A tool of a name already served replaces it in place, and only then
+     * are the names gone removed, so a name served before and after is never absent. Under this.
      */
     private void refresh() {
-        if (mcp == null) return;
+        if (surface == null) return;
         Map<String, SyncToolSpecification> now = chosen();
         try {
-            for (Map.Entry<String, SyncToolSpecification> was : List.copyOf(served.entrySet())) {
-                if (now.get(was.getKey()) == was.getValue()) continue;
-                mcp.removeTool(was.getKey());
-                served.remove(was.getKey());
+            for (Map.Entry<String, SyncToolSpecification> tool : now.entrySet()) {
+                if (served.get(tool.getKey()) == tool.getValue()) continue;
+                surface.add(inItsSession(log.logged(tool.getValue())));
+                served.put(tool.getKey(), tool.getValue());
             }
-            for (SyncToolSpecification tool : now.values()) {
-                if (served.containsKey(tool.tool().name())) continue;
-                mcp.addTool(log.logged(tool));
-                served.put(tool.tool().name(), tool);
+            for (String name : List.copyOf(served.keySet())) {
+                if (now.containsKey(name)) continue;
+                surface.remove(name);
+                served.remove(name);
             }
-            mcp.notifyToolsListChanged();
+            surface.changed();
         } catch (RuntimeException e) {
             // A client that is not told lists the tools again on its next start.
             System.err.println("Warning: the core's tools could not be served anew: " + e.getMessage());
         }
     }
 
-    /** What {@link #refresh} serves, by name, in the order a name is first taken. */
+    /** {@code tool}, its calls run with {@link #SESSION} bound to the calling session. */
+    private static SyncToolSpecification inItsSession(SyncToolSpecification tool) {
+        return SyncToolSpecification.builder().tool(tool.tool()).callHandler((exchange, request) -> {
+            String session = exchange == null ? null : exchange.sessionId();
+            if (session == null) return tool.callHandler().apply(exchange, request);
+            return ScopedValue.where(SESSION, session).call(() -> tool.callHandler().apply(exchange, request));
+        }).build();
+    }
+
+    /**
+     * What {@link #refresh} serves, by name, in the order a name is first taken: the core's tools, then each client's
+     * for the names the core has none of.
+     */
     synchronized Map<String, SyncToolSpecification> chosen() {
         Map<String, SyncToolSpecification> now = new LinkedHashMap<>();
         Map<String, SyncToolSpecification> wasRouted = new LinkedHashMap<>(routed);
         routed.clear();
-        boolean ours = admitting != null || theirs.isEmpty();
-        if (ours) routedOver("own", own, wasRouted).forEach(now::putIfAbsent);
-        theirs.values().forEach(specs -> specs.forEach(now::putIfAbsent));
-        // The core's home and run tools stand in for a client's only while none is registered.
-        if (theirs.isEmpty()) {
-            routedOver("plugins", plugins, wasRouted).forEach(now::putIfAbsent);
-            homePlugins.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
-            fallback.forEach(tool -> now.putIfAbsent(tool.tool().name(), onAProject(tool, wasRouted)));
-        }
+        routedOver("own", own, wasRouted).forEach(now::putIfAbsent);
+        routedOver("plugins", plugins, wasRouted).forEach(now::putIfAbsent);
+        homePlugins.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
+        fallback.forEach(tool -> now.putIfAbsent(tool.tool().name(), onAProject(tool, wasRouted)));
         held.forEach(tool -> now.putIfAbsent(tool.tool().name(), tool));
         lasting.forEach(tool -> now.putIfAbsent(tool.tool().name(), onAProject(tool, wasRouted)));
+        theirs.values().forEach(specs -> specs.forEach(now::putIfAbsent));
         return now;
     }
 
@@ -363,11 +465,14 @@ public final class ServedTools {
         String name = tool.tool().name();
         if (!ON_A_PROJECT.contains(name)) return tool;
         return kept("core:" + name, withProject(tool.tool()), was, (exchange, request) -> {
-            Resolved on = (ANY_BOT.contains(name) ? bots : projects).resolve(named(request));
-            if (on.refused() != null) return failed(on.refused());
+            Resolved to = (ANY_BOT.contains(name) ? bots : projects)
+                    .resolve(named(request), callingSession().orElse(null));
+            if (to.refused() != null) return failed(to.refused());
             // None open: the tool says so in its own words.
-            if (on.dir() == null) return tool.callHandler().apply(exchange, without(request));
-            return ScopedValue.where(CALLED_ON, on.dir()).call(() -> tool.callHandler().apply(exchange, without(request)));
+            if (to.dir() == null) return tool.callHandler().apply(exchange, without(request));
+            CallToolRequest bare = without(request);
+            return ScopedValue.where(CALLED_ON, to.dir())
+                    .call(() -> admitted(bare, () -> tool.callHandler().apply(exchange, bare)));
         });
     }
 
@@ -380,19 +485,39 @@ public final class ServedTools {
         return spec;
     }
 
-    /** The tool of {@code request}'s name of the project it names, called without {@link #PROJECT}. */
+    /**
+     * The tool of {@code request}'s name of the project it goes to, called without {@link #PROJECT}. Needing a screen,
+     * it is answered by a client on that project serving the name, if one is.
+     */
     private CallToolResult routed(Map<Path, List<SyncToolSpecification>> by, McpSyncServerExchange exchange,
                                   CallToolRequest request) {
-        Resolved on = projects.resolve(named(request));
-        if (on.refused() != null) return failed(on.refused());
-        if (on.dir() == null) return failed("No project is open: open_project opens one.");
+        Resolved to = projects.resolve(named(request), callingSession().orElse(null));
+        if (to.refused() != null) return failed(to.refused());
+        if (to.dir() == null) return failed("No project is open: open_project opens one.");
         SyncToolSpecification tool;
         synchronized (this) {
-            tool = by.getOrDefault(on.dir(), List.of()).stream()
+            tool = by.getOrDefault(to.dir(), List.of()).stream()
                     .filter(each -> each.tool().name().equals(request.name())).findFirst().orElse(null);
         }
-        if (tool == null) return failed(on.dir().getFileName() + " has no tool " + request.name() + ".");
-        return tool.callHandler().apply(exchange, without(request));
+        if (tool == null) return failed(to.dir().getFileName() + " has no tool " + request.name() + ".");
+        SyncToolSpecification found = tool;
+        CallToolRequest bare = without(request);
+        return ScopedValue.where(CALLED_ON, to.dir())
+                .call(() -> admitted(bare, () -> screened(found.callHandler().apply(exchange, bare), bare, to.dir())));
+    }
+
+    /** {@code answer}, or, when it needs a screen, a client's on {@code dir} serving {@code request}'s tool, if one is. */
+    private CallToolResult screened(CallToolResult answer, CallToolRequest request, Path dir) {
+        if (answer.meta() == null || !Boolean.TRUE.equals(answer.meta().get(PluginTools.NEEDS_SCREEN))) return answer;
+        return screenOn(request.name(), dir)
+                .map(channel -> forward(channel, Reply.Call.Kind.RUN, request)).orElse(answer);
+    }
+
+    /** The client on {@code dir} that serves a tool {@code name}. */
+    private synchronized Optional<Channel> screenOn(String name, Path dir) {
+        return theirs.entrySet().stream()
+                .filter(each -> each.getValue().containsKey(name) && on.apply(each.getKey()).equals(Optional.of(dir)))
+                .map(Map.Entry::getKey).findFirst();
     }
 
     /** The project {@code request} names; null when it names none. */
@@ -419,8 +544,8 @@ public final class ServedTools {
             own.forEach((name, property) -> properties.put(String.valueOf(name), property));
         }
         properties.putIfAbsent(PROJECT, Map.of("type", "string", "description", "The open bot to act on, by its "
-                + "folder's name (as list_projects gives it); needed only while several are open and Studio shows "
-                + "none of them."));
+                + "folder's name (as list_projects gives it). Without it: the bot you opened last, else the one Studio "
+                + "shows, else the only one open."));
         schema.put("properties", properties);
         return McpSchema.Tool.builder().name(tool.name()).title(tool.title()).description(tool.description())
                 .inputSchema(schema).outputSchema(tool.outputSchema()).annotations(tool.annotations())

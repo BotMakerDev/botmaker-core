@@ -10,14 +10,20 @@ import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.claims.SeveralRuns;
 import com.botmaker.shared.tools.UserDirs;
+import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -25,7 +31,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -192,6 +200,148 @@ class SeveralProjectsTest {
             if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
             else System.setProperty(UserDirs.DATA_PROPERTY, before);
         }
+    }
+
+    /** An assistant's unnamed call stays on the bot it opened, whatever Studio shows since (plan 2026-11-30). */
+    @Test
+    void aSessionKeepsItsBotWhenStudioShowsAnother(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                Projects open = core.projects();
+                as("one", () -> open.open(a));
+                assertInstanceOf(EditResult.Accepted.class, studio.open(b));
+
+                assertEquals(b, open.shown().orElseThrow());
+                assertEquals(a, open.resolve(null, "one").dir());
+                assertEquals(b, open.resolve(null, "two").dir(), "a session that opened none follows Studio");
+            }
+        }
+    }
+
+    @Test
+    void aSessionWhoseBotClosedIsRefusedNotMoved(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                Projects open = core.projects();
+                as("one", () -> open.open(a));
+                assertInstanceOf(EditResult.Accepted.class, studio.open(b));
+
+                McpSchema.CallToolResult closed = closeAs("two", core, Map.of("project", "a", "force", true));
+                assertFalse(closed.isError(), text(closed));
+
+                assertEquals("a is not open (open: b): open_project opens it.", open.resolve(null, "one").refused());
+            }
+        }
+    }
+
+    @Test
+    void closeProjectRefusesAnothersBotUnlessForced(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            Projects open = core.projects();
+            as("one", () -> open.open(a));
+
+            McpSchema.CallToolResult refused = closeAs("two", core, Map.of("project", "a"));
+            assertTrue(refused.isError() && text(refused).contains("Another assistant session works on a"),
+                    text(refused));
+            assertEquals(List.of(a), open.projectDirs());
+
+            McpSchema.CallToolResult own = closeAs("one", core, Map.of());
+            assertEquals("a is closed.", text(own), "its own it closes");
+            assertEquals(List.of(), open.projectDirs());
+        }
+    }
+
+    @Test
+    void quitRefusesWhileAnotherSessionHoldsABot(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            Projects open = core.projects();
+            as("one", () -> open.open(a));
+
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            HttpResponse<Void> posted = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder(at.uri(CoreServer.QUIT))
+                            .header("Authorization", "Bearer " + at.token())
+                            .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
+            assertEquals(409, posted.statusCode(), "a newer launcher does not end it either");
+
+            ScopedValue.where(ServedTools.SESSION, "two").run(() -> {
+                IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                        () -> open.quitCore(false));
+                assertTrue(refused.getMessage().contains("An assistant session works on a"), refused.getMessage());
+            });
+            assertTrue(as("one", () -> open.quitCore(false)).contains("quits now"), "its holder may end it");
+            assertTrue(as("two", () -> open.quitCore(true)).contains("core"), "as may anyone with force");
+        }
+    }
+
+    /**
+     * Studio registers its tools on a channel that opens nothing, and opens the bot it shows on another: its tool acts
+     * on the shown bot, so a session on that bot may call it (plan 2026-11-30).
+     */
+    @Test
+    void aToolsChannelThatOpensNothingActsOnTheShownBot(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            CoreClient[] tools = new CoreClient[1];
+            tools[0] = CoreClient.connect(at, "1.0", event -> { },
+                    // Answered off the channel's reader, which reads the answer.
+                    call -> Thread.ofVirtual().start(() -> answer(tools[0], call)), () -> { });
+            try (CoreClient studioTools = tools[0];
+                 CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                Projects open = core.projects();
+                as("one", () -> open.open(a));
+                assertInstanceOf(EditResult.Accepted.class, studio.open(a));
+                assertInstanceOf(EditResult.Accepted.class, studioTools.tools(List.of(
+                        "{\"name\":\"versions\",\"description\":\"Versions.\",\"inputSchema\":{\"type\":\"object\"}}"),
+                        true));
+
+                McpSchema.CallToolResult same = callAs("one", core, "versions", Map.of());
+                assertEquals("answered by Studio", text(same));
+
+                assertInstanceOf(EditResult.Accepted.class, studio.open(b));
+                McpSchema.CallToolResult other = callAs("one", core, "versions", Map.of());
+                assertTrue(other.isError() && text(other).contains("acts on b"), text(other));
+            }
+        }
+    }
+
+    private static void answer(CoreClient client, Reply.Call call) {
+        try {
+            client.called(call.call(),
+                    "{\"content\":[{\"type\":\"text\",\"text\":\"answered by Studio\"}],\"isError\":false}");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static String as(String session, Supplier<String> call) {
+        return ScopedValue.where(ServedTools.SESSION, session).call(call::get);
+    }
+
+    private static McpSchema.CallToolResult closeAs(String session, CoreMain.Running core,
+                                                    Map<String, Object> arguments) {
+        return callAs(session, core, "close_project", arguments);
+    }
+
+    private static McpSchema.CallToolResult callAs(String session, CoreMain.Running core, String tool,
+                                                   Map<String, Object> arguments) {
+        return ScopedValue.where(ServedTools.SESSION, session).call(() -> core.projects().servedTools().chosen()
+                .get(tool).callHandler().apply(null, new McpSchema.CallToolRequest(tool, arguments)));
+    }
+
+    private static String text(McpSchema.CallToolResult result) {
+        return String.join("\n", result.content().stream().filter(McpSchema.TextContent.class::isInstance)
+                .map(content -> ((McpSchema.TextContent) content).text()).toList());
     }
 
     private static void awaitTrue(BooleanSupplier done, Supplier<String> why)

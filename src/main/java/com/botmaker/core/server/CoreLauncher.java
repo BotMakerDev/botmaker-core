@@ -312,8 +312,9 @@ public final class CoreLauncher {
 
     /** The sentence a client is refused with while a core of another version is in use, naming both. */
     static String inUse(String core, String client) {
-        return "BotMaker's core " + core + " is still in use by another window, and this one is " + client
-                + ". Close the other BotMaker windows, then try again.";
+        return "BotMaker's core " + core + " is still in use by another window or an assistant session, and this one "
+                + "is " + client + ". Close the other BotMaker windows and end the assistant's session, or end the core "
+                + "with `botmaker core quit --force`, then try again.";
     }
 
     private static File nullFile() {
