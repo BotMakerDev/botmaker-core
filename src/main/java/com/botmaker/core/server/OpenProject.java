@@ -90,6 +90,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -259,6 +260,8 @@ public final class OpenProject implements AutoCloseable {
     private boolean redrawHeld;
     private boolean redrawAsked;
     private volatile MavenService.Resolution resolution;
+    /** The {@code pom.xml} {@link #resolution} comes from. On the project's thread once it is open. */
+    private String resolvedPom;
 
     private OpenProject(ProjectConfig config, ProjectState state, ProjectLock lock, Libraries libraries,
                         PluginSet plugins, ProjectAnalyzer analyzer, MavenService.Resolution resolution) {
@@ -269,6 +272,7 @@ public final class OpenProject implements AutoCloseable {
         this.plugins = plugins;
         this.analyzer = analyzer;
         this.resolution = resolution;
+        this.resolvedPom = pomText();
         // Each thread asks this project's plugins for its whole life, whichever project another thread shows.
         this.owner = Executors.newSingleThreadExecutor(work -> {
             Thread thread = new Thread(() -> PluginHost.in(plugins, work), "core-project-" + config.projectName());
@@ -610,6 +614,34 @@ public final class OpenProject implements AutoCloseable {
         }
     }
 
+    /** The libraries resolved again, in turn, when {@code pom.xml} is not the one they come from; clients are told. */
+    void reloadIfPomChanged() {
+        try {
+            owner.execute(() -> {
+                if (Objects.equals(resolvedPom, pomText())) return;
+                try {
+                    readDiskAgain();
+                    if (reload() instanceof EditResult.Refused(String why)) {
+                        System.err.println("Couldn't resolve the changed pom: " + why);
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    System.err.println("Couldn't resolve the changed pom: " + e);
+                }
+            });
+        } catch (RejectedExecutionException closed) {
+            // Closing: the next open resolves it.
+        }
+    }
+
+    /** The text of the bot's {@code pom.xml}; null when it cannot be read. */
+    private String pomText() {
+        try {
+            return Files.readString(config.projectPath().resolve("pom.xml"));
+        } catch (IOException unreadable) {
+            return null;
+        }
+    }
+
     /** The open file's text came from disk: parsed for the next edit, and told, since no client's mirror has it for sure. */
     private void openFileRead() {
         ProjectFile active = state.getActiveFile();
@@ -849,6 +881,7 @@ public final class OpenProject implements AutoCloseable {
             return new EditResult.Refused(e.getMessage());
         }
         resolution = resolved;
+        resolvedPom = pomText();
         List<String> classpath = resolved.jars();
         state.setLevel(JavacRelease.level(config.projectPath()));
         state.setResolvedClasspath(classpath);

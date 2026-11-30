@@ -114,8 +114,10 @@ per user.
   beside the open file is told by name (`SourcesChanged`), never its text: a parameter's value stays off the channel.
 - Since phase 11 (2026-11-05) the MCP works with no client: `ServedTools` adds `CoreHome`'s tools (`list_projects`,
   `open_project`, the run tools over `Projects`' own `RunLog`), which no client's tool shadows. `Projects`
-  keeps a project open with no client while the MCP opened it or a kept run goes (`Request.Close(keepRun)`), and the
-  core stays up while one runs. `CoreLauncher` saves its start command as `core-command.json` for `botmaker mcp-bridge`.
+  keeps a project open with no client while the MCP opened it or a kept run goes (`Request.Close(keepRun)`), whatever
+  client opened it too and left since (2026-11-30): only `close_project` ends the MCP's hold, and the kept run's end
+  the keep. A client taking up a bot nobody is on resolves a changed `pom.xml` again
+  (`OpenProject.reloadIfPomChanged`). `Projects.shown` is empty once no client is on that bot. The core stays up while one runs. `CoreLauncher` saves its start command as `core-command.json` for `botmaker mcp-bridge`.
 - `read_trace`'s `from` (phase 12) is a cursor over `RunLog.since`: its first line `next= starts= ends= busy= skipped=`
   is read by `botmaker bot run` (the cli's `BotRun.HEAD`), so a change to that line changes both. The cli names its
   bot's folder as `project` on every call after its open, and ends its MCP session when it ends. Likewise

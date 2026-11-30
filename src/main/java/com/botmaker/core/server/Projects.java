@@ -598,15 +598,16 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         Opening opening = opened(dir);
         if (opening.refused().isPresent()) return new EditResult.Refused(opening.refused().get());
         OpenProject project = opening.project();
-        // A client takes over what the MCP opened, or a run kept past an earlier client: it closes once its clients
-        // leave, unless this one keeps a run too.
-        held.remove(project);
-        kept.remove(project);
+        // What the MCP opened, or a run kept past an earlier client, stays so with this client on it: its leaving
+        // closes neither (plan 2026-11-30 core coexistence).
         shown = project.directory();
         OpenProject was = attached.put(channel, project);
         // The bot this client was on stays open while another client is on it or its run is kept.
         if (was != null && was != project) closeIfLeft(was, channel);
+        boolean takenUp = !opening.fresh() && project.unattended();
         project.attach(channel);
+        // Kept open with nobody on it: its libraries may be of a pom since changed. This client hears the new ones.
+        if (takenUp) project.reloadIfPomChanged();
         // With a client on it: what the first passes say, that client is who must hear it.
         if (opening.fresh()) {
             try {
@@ -737,6 +738,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private void closeIfLeft(OpenProject project, Channel channel) {
         if (!project.detach(channel)) return;
         if (opened.get(project.directory()) == project) {
+            // No client is on it, so Studio shows it no more, though it may stay open.
+            if (project.directory().equals(shown)) shown = null;
             if (held.contains(project) || kept.contains(project) && project.running()) return;
             close(project);
             return;
@@ -823,10 +826,13 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                     case ENDED -> {
                         log.stopped();
                         inTurn(() -> {
-                            if (opened.get(project.directory()) == project && kept.contains(project)
-                                    && !held.contains(project) && project.unattended() && !project.running()) {
-                                close(project);
+                            if (opened.get(project.directory()) != project || !kept.contains(project)
+                                    || project.running()) {
+                                return;
                             }
+                            // The keep was for that run: a later one is closed with its client.
+                            if (project.unattended() && !held.contains(project)) close(project);
+                            else kept.remove(project);
                         });
                     }
                     case PAUSED -> {
@@ -865,8 +871,9 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         Optional<String> refused = inTurnAwaited(() -> {
             Opening opening = opened(wanted);
             if (opening.refused().isPresent()) return opening.refused();
+            // Held until the MCP closes it, whoever opened it first.
+            held.add(opening.project());
             if (opening.fresh()) {
-                held.add(opening.project());
                 try {
                     prepare(opening.project());
                 } catch (RuntimeException | LinkageError failed) {

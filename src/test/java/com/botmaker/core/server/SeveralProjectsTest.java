@@ -6,9 +6,13 @@ package com.botmaker.core.server;
 import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.services.MavenService;
+import com.botmaker.java.types.ProjectAnalyzer;
 import com.botmaker.shared.tools.UserDirs;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
@@ -27,6 +31,7 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -313,6 +318,161 @@ class SeveralProjectsTest {
                 assertTrue(other.isError() && text(other).contains("acts on b"), text(other));
             }
         }
+    }
+
+    /**
+     * A bot an assistant opened stays once Studio leaves it, whichever opened it first; Studio shows it no more (plan
+     * 2026-11-30).
+     */
+    @Test
+    void studioLeavingNeverClosesTheSessionsBot(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                Projects open = core.projects();
+                as("one", () -> open.open(a));
+                assertInstanceOf(EditResult.Accepted.class, studio.open(a));
+                assertInstanceOf(EditResult.Accepted.class, studio.leave());
+
+                assertEquals(List.of(a), open.projectDirs(), "opened by the session, then by Studio");
+                assertTrue(open.shown().isEmpty(), "no client is on it");
+
+                assertInstanceOf(EditResult.Accepted.class, studio.open(b));
+                as("one", () -> open.open(b));
+                assertInstanceOf(EditResult.Accepted.class, studio.leave());
+
+                assertEquals(List.of(a, b), open.projectDirs(), "opened by Studio, then by the session");
+                assertTrue(open.shown().isEmpty(), "no client is on it");
+            }
+        }
+    }
+
+    /** A run kept past its client goes on past a later one that keeps nothing (plan 2026-11-30). */
+    @Test
+    void aKeptRunOutlivesALaterClient(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Files.writeString(a.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(a.resolve("loop"), "");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient first = CoreClient.connect(at, "1.0", event -> { }, () -> { });
+                 CoreClient second = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                Projects open = core.projects();
+                assertInstanceOf(EditResult.Accepted.class, first.open(a));
+                assertInstanceOf(EditResult.Accepted.class, first.run());
+                OpenProject running = open.project(a).orElseThrow();
+                awaitTrue(running::running, () -> "a's bot never ran");
+                assertInstanceOf(EditResult.Accepted.class, first.leave(true));
+
+                assertInstanceOf(EditResult.Accepted.class, second.open(a));
+                assertInstanceOf(EditResult.Accepted.class, second.leave());
+
+                assertEquals(List.of(a), open.projectDirs(), "the kept run holds a");
+                assertTrue(running.running(), "its run goes on");
+
+                running.ask(new Request.Stop(0)).join();
+                awaitTrue(() -> open.projectDirs().isEmpty(), () -> "a closes once its run ended: "
+                        + open.projectDirs());
+            }
+        }
+    }
+
+    /** A keep is of the run going then: once that ended with a client on the bot, a later run holds nothing. */
+    @Test
+    void aKeptRunThatEndedKeepsNoLaterRun(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Files.writeString(a.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(a.resolve("loop"), "");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            List<CoreEvent> heard = new CopyOnWriteArrayList<>();
+            try (CoreClient first = CoreClient.connect(at, "1.0", event -> { }, () -> { });
+                 CoreClient second = CoreClient.connect(at, "1.0", heard::add, () -> { })) {
+                Projects open = core.projects();
+                assertInstanceOf(EditResult.Accepted.class, first.open(a));
+                assertInstanceOf(EditResult.Accepted.class, first.run());
+                OpenProject running = open.project(a).orElseThrow();
+                awaitTrue(running::running, () -> "a's bot never ran");
+                assertInstanceOf(EditResult.Accepted.class, first.leave(true));
+
+                assertInstanceOf(EditResult.Accepted.class, second.open(a));
+                running.ask(new Request.Stop(0)).join();
+                awaitTrue(() -> ended(heard), () -> "the kept run never ended: " + heard);
+                assertInstanceOf(EditResult.Accepted.class, second.run());
+                awaitTrue(running::running, () -> "a's second run never ran");
+                assertInstanceOf(EditResult.Accepted.class, second.leave());
+
+                assertEquals(List.of(), open.projectDirs(), "nothing keeps the second run");
+            }
+        }
+    }
+
+    /** The core keeps it open, so a client taking it up again must read what a fresh open would (a pull, a rollback). */
+    @Test
+    void aClientTakingUpAKeptBotResolvesAChangedPomAgain(@TempDir Path cache, @TempDir Path projects)
+            throws Exception {
+        Path a = bot(projects, "a");
+        AtomicInteger resolved = new AtomicInteger();
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, counting(resolved), () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            Projects open = core.projects();
+            as("one", () -> open.open(a));
+            openAndLeave(at, a);
+            openAndLeave(at, a);
+            assertEquals(1, resolved.get(), "an unchanged pom is not resolved again");
+
+            Files.writeString(a.resolve("pom.xml"), "<project/>");
+            openAndLeave(at, a);
+            awaitTrue(() -> resolved.get() == 2, () -> "resolved " + resolved.get() + " times");
+        }
+    }
+
+    private static void openAndLeave(CoreLauncher.Address at, Path bot) {
+        try (CoreClient client = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+            assertInstanceOf(EditResult.Accepted.class, client.open(bot));
+            assertInstanceOf(EditResult.Accepted.class, client.leave());
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** The test libraries, each resolve counted. */
+    private static OpenProject.Libraries counting(AtomicInteger resolved) {
+        OpenProject.Libraries test = CoreServerTest.TEST_LIBRARIES;
+        return new OpenProject.Libraries() {
+            @Override
+            public MavenService.Resolution resolve(ProjectConfig config, ProjectState state) throws IOException {
+                resolved.incrementAndGet();
+                return test.resolve(config, state);
+            }
+
+            @Override
+            public ProjectAnalyzer analyzer(List<String> classpath, ProjectState state) {
+                return test.analyzer(classpath, state);
+            }
+
+            @Override
+            public void bind(ProjectConfig config, List<String> classpath) {
+                test.bind(config, classpath);
+            }
+
+            @Override
+            public void unbind() {
+                test.unbind();
+            }
+
+            @Override
+            public void reindex(ProjectAnalyzer analyzer, List<String> classpath) {
+                test.reindex(analyzer, classpath);
+            }
+        };
+    }
+
+    private static boolean ended(List<CoreEvent> heard) {
+        return heard.stream().anyMatch(event -> event instanceof CoreEvent.RunState state
+                && state.phase() == CoreEvent.RunState.Phase.ENDED);
     }
 
     private static void answer(CoreClient client, Reply.Call call) {

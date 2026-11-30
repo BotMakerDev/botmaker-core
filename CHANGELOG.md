@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- A bot the MCP opened stays open when Studio, having opened it too, leaves it: only `close_project` or the core's end
+  closes it. Studio then shows it no more (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 2).
+- A run kept past its client goes on when a later client opens the bot and leaves it. The keep ends with that run.
+- A client opening a bot the core kept open with no client on it gets the libraries of the `pom.xml` now on disk: a
+  changed one is resolved again, so Studio reloading such a bot after a pull or a version restore binds the new plugins.
+
 ### Changed
 
 - **An assistant session keeps its own bot** (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 1): after
