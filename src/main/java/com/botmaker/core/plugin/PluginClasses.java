@@ -4,6 +4,7 @@
 package com.botmaker.core.plugin;
 
 import com.botmaker.core.plugin.PluginHost.LoadedJar;
+import com.botmaker.plugin.host.ClasspathSnapshot;
 import com.botmaker.plugin.host.LoadedPlugin;
 
 import java.net.URISyntaxException;
@@ -96,12 +97,15 @@ final class PluginClasses {
                 .toList();
     }
 
-    /** The classpath entry {@code type} was loaded from, absolute and normalised, or null for none. */
+    /**
+     * The classpath entry {@code type} was loaded from, absolute and normalised, or null for none; for a class loaded
+     * from a copy ({@link ClasspathSnapshot}), the entry it was copied from.
+     */
     private static Path jarOf(Class<?> type) {
         try {
             CodeSource source = type.getProtectionDomain().getCodeSource();
             return source == null || source.getLocation() == null ? null
-                    : Path.of(source.getLocation().toURI()).toAbsolutePath().normalize();
+                    : ClasspathSnapshot.origin(Path.of(source.getLocation().toURI()).toAbsolutePath().normalize());
         } catch (SecurityException | URISyntaxException | IllegalArgumentException
                  | FileSystemNotFoundException e) {
             return null;

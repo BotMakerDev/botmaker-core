@@ -12,6 +12,7 @@ import com.botmaker.plugin.api.run.ReportView;
 import com.botmaker.plugin.api.slot.SlotEditor;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.toolbar.ToolbarItem;
+import com.botmaker.plugin.host.ClasspathSnapshot;
 import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.plugin.host.PluginLoader;
@@ -28,7 +29,10 @@ import com.botmaker.core.plugin.PluginHost.OwnedTool;
 import com.botmaker.core.plugin.PluginHost.OwnedType;
 import com.botmaker.core.plugin.PluginHost.PluginBar;
 import com.botmaker.core.project.PluginFiles;
+import com.botmaker.shared.config.CacheDirs;
 
+import java.io.IOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -232,7 +236,7 @@ public final class PluginSet {
     private synchronized void bindAdmitted(StudioServices services, ReleasedPlugins.Split released,
                                            DuplicatePlugins.Split single, PluginGate.Admitted admitted) {
         opening = services;
-        PluginLoader.Loaded loaded = PluginLoader.openReporting(admitted.loadable());
+        PluginLoader.Loaded loaded = PluginLoader.openReporting(copies(admitted.loadable()));
         failures = concat(concat(concat(released.refused(), single.dropped()), admitted.refused()),
                 loaded.failures());
         PluginLoader opened = loaded.loader();
@@ -247,6 +251,23 @@ public final class PluginSet {
         // A bind with no project told nobody it opened, so nobody is owed its close.
         serving = services != null;
         if (owed.get() != null) PluginHost.openWindows().later(this::reopenOwed);
+    }
+
+    /**
+     * {@code classpath} as a loader opens it: a dev build's class folders and {@code -SNAPSHOT} jars copied
+     * ({@link ClasspathSnapshot}), so a rebuild leaves the bound plugins whole. Everything else here keeps the
+     * originals, which a reload watches and a bot is written with. As it is when they cannot be copied.
+     */
+    private static List<String> copies(List<String> classpath) {
+        try {
+            List<Path> entries = classpath.stream().filter(entry -> !entry.isBlank())
+                    .map(entry -> Path.of(entry).toAbsolutePath().normalize()).toList();
+            return ClasspathSnapshot.of(entries, CacheDirs.cacheRoot().resolve("plugin-cp")).stream()
+                    .map(Path::toString).toList();
+        } catch (IOException | InvalidPathException e) {
+            System.err.println("Plugins load from their build, not a copy of it: " + e.getMessage());
+            return classpath;
+        }
     }
 
     /**

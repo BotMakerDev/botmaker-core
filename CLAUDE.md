@@ -147,6 +147,12 @@ per user.
   question or plugin move holds them. `close_project`,
   `quit_core`, `/core/quit` and so a restart refuse without `force` while another live session holds a bot they would
   close; Studio opening or closing a bot moves no assistant's.
+- The core runs from a snapshot (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 3): both starters save the
+  command with the original paths and start it through `CoreProcess.snapshotted` (copies under `<dir>/core-cp`),
+  `CoreMain` holds them first (`CoreJars.hold`), and `PluginSet` opens a bind's class folders and `-SNAPSHOT` jars
+  from `<cache>/plugin-cp`. A path from a class's code source may be a copy's: `ClasspathSnapshot.origin` it before
+  showing, writing or comparing it (`PluginClasses.jarOf`). `PluginSet.admitted()` and `LoadedPlugin.jar()` are
+  originals, which a dev reload watches; `DevReloads`' trial and `StagedPlugin` open the originals and close them.
 - Plugins load in both processes since phase 10c (2026-11-05). The core alone resolves the pom and tells
   `LibrariesResolved`, and Studio binds its copy to it. Each copy's writes are `PluginWrite`s that the core makes on the
   project's thread (`Request.PluginWriting`, `Request.Batch`). Studio's copy forwards over the channel

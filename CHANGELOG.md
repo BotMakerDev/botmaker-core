@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The core runs from a private copy of its class folders and `-SNAPSHOT` jars, and opens a project's dev-build
+  plugins from one too (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 3): a `mvn install` under it no
+  longer fails it with `NoClassDefFoundError`, and `core_status` still names what was rebuilt.
 - A bot the MCP opened stays open when Studio, having opened it too, leaves it: only `close_project` or the core's end
   closes it. Studio then shows it no more (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 2).
 - A run kept past its client goes on when a later client opens the bot and leaves it. The keep ends with that run.

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.cli.mcp.CoreProcess;
 import com.botmaker.core.assist.McpConfig;
 import com.botmaker.core.assist.McpEndpoint;
 import com.botmaker.core.config.AppPaths;
@@ -126,7 +127,7 @@ public final class CoreLauncher {
             public void start(Path dir) throws IOException {
                 List<String> command = command(dir);
                 remember(dir, command);
-                ProcessBuilder builder = new ProcessBuilder(command);
+                ProcessBuilder builder = new ProcessBuilder(CoreProcess.snapshotted(command, dir));
                 builder.redirectErrorStream(true);
                 builder.redirectOutput(ProcessBuilder.Redirect.appendTo(dir.resolve("core.log").toFile()));
                 builder.redirectInput(ProcessBuilder.Redirect.from(nullFile()));

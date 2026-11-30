@@ -3,6 +3,8 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.plugin.host.ClasspathSnapshot;
+
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -15,20 +17,40 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * The core's own classpath as it was when the core started, to say which part a build replaced since (2026-11-10): a
- * dev {@code mvn install} rewrites a jar under a running core, which then fails on its first class not yet loaded
- * ({@code NoClassDefFoundError GitHubAuth} on opening a project). {@code core_status} names them; {@code quit_core}
- * restarts the core on the new ones.
+ * The core's own classpath as it was when the core started, to say which part a build replaced since (2026-11-10).
+ * {@code core_status} names them; {@code quit_core} restarts the core on the new ones. The core runs from a copy of
+ * what a build rewrites ({@link ClasspathSnapshot}, 2026-11-30), so it stays whole meanwhile: a dev
+ * {@code mvn install} under a core on the originals failed it on its first class not yet loaded
+ * ({@code NoClassDefFoundError GitHubAuth} on opening a project). What is stamped and compared is the originals.
  */
 final class CoreJars {
 
-    private static final Map<Path, Long> AT_START = stamps(classpath());
+    private static final Map<Path, Long> AT_START = started(classpath());
 
     private CoreJars() {}
 
     /** Takes the start's stamps now, if nothing took them yet. */
     static void remember() {
         // Loading the class took them.
+    }
+
+    /** Holds the copies this process runs from, so no later start deletes them while it lives. */
+    static void hold() {
+        try {
+            ClasspathSnapshot.hold(classpath());
+        } catch (IOException e) {
+            System.err.println("The copies this core runs from are not held: " + e.getMessage());
+        }
+    }
+
+    /**
+     * {@code running}'s stamps under the paths it was copied from: a copy keeps its original's times, so an original
+     * rebuilt since the copy differs, one rebuilt before this call too.
+     */
+    static Map<Path, Long> started(List<Path> running) {
+        Map<Path, Long> out = new LinkedHashMap<>();
+        stamps(running).forEach((path, stamp) -> out.put(ClasspathSnapshot.origin(path), stamp));
+        return out;
     }
 
     /** The jars and class folders changed since the core started, by file name. */

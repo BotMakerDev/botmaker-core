@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.plugin.host.ClasspathSnapshot;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -29,5 +30,21 @@ class CoreJarsTest {
         Files.setLastModifiedTime(one, FileTime.fromMillis(before.get(classes) + 60_000));
         assertEquals(List.of("botmaker-shared.jar", "classes"),
                 CoreJars.changed(before, CoreJars.stamps(List.of(jar, classes, kept))));
+    }
+
+    @Test
+    void aCoreRunningFromCopiesNamesTheOriginalRebuilt(@TempDir Path dir) throws Exception {
+        Path jar = Files.writeString(dir.resolve("botmaker-shared-1.0-SNAPSHOT.jar"), "a");
+        Path classes = Files.createDirectories(dir.resolve("classes"));
+        Files.writeString(classes.resolve("A.class"), "a");
+        List<Path> running = ClasspathSnapshot.of(List.of(jar, classes), dir.resolve("cp"));
+
+        Map<Path, Long> before = CoreJars.started(running);
+        assertEquals(List.of(), CoreJars.changed(before, CoreJars.stamps(List.copyOf(before.keySet()))),
+                "nothing was built since the copy");
+
+        Files.setLastModifiedTime(jar, FileTime.fromMillis(before.get(jar) + 60_000));
+        assertEquals(List.of("botmaker-shared-1.0-SNAPSHOT.jar"),
+                CoreJars.changed(before, CoreJars.stamps(List.copyOf(before.keySet()))));
     }
 }

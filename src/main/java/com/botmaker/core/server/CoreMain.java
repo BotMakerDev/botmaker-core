@@ -36,6 +36,8 @@ public final class CoreMain {
         for (int i = 0; i + 1 < args.length; i++) {
             if (DIR.equals(args[i])) dir = Path.of(args[++i]);
         }
+        // First, before another start may prune what this process loads from.
+        CoreJars.hold();
         CountDownLatch ended = new CountDownLatch(1);
         HostServices.serveSideRuns(new SideRunner(SideViews.ofThisCore()));
         HostServices.serveLiveRuns(RegistryHolds.ofThisPc());

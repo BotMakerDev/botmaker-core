@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.Supplier;
 import java.util.jar.JarEntry;
@@ -27,6 +28,7 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -66,6 +68,21 @@ class PluginHostInstancesTest {
         assertEquals(List.of("alpha"), PluginHost.in(first, () -> artifacts(PluginHost.plugins())));
         assertEquals(List.of("beta"), PluginHost.in(second, () -> artifacts(PluginHost.plugins())));
         assertTrue(PluginHost.plugins().isEmpty(), "the process's own set bound neither");
+    }
+
+    @Test
+    void a_rebuildable_jar_is_bound_from_a_copy_and_still_known_by_its_path() throws IOException {
+        Path jar = Files.move(pluginJar("alpha"), dir.resolve("alpha-1.0-SNAPSHOT.jar"));
+
+        first.bind(List.of(jar.toString()), null, false);
+
+        LoadedPlugin alpha = first.plugins().getFirst();
+        assertNotEquals(jar.toUri().toURL(),
+                alpha.plugin().getClass().getProtectionDomain().getCodeSource().getLocation(),
+                "loaded from a copy, so a rebuild leaves it whole");
+        assertEquals(jar, alpha.jar());
+        assertEquals(List.of(jar.toString()), first.admitted());
+        assertEquals(Optional.of(alpha), first.pluginOwning(alpha.plugin().getClass()));
     }
 
     @Test
