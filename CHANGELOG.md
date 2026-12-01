@@ -26,6 +26,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A value written into a set of classes names a class the holder hides in full (2026-12-01): `Account::login` written
+  into `Screens`, which has an `Account` screen, imported the SDK's `Account` and named the screen, so the bot no
+  longer compiled. `NestedClasses` writes it `com.botmaker.sdk.api.signin.Account::login` (`ShortNames.fittedTo`).
 - `ChainParams` (2026-12-01, plan `2026-12-01-source-writer.md` phase 6): a called bot's group copy drops a member whose
   body or initializer still names an import the copy removed (it kept the method and lost the import, so the caller
   stopped compiling), and each copy is written through `SourceWriter` (atomic, parsed, journaled) and each removal

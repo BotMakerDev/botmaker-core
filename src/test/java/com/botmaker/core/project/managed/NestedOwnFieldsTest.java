@@ -71,4 +71,19 @@ class NestedOwnFieldsTest {
                 JavaValue.parse("Screens.SHOP.buy.trim()").orElseThrow());
         assertTrue(set.contains("buy = buy.trim()"), set);
     }
+
+    /**
+     * A class the value imports under a name one of the holder's classes has is written in full (2026-12-01:
+     * GoogleSignOut's {@code Account} screen hid the SDK's {@code Account}, and {@code Account::login} named the screen).
+     */
+    @Test
+    void aNameAHoldersClassHidesIsWrittenInFull() {
+        String source = SCREENS.replace("class Shop", "class Account").replace("Shop SHOP = new Shop()",
+                "Account ACCOUNT = new Account()");
+        JavaValue value = JavaValue.parse("String.valueOf(Account::login)").orElseThrow();
+        String set = NestedClasses.fieldSet(source, "Screens", "HOME", "ore", new JavaValue(value.node(),
+                List.of("com.botmaker.sdk.api.signin.Account"), value.source()));
+        assertTrue(set.contains("ore = String.valueOf(com.botmaker.sdk.api.signin.Account::login)"), set);
+        assertFalse(set.contains("import com.botmaker.sdk.api.signin.Account;"), set);
+    }
 }

@@ -12,6 +12,7 @@ import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.java.grammar.JavaValue;
+import com.botmaker.java.grammar.ShortNames;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.core.project.params.JavaParameterSource;
@@ -339,6 +340,7 @@ public final class NestedClasses {
         AST ast = unit.getAST();
         if (!(ManagedSets.topLevel(unit, holderName) instanceof TypeDeclaration holder) || value == null) return source;
         if (memberClass(holder, className) != null || field(holder, constant) != null) return null;
+        value = ShortNames.fittedTo(value, unit);
         Set<String> imports = new LinkedHashSet<>();
         Optional<Type> extended = ValueTypes.node(ast, element, imports);
         Optional<Type> returned = ValueTypes.node(ast, setup.getGenericReturnType(), imports);
@@ -404,6 +406,7 @@ public final class NestedClasses {
         AST ast = unit.getAST();
         TypeDeclaration nested = classOf(ManagedSets.topLevel(unit, holderName), constant);
         if (nested == null || value == null) return source;
+        value = ShortNames.fittedTo(value, unit);
         Set<String> imports = new LinkedHashSet<>();
         Optional<Type> declared = ValueTypes.node(ast, type, imports);
         if (declared.isEmpty()) return source;
@@ -431,6 +434,7 @@ public final class NestedClasses {
         TypeDeclaration nested = classOf(ManagedSets.topLevel(unit, holderName), constant);
         FieldDeclaration field = nested == null ? null : field(nested, name);
         if (field == null || value == null) return source;
+        value = ShortNames.fittedTo(value, unit);
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.set(fragment(field, name), VariableDeclarationFragment.INITIALIZER_PROPERTY,
@@ -527,6 +531,7 @@ public final class NestedClasses {
                                    String constant, String setupName, JavaValue value) {
         ReturnStatement returns = singleReturn(classOf(holder, constant), setupName);
         if (returns == null || value == null) return null;
+        value = ShortNames.fittedTo(value, unit);
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.set(returns, ReturnStatement.EXPRESSION_PROPERTY, value.copyInto(ast), null);
