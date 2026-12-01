@@ -12,6 +12,8 @@ import com.botmaker.core.project.LockResolver.EditKind;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectFile;
 import com.botmaker.core.project.ProjectState;
+import com.botmaker.core.project.SourceWriter;
+import com.botmaker.core.project.SourceWriter.Check;
 import com.botmaker.core.project.vcs.BlockDiff;
 import com.botmaker.java.edit.EditContext;
 import com.botmaker.java.edit.handlers.EnumManipulationHandler;
@@ -123,13 +125,46 @@ final class MemberEdits {
         List<FileEdit> alsoChanged = others.stream()
                 .map(each -> new FileEdit(each.file(), each.oldSource(), each.newSource()))
                 .toList();
-        if (!gate.triggerUpdate(newCode, false, method, EditKind.SIGNATURE, alsoChanged)) return;
-        try {
-            commit(others);
-        } catch (IOException e) {
-            gate.status("The function changed, but one of the files calling it couldn't be saved: "
-                    + e.getMessage());
+        publish(newCode, method, others, alsoChanged);
+    }
+
+    /**
+     * The other files first, as one batch, then the open file's publish; a publish that refuses puts the
+     * others back, so the change is every file or none.
+     */
+    private boolean publish(String newCode, ASTNode target, List<CallMigrator.Rewritten> others,
+                            List<FileEdit> alsoChanged) {
+        SourceWriter.Result written = writeOthers(others);
+        if (!written.written()) {
+            gate.status("Nothing was changed: " + String.join("; ", written.failed()));
+            return false;
         }
+        if (!gate.triggerUpdate(newCode, false, target, EditKind.SIGNATURE, alsoChanged)) {
+            putBack(others);
+            return false;
+        }
+        for (CallMigrator.Rewritten each : others) {
+            state.getFile(each.file()).ifPresent(file -> {
+                file.setContent(each.newSource());
+                file.setAst(null);
+            });
+        }
+        return true;
+    }
+
+    /**
+     * Writes the rewritten files as one atomic, journaled batch. The snapshot is the caller's, taken before
+     * anything moved, so the batch takes none.
+     */
+    static SourceWriter.Result writeOthers(List<CallMigrator.Rewritten> others) {
+        return SourceWriter.of(null).write("", others.stream()
+                .map(each -> new SourceWriter.Change(each.file(), each.newSource())).toList(), Check.PARSE);
+    }
+
+    /** Puts the other files back as they were, after the open file's publish refused. */
+    static SourceWriter.Result putBack(List<CallMigrator.Rewritten> others) {
+        return SourceWriter.of(null).write("", others.stream()
+                .map(each -> new SourceWriter.Change(each.file(), each.oldSource())).toList(), Check.NONE);
     }
 
     /**
@@ -185,32 +220,9 @@ final class MemberEdits {
                 .map(each -> new FileEdit(each.file(), each.oldSource(), each.newSource()))
                 .toList();
         String newCode = plan.rewrites().getOrDefault(activePath, gate.getCurrentCode());
-        if (!gate.triggerUpdate(newCode, false, target, EditKind.SIGNATURE, alsoChanged)) return false;
-        try {
-            commit(others);
-        } catch (IOException e) {
-            gate.status("The change was made here, but " + e.getMessage() + " couldn't be saved.");
-            return false;
-        }
+        if (!publish(newCode, target, others, alsoChanged)) return false;
         gate.status(plan.summary() + ".");
         return true;
-    }
-
-    /**
-     * Writes the rewritten files to disk and updates the editor's copy of each.
-     *
-     * <p>The cached AST is dropped rather than re-parsed: {@code ProjectAnalyzer} re-parses a file whose AST is
-     * missing and skips one that has any, so leaving yesterday's tree in place would keep every suggestion in
-     * Studio reading the pre-migration signature.
-     */
-    private void commit(List<CallMigrator.Rewritten> files) throws IOException {
-        for (CallMigrator.Rewritten each : files) {
-            Files.writeString(each.file(), each.newSource());
-            state.getFile(each.file()).ifPresent(file -> {
-                file.setContent(each.newSource());
-                file.setAst(null);
-            });
-        }
     }
 
     /** A file the editor does not hold, as it is on disk — empty when unreadable, which the rewrite replaces. */
