@@ -14,6 +14,7 @@ import com.botmaker.core.project.managed.ManagedRepairs;
 import com.botmaker.core.project.managed.MisplacedParams;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.services.BotSources;
+import com.botmaker.plugin.api.source.ManagedMethod;
 import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedParam;
 import com.botmaker.plugin.api.source.ManagedValue;
@@ -142,11 +143,15 @@ final class HolderWrites {
         }
         // A plugin's parameter is kept as the plugin declares it (2026-10-11): one the holder lacks goes back in,
         // since the bot's main reads it by name, and a changed category, note or audience is written over the
-        // old one. A method value the holder lacks is not: the user may have deleted it, and create() writes it
-        // when a plugin window asks for it (2026-10-12).
+        // old one. A method value the holder lacks goes in too, with its first value (2026-12-01, the user's call:
+        // a value a newer plugin declares, such as the SDK's density, reaches a bot made before it, since a map
+        // cut without it can be cut at the wrong settings); one the bot already has is never touched, and one the
+        // user deleted comes back on the next bind.
         Map<PluginCoordinate, List<ManagedValue<?>>> params = new LinkedHashMap<>();
         byPlugin.forEach((plugin, declared) ->
-                params.put(plugin, declared.stream().filter(ManagedParam.class::isInstance).toList()));
+                params.put(plugin, declared.stream()
+                        .filter(value -> value instanceof ManagedParam<?> || value instanceof ManagedMethod<?>)
+                        .toList()));
         keep(ManagedHolders.valuesToKeep(config, writes.index(), params))
                 .forEach(file -> written.add(config.projectPath().relativize(file).toString()));
         // A parameter its plugin moved to another holder goes to that group, whole (2026-11-05), whether it

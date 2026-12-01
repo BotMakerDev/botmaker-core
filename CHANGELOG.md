@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- A bind writes a method value its holder lacks (2026-12-01, the user's call), as it already did a parameter: with its
+  first value, never over one the bot has. A value a newer plugin declares (the SDK's `density()`) reaches a bot made
+  before it on the next open or reload; one the author deleted comes back.
+
 ### Added
 
 - `project.SourceWriter` (2026-12-01, plan `2026-12-01-source-writer.md` phase 2): a batch of a bot's source files
