@@ -139,8 +139,19 @@ final class MemberEdits {
             gate.status("Nothing was changed: " + String.join("; ", written.failed()));
             return false;
         }
-        if (!gate.triggerUpdate(newCode, false, target, EditKind.SIGNATURE, alsoChanged)) {
+        boolean published;
+        try {
+            published = gate.triggerUpdate(newCode, false, target, EditKind.SIGNATURE, alsoChanged);
+        } catch (RuntimeException e) {
             putBack(others);
+            throw e;
+        }
+        if (!published) {
+            SourceWriter.Result back = putBack(others);
+            if (!back.written()) {
+                gate.status("The change was refused, and these files could not be put back: "
+                        + String.join("; ", back.failed()));
+            }
             return false;
         }
         for (CallMigrator.Rewritten each : others) {
