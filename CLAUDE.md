@@ -208,4 +208,13 @@ per user.
   `CoreEventJsonTest`, and a new subtype is registered in its `@JsonSubTypes`. A `CanvasEdit` is registered by `CoreJson`
   from its permitted classes, and its round trip is in `CanvasEditJsonTest`.
 - Write Java with JDT trees, never strings; no plugin vocabulary.
+- **A bot's `.java` reaches the disk through `project.SourceWriter` or the edit pipeline** (2026-12-01, plan
+  `2026-12-01-source-writer.md`, audit `docs/audits/2026-12-01-botmaker-core-audit.md` in the umbrella): a batch is
+  parsed first (`Check.PARSE`; `COMPILE` with an injected compiler for a writer that removes or rewrites code;
+  `NONE` only for the user's own half-typed text), written whole through a temp file, journaled (`FileJournal`),
+  one safety snapshot, and put back whole when one file fails. Never `Files.writeString` a bot's source by hand.
+  What stays outside, and why: the edit pipeline (`OpenProject`'s three saves, guarded by `EditSession`), project
+  creation (`ProjectCreator`), a plugin upgrade (`PluginUpgradeService`, its own rollback), `BotSources.write` (journals
+  itself), the generated `Bots.java`, a `params/` reset to its starting copy (backed up first) and the host's own
+  projects (`HostValues`).
 - `botmaker-studio-api` is a plain dependency here: the core is a host, like Studio.
