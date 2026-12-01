@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A refactor or signature change that rewrites other files (`MemberEdits`, 2026-12-01, plan `2026-12-01-source-writer.md`
+  phase 4) writes them as one atomic, journaled `SourceWriter` batch before the open file publishes, and puts them back
+  if the publish refuses; a file that fails to write no longer leaves the others half-changed.
 - `ProjectManager.deleteProject` and `restoreProject` refuse a name that is not one folder directly under the archive
   (2026-12-01, plan `2026-12-01-source-writer.md` phase 1): `../Live` no longer reaches a live project.
 - A bot without bot-api keeps its run log (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 6): the run's agent
