@@ -153,6 +153,14 @@ class SourceWriterTest {
     }
 
     @Test
+    void noneCheckWritesTheUsersHalfTypedText() throws IOException {
+        Path file = file("A.java", "class A {}");
+
+        assertTrue(writer().write("t", List.of(new Change(file, BROKEN)), Check.NONE).written());
+        assertEquals(BROKEN, Files.readString(file));
+    }
+
+    @Test
     void aNonJavaFileIsNotParsed() throws IOException {
         Path properties = file("x.properties", "a=1");
 

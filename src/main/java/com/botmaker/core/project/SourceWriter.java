@@ -40,6 +40,11 @@ public final class SourceWriter {
 
     /** How far a batch is judged before it is written. */
     public enum Check {
+        /**
+         * Nothing is judged: the text is the user's own, typed by hand and maybe half written, so a file that does
+         * not parse is still theirs to save. The batch is still journaled, atomic and put back whole.
+         */
+        NONE,
         /** Every Java file parses. */
         PARSE,
         /** Every Java file parses and the bot with the batch applied compiles. */
@@ -89,7 +94,7 @@ public final class SourceWriter {
         if (after.isEmpty()) return new Result(true, List.of());
 
         List<String> unparsed = new ArrayList<>();
-        after.forEach((file, text) -> {
+        if (check != Check.NONE) after.forEach((file, text) -> {
             if (!file.getFileName().toString().endsWith(".java")) return;
             IProblem problem = SourceParser.firstSyntaxError(SourceParser.parse(JavaLevel.LATEST, text));
             if (problem != null) unparsed.add(file.getFileName() + ": " + problem.getMessage());

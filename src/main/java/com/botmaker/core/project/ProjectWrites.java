@@ -3,12 +3,11 @@
 
 package com.botmaker.core.project;
 
-import com.botmaker.core.parser.refactor.ReviewMarker;
-
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * The few places the host puts a {@code .java} file into a user's project, with the snapshot they owe.
@@ -65,13 +64,11 @@ public final class ProjectWrites {
     }
 
     private static void write(ProjectConfig config, Path file, String source, String label) {
-        ReviewMarker.snapshot(config, label);
-        try {
-            FileJournal.heard(file, Files.isRegularFile(file) ? Files.readString(file) : null, false);
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, source);
-        } catch (IOException notWritten) {
-            throw new UncheckedIOException("could not write " + file, notWritten);
+        SourceWriter.Result result = SourceWriter.of(config)
+                .write(label, List.of(new SourceWriter.Change(file, source)), SourceWriter.Check.PARSE);
+        if (!result.written()) {
+            throw new UncheckedIOException("could not write " + file,
+                    new IOException(String.join("; ", result.failed())));
         }
     }
 }

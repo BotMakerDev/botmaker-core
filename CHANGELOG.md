@@ -11,7 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `project.SourceWriter` (2026-12-01, plan `2026-12-01-source-writer.md` phase 2): a batch of a bot's source files
   parsed in memory, optionally compiled, snapshotted once, journaled, written atomically and put back whole when one
-  write fails. Nothing uses it yet; the writers move onto it in phases 3 to 6.
+  write fails. `ProjectWrites` (a Java file that does not parse is refused) and `ProjectState.Snapshot.writeSources`
+  (one journaled, atomic batch, `Check.NONE`: the editor's text is the user's own) use it since phase 3; the other
+  writers move onto it in phases 4 to 6.
 
 ### Fixed
 

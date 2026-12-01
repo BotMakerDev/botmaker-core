@@ -96,13 +96,16 @@ public class ProjectState implements SourceSet {
          */
         public void writeSources() throws java.io.IOException {
             if (savedByCore) return; // Every change is on disk already, and may be newer than this snapshot.
+            List<SourceWriter.Change> changes = new java.util.ArrayList<>();
             for (SourceFile file : files) {
                 Path path = file.path();
                 if (path == null) continue;
                 if (FileRole.of(path) == FileRole.LIBRARY) continue;
-                java.nio.file.Files.createDirectories(path.getParent());
-                java.nio.file.Files.writeString(path, file.content());
+                changes.add(new SourceWriter.Change(path, file.content()));
             }
+            // The editor's text is the user's own, maybe half typed: judged by nothing, but one journaled, atomic batch.
+            SourceWriter.Result result = SourceWriter.of(null).write("", changes, SourceWriter.Check.NONE);
+            if (!result.written()) throw new java.io.IOException(String.join("; ", result.failed()));
         }
 
         /** Whether the disk still holds what {@link #writeSources} wrote. */
