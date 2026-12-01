@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `BotApiMigration` (2026-12-01, plan `2026-12-01-source-writer.md` phase 5) moves a bot's imports to botmaker-bot-api as
+  one `SourceWriter` batch: journaled, with a snapshot before it, every file or none, and a file that does not parse
+  already is left as it is instead of rewritten.
 - A refactor or signature change that rewrites other files (`MemberEdits`, 2026-12-01, plan `2026-12-01-source-writer.md`
   phase 4) writes them as one atomic, journaled `SourceWriter` batch before the open file publishes, and puts them back
   if the publish refuses; a file that fails to write no longer leaves the others half-changed.

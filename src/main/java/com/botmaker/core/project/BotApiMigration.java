@@ -96,19 +96,26 @@ public final class BotApiMigration {
                 System.err.println("Could not give this project's build file its GitHub coordinate: " + e.getMessage());
             }
         }
+        Map<Path, String> planned = new LinkedHashMap<>();
         for (Path root : List.of(project.resolve("src"), project.resolve(ParamsFitter.STARTING))) {
             for (Path file : javaFiles(root)) {
                 try {
                     String source = Files.readString(file);
+                    // A file that does not parse now is not this pass's to judge: it is left as it is.
+                    if (SourceParser.firstSyntaxError(SourceParser.parse(JavaLevel.LATEST, source)) != null) continue;
                     String updated = rewriteImports(source);
-                    if (updated.equals(source)) continue;
-                    Files.writeString(file, updated);
-                    rewritten.put(file, updated);
+                    if (!updated.equals(source)) planned.put(file, updated);
                 } catch (IOException | RuntimeException e) {
                     System.err.println("Could not move the imports of " + file.getFileName() + ": " + e.getMessage());
                 }
             }
         }
+        // One batch: every file moves or none does, so a bot never half-names the library it compiles against.
+        SourceWriter.Result written = SourceWriter.of(config).write("Before moving the imports to botmaker-bot-api",
+                planned.entrySet().stream().map(e -> new SourceWriter.Change(e.getKey(), e.getValue())).toList(),
+                SourceWriter.Check.PARSE);
+        if (written.written()) rewritten.putAll(planned);
+        else System.err.println("Could not move the imports to botmaker-bot-api: " + String.join("; ", written.failed()));
         if (!rewritten.isEmpty()) {
             report.add("Moved the imports of " + rewritten.size() + " file" + (rewritten.size() == 1 ? "" : "s")
                     + " to botmaker-bot-api, where @Param, Params, Pool, Pools, Claims and Secret now live.");

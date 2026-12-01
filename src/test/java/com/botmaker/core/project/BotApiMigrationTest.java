@@ -212,6 +212,54 @@ class BotApiMigrationTest {
                 .anyMatch(l -> l.artifactId().equals(HostBotApi.ARTIFACT_ID)), "bot-api is not a user library");
     }
 
+    @Test
+    void theMigrationIsJournaled(@TempDir Path root) throws IOException {
+        ProjectConfig config = ProjectConfig.forProject("Demo", root);
+        Path main = config.projectPath().resolve("src/main/java/demo/Demo.java");
+        write(main, MAIN);
+        FileJournal journal = new FileJournal();
+
+        journal.keeping(() -> BotApiMigration.run(config));
+
+        assertEquals(MAIN, journal.before().get(main.toAbsolutePath().normalize()));
+    }
+
+    @Test
+    void aFailedFileRestoresTheEarlierOnes(@TempDir Path root) throws IOException {
+        ProjectConfig config = ProjectConfig.forProject("Demo", root);
+        Path src = config.projectPath().resolve("src/main/java");
+        Path first = src.resolve("a/Demo.java");
+        Path locked = src.resolve("z/Demo.java");
+        write(first, MAIN);
+        write(locked, MAIN);
+        Path dir = locked.getParent();
+        assertTrue(dir.toFile().setWritable(false));
+        try {
+            BotApiMigration.Result result = BotApiMigration.run(config);
+
+            assertTrue(result.rewritten().isEmpty(), result.report().toString());
+            assertEquals(MAIN, Files.readString(first), "the earlier file is back as it was");
+            assertEquals(MAIN, Files.readString(locked));
+        } finally {
+            dir.toFile().setWritable(true);
+        }
+    }
+
+    @Test
+    void aFileThatDoesNotParseIsLeftAloneAndTheRestMigrate(@TempDir Path root) throws IOException {
+        ProjectConfig config = ProjectConfig.forProject("Demo", root);
+        Path src = config.projectPath().resolve("src/main/java/demo");
+        String broken = "import com.botmaker.sdk.api.params.Params;\nclass B { void f( {";
+        write(src.resolve("Demo.java"), MAIN);
+        write(src.resolve("B.java"), broken);
+
+        BotApiMigration.Result result = BotApiMigration.run(config);
+
+        assertEquals(1, result.rewritten().size(), result.report().toString());
+        assertEquals(broken, Files.readString(src.resolve("B.java")));
+        assertTrue(Files.readString(src.resolve("Demo.java")).contains("com.botmaker.bot.params.Params"));
+    }
+
     private static void write(Path file, String text) throws IOException {
         Files.createDirectories(file.getParent());
         Files.writeString(file, text);
