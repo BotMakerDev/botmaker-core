@@ -955,6 +955,7 @@ public final class JavaParameters {
      */
     public static Optional<String> addDuringRun(ProjectConfig config, ProjectState state, ParameterWrite write,
                                                 Function<ParameterWrite.ClassOf, Optional<JavaParameterEdits.ClassName>> classes,
+                                                Function<ParameterWrite.Rows, Optional<String>> records,
                                                 ValueGrammar grammar) {
         String group = write.group();
         String name = write.name();
@@ -968,12 +969,21 @@ public final class JavaParameters {
         if (classes(config, state).contains(group) && !ownClasses(config, state).contains(group)) {
             return Optional.of(group + " is a plugin's file; it takes no parameter of the author's.");
         }
+        // A list of a record of the bot's own (2026-12-01): List<Shapes.Visit>, starting empty.
+        Optional<String> record = write.start() instanceof ParameterWrite.Rows rows ? records.apply(rows)
+                : Optional.empty();
+        if (write.start() instanceof ParameterWrite.Rows rows && record.isEmpty()) {
+            return Optional.of("The bot has no record " + rows.record() + ", so " + name + " cannot hold its rows.");
+        }
         Type form = switch (write.start()) {
             case Integer ignored -> int.class;
             case Boolean ignored -> boolean.class;
+            case ParameterWrite.Rows ignored -> new ValueTypes.Parameterized(List.class,
+                    List.of(new ValueTypes.BotClass(record.orElseThrow(), List.of())));
             default -> String.class;
         };
-        Optional<JavaValue> start = grammar.spellData(form, write.start());
+        Optional<JavaValue> start = grammar.spellData(form, write.start() instanceof ParameterWrite.Rows
+                ? List.of() : write.start());
         if (start.isEmpty()) return Optional.of("The starting value of " + name + " cannot be written.");
         Optional<Path> file = groupFile(config, state, group, grammar);
         if (file.isEmpty() && !classes(config, state).contains(group)) file = createGroup(config, state, group);

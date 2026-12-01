@@ -19,6 +19,7 @@ import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.PackageDeclaration;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.SimpleType;
@@ -70,6 +71,29 @@ public final class NestedRecords {
                 }
             }
             return List.<PluginValues.RecordOf>of();
+        });
+    }
+
+    /**
+     * The qualified name of the record {@code record} of the set {@code id}, {@code com.mybot.Shapes.Visit}, as a
+     * parameter's type names it (2026-12-01); empty when no one class carries the id or it nests no such record.
+     */
+    public static Optional<String> qualifiedName(BotIndex index, String id, String record) {
+        if (id == null || id.isBlank() || record == null) return Optional.empty();
+        return index.read(units -> {
+            for (CompilationUnit unit : units.values()) {
+                for (Object each : unit.types()) {
+                    if (!(each instanceof AbstractTypeDeclaration type) || !ManagedSets.carries(type, id)) continue;
+                    if (records(type).stream().noneMatch(r -> r.getName().getIdentifier().equals(record))) {
+                        return Optional.<String>empty();
+                    }
+                    String holder = type.getName().getIdentifier();
+                    PackageDeclaration in = unit.getPackage();
+                    return Optional.of((in == null ? "" : in.getName().getFullyQualifiedName() + ".") + holder + "."
+                            + record);
+                }
+            }
+            return Optional.<String>empty();
         });
     }
 

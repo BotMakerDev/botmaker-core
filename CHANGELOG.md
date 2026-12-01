@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- A plugin's during-a-run parameter may hold rows (2026-12-01): `ParameterWrite.rows` writes
+  `List<Holder.Record>` of the bot's nested record, starting `List.of()`, in `params/` and `starting-params/`, refused
+  when the bot has no such record. `PluginWrite.AddRunParameter` carries it as `RowsOf(id, record)`.
 - `project.SourceWriter` (2026-12-01, plan `2026-12-01-source-writer.md` phase 2): a batch of a bot's source files
   parsed in memory, optionally compiled, snapshotted once, journaled, written atomically and put back whole when one
   write fails. `ProjectWrites` (a Java file that does not parse is refused) and `ProjectState.Snapshot.writeSources`

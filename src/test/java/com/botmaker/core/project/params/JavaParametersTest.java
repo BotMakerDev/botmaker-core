@@ -9,6 +9,7 @@ import com.botmaker.core.project.params.ParameterRow;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedClasses;
+import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.plugin.api.source.ParameterWrite.Mark;
@@ -302,6 +303,27 @@ class JavaParametersTest {
         assertFalse(Files.exists(startingOf(config, "bot", "RunChoices")));
     }
 
+    /** A plugin adds a list of a record of the bot's own, the rows a screen shows, starting empty (2026-12-01). */
+    @Test
+    void aPluginsRunParameterHoldsRowsOfTheBotsRecord(@TempDir Path root) throws IOException {
+        ProjectConfig config = project(root);
+        ManagedOpenSet.OfRecords shapes = ManagedValue.openSet(TestValue.Id.SHAPES).ofRecords()
+                .in(TestValue.Holder.VALUES).because("Mine.");
+        ParameterWrite visits = ParameterWrite.rows("Progress", "visits", shapes, "Visit");
+
+        assertTrue(JavaParameters.addDuringRun(config, null, visits, nothing -> Optional.empty(),
+                rows -> Optional.of("com.mybot.Shapes." + rows.record()), TestValues.GRAMMAR).isEmpty());
+        for (Path file : List.of(groupOf(config, "bot", "Progress"), startingOf(config, "bot", "Progress"))) {
+            String source = Files.readString(file);
+            assertTrue(source.contains("public List<Shapes.Visit> visits()") && source.contains("return List.of();")
+                    && source.contains("import com.mybot.Shapes;") && source.contains("import java.util.List;"),
+                    source);
+        }
+        assertTrue(JavaParameters.addDuringRun(config, null, ParameterWrite.rows("Progress", "trips", shapes, "Trip"),
+                nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR).orElseThrow()
+                .contains("no record Trip"), "a record the bot lacks");
+    }
+
     /** A plugin adds what a run keeps, with its own annotations on it, in both copies. */
     @Test
     void aPluginsRunParameterIsWrittenWithItsMarks(@TempDir Path root) throws IOException {
@@ -310,7 +332,7 @@ class JavaParametersTest {
                 .groupMarked(Mark.of(Deprecated.class))
                 .marked(Mark.of(SuppressWarnings.class).with("value", "gold"));
 
-        assertTrue(JavaParameters.addDuringRun(config, null, gold, nothing -> Optional.empty(), TestValues.GRAMMAR)
+        assertTrue(JavaParameters.addDuringRun(config, null, gold, nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR)
                 .isEmpty());
 
         for (Path file : List.of(groupOf(config, "bot", "Progress"), startingOf(config, "bot", "Progress"))) {
@@ -319,12 +341,12 @@ class JavaParametersTest {
             assertTrue(source.contains("changes = Param.Changes.DURING_RUN") && source.contains("public int gold()")
                     && source.contains("return 0;"), source);
         }
-        assertTrue(JavaParameters.addDuringRun(config, null, gold, nothing -> Optional.empty(), TestValues.GRAMMAR)
+        assertTrue(JavaParameters.addDuringRun(config, null, gold, nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR)
                 .orElseThrow().contains("already has"), "a name is taken once");
         assertEquals(1, Files.readString(groupOf(config, "bot", "Progress")).split("@Deprecated", -1).length - 1,
                 "a second parameter brings no second mark");
         assertTrue(JavaParameters.addDuringRun(config, null, ParameterWrite.of("Progress", "class", 0),
-                nothing -> Optional.empty(), TestValues.GRAMMAR).isPresent(), "not a Java name");
+                nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR).isPresent(), "not a Java name");
     }
 
     @Test
@@ -367,7 +389,7 @@ class JavaParametersTest {
         ParameterWrite unnamed = ParameterWrite.of("Progress", "gold", 0)
                 .marked(Mark.of(ReadOff.class).withClassOf("screen", set, PluginValues.Member.of("GONE")));
 
-        assertTrue(JavaParameters.addDuringRun(config, null, unnamed, nothing -> Optional.empty(), TestValues.GRAMMAR)
+        assertTrue(JavaParameters.addDuringRun(config, null, unnamed, nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR)
                 .isPresent(), "a class that cannot be named");
         assertEquals(params, Files.readString(file));
 
@@ -375,7 +397,7 @@ class JavaParametersTest {
                 "public int tries() { return 1; } public int gold() { return 0; }"));
         String startingBefore = Files.readString(starting);
         assertTrue(JavaParameters.addDuringRun(config, null, ParameterWrite.of("Progress", "gold", 0),
-                nothing -> Optional.empty(), TestValues.GRAMMAR).isPresent(), "a starting copy that cannot take it");
+                nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR).isPresent(), "a starting copy that cannot take it");
         assertEquals(params, Files.readString(file));
         assertEquals(startingBefore, Files.readString(starting));
     }

@@ -128,8 +128,10 @@ class RequestJsonTest {
                 new PluginWrite.CreateMethod("sdk:ACTIONS", "Mine", "com.mybot.Actions", "mine"),
                 new PluginWrite.CreateBooleanMethod("com.mybot.Checks", "hasOre"),
                 new PluginWrite.AppendCall("com.mybot.Walk#walk", "com.example.Steps", "tap", List.of(value)),
-                new PluginWrite.AddRunParameter("Mining", "ore", 3, List.of(mark), List.of()),
-                new PluginWrite.AddRunParameter("Mining", "fast", true, List.of(), List.of(mark)),
+                new PluginWrite.AddRunParameter("Mining", "ore", 3, null, List.of(mark), List.of()),
+                new PluginWrite.AddRunParameter("Mining", "fast", true, null, List.of(), List.of(mark)),
+                new PluginWrite.AddRunParameter("Progress", "visits", null,
+                        new PluginWrite.AddRunParameter.RowsOf("sdk:SHAPES", "Visit"), List.of(), List.of()),
                 new PluginWrite.ForgetRunParameter("Mining", "ore"),
                 new PluginWrite.ApplyPlan("Rename Ore", Map.of("/bots/a/Ore.java", "class Ore {}"),
                         Map.of("/bots/a/Old.java", "/bots/a/Ore.java")));

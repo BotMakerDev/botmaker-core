@@ -6,6 +6,7 @@ package com.botmaker.core.plugin;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.plugin.api.source.ManagedClasses;
+import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.plugin.api.source.PluginValues;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -118,8 +119,8 @@ public sealed interface PluginWrite {
     }
 
     /** A during-a-run parameter; {@code start} is a String, an int or a boolean, as a {@link ParameterWrite} takes. */
-    record AddRunParameter(String group, String name, Object start, List<Mark> marks, List<Mark> groupMarks)
-            implements PluginWrite {
+    record AddRunParameter(String group, String name, Object start, RowsOf rows, List<Mark> marks,
+                           List<Mark> groupMarks) implements PluginWrite {
 
         /** One annotation of a {@link ParameterWrite}, its members by the kind of value each holds. */
         public record Mark(String annotation, Map<String, String> texts, Map<String, Integer> numbers,
@@ -130,8 +131,17 @@ public sealed interface PluginWrite {
         public record ClassOf(String id, String constant) {
         }
 
+        /** A list of the record {@code record} of the set of records {@code id}, as {@link ParameterWrite.Rows}. */
+        public record RowsOf(String id, String record) {
+        }
+
         static AddRunParameter of(ParameterWrite write) {
-            return new AddRunParameter(write.group(), write.name(), write.start(), marks(write.marks()),
+            // A list of records crosses as its set and record, apart from start: JSON reads an Object back as a map.
+            if (write.start() instanceof ParameterWrite.Rows rows) {
+                return new AddRunParameter(write.group(), write.name(), null,
+                        new RowsOf(rows.records().id(), rows.record()), marks(write.marks()), marks(write.groupMarks()));
+            }
+            return new AddRunParameter(write.group(), write.name(), write.start(), null, marks(write.marks()),
                     marks(write.groupMarks()));
         }
 
@@ -162,7 +172,11 @@ public sealed interface PluginWrite {
          */
         ParameterWrite write(ClassLoader loader, Function<String, ManagedClasses<?>> sets)
                 throws ClassNotFoundException {
-            ParameterWrite write = switch (start) {
+            ParameterWrite write = rows != null ? ParameterWrite.rows(group, name, DeclaredValues.declared(rows.id())
+                    .filter(ManagedOpenSet.OfRecords.class::isInstance).map(ManagedOpenSet.OfRecords.class::cast)
+                    .orElseThrow(() -> new IllegalArgumentException("No plugin in this project declares " + rows.id()
+                            + " a set of records, so " + name + " cannot be written.")), rows.record())
+                    : switch (start) {
                 case String text -> ParameterWrite.of(group, name, text);
                 case Integer number -> ParameterWrite.of(group, name, number);
                 case Boolean flag -> ParameterWrite.of(group, name, flag);

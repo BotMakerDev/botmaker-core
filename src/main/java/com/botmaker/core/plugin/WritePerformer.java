@@ -166,6 +166,7 @@ final class WritePerformer {
                     yield Optional.of(e.getMessage());
                 }
                 yield writes.written(() -> JavaParameters.addDuringRun(config, state, parameter, this::classNamed,
+                        rows -> NestedRecords.qualifiedName(writes.index(), rows.records().id(), rows.record()),
                         PluginHost.grammar()));
             }
             case PluginWrite.ForgetRunParameter forget -> writes.written(() -> JavaParameters.forgetDuringRun(config,
