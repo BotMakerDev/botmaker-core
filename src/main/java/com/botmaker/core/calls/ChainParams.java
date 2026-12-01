@@ -6,6 +6,8 @@ package com.botmaker.core.calls;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.calls.CalledBots.Linked;
 import com.botmaker.core.calls.CalledBots.Source;
+import com.botmaker.core.project.FileJournal;
+import com.botmaker.core.project.SourceWriter;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.ParamsFitter;
@@ -14,8 +16,10 @@ import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.PluginState;
 import com.botmaker.plugin.api.meta.Migrate;
 import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Annotation;
+import org.eclipse.jdt.core.dom.BodyDeclaration;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ExpressionMethodReference;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
@@ -211,7 +215,7 @@ public final class ChainParams {
             }
             for (Path old : javaFiles(target)) {
                 if (wanted.containsKey(old.getFileName().toString())) continue;
-                Files.delete(old);
+                deleteHeard(old);
                 changed.add(project.relativize(old));
             }
             changed.addAll(writeIfDiffers(project, target.resolve(MARK), markOf(linked.bot(), mine, decided)));
@@ -272,16 +276,28 @@ public final class ChainParams {
         ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
         rewrite.set(unit.getPackage(), PackageDeclaration.NAME_PROPERTY, unit.getAST().newName(pkg), null);
         List<ImportDeclaration> imports = new ArrayList<>();
+        Set<String> gone = new HashSet<>();
         for (Object each : unit.imports()) {
             ImportDeclaration imp = (ImportDeclaration) each;
             String name = imp.getName().getFullyQualifiedName();
             if (crosses(name) || name.equals(MIGRATE)) imports.add(imp);
-            else rewrite.remove(imp, null);
+            else {
+                rewrite.remove(imp, null);
+                if (!imp.isOnDemand()) gone.add(name.substring(name.lastIndexOf('.') + 1));
+            }
+        }
+        // A member the copy keeps may still name, in a body or an initializer, what its import no longer brings.
+        for (Object each : group.bodyDeclarations()) {
+            if (!(each instanceof MethodDeclaration) && usesAny((BodyDeclaration) each, gone)) {
+                rewrite.remove((BodyDeclaration) each, null);
+            }
         }
         for (MethodDeclaration method : group.getMethods()) {
-            if (namesOnlyCrossing(method, imports)) continue;
-            // the bot's own rename rule, which carries the caller's value across its rename (spec §5.6)
-            if (ParamsFitter.renameTarget(method).isPresent() && returnCrosses(method, imports)) continue;
+            if (!usesAny(method.getBody(), gone)) {
+                if (namesOnlyCrossing(method, imports)) continue;
+                // the bot's own rename rule, which carries the caller's value across its rename (spec §5.6)
+                if (ParamsFitter.renameTarget(method).isPresent() && returnCrosses(method, imports)) continue;
+            }
             rewrite.remove(method, null);
             if (ParamsFitter.isParameter(method)) {
                 notes.add(new CopyNote(bot, group.getName().getIdentifier() + "." + method.getName().getIdentifier(),
@@ -289,6 +305,20 @@ public final class ChainParams {
             }
         }
         return Optional.of(AstRewriteHelper.applyRewrite(rewrite, source));
+    }
+
+    /** Whether {@code node} writes any of {@code names} as a simple name, which is how an imported type is used. */
+    private static boolean usesAny(ASTNode node, Set<String> names) {
+        if (node == null || names.isEmpty()) return false;
+        boolean[] found = {false};
+        node.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(SimpleName name) {
+                if (names.contains(name.getIdentifier())) found[0] = true;
+                return false;
+            }
+        });
+        return found[0];
     }
 
     /** Whether a qualified name is of a type a caller may set: the JDK's or bot-api's. */
@@ -611,13 +641,13 @@ public final class ChainParams {
             Path backup = pass.resolve(paramsRoot.relativize(file));
             Files.createDirectories(backup.getParent());
             Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
-            Files.delete(file);
+            deleteHeard(file);
             removed.add(project.relativize(file));
         }
         Path starting = project.resolve(ParamsFitter.STARTING).resolve(folder);
         try (Stream<Path> walk = Files.walk(starting)) {
             for (Path file : walk.filter(Files::isRegularFile).toList()) {
-                Files.delete(file);
+                deleteHeard(file);
                 removed.add(project.relativize(file));
             }
         }
@@ -637,10 +667,17 @@ public final class ChainParams {
         }
     }
 
+    /** Deletes {@code file} after telling the journal what it held, so a refused together puts it back. */
+    private static void deleteHeard(Path file) throws IOException {
+        FileJournal.heard(file, Files.readString(file), false);
+        Files.delete(file);
+    }
+
     private static List<Path> writeIfDiffers(Path project, Path file, String text) throws IOException {
         if (Files.isRegularFile(file) && Files.readString(file).equals(text)) return List.of();
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, text);
+        SourceWriter.Result written = SourceWriter.of(null)
+                .write("", List.of(new SourceWriter.Change(file, text)), SourceWriter.Check.PARSE);
+        if (!written.written()) throw new IOException(String.join("; ", written.failed()));
         return List.of(project.relativize(file));
     }
 

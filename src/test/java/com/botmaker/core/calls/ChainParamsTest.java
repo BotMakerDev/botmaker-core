@@ -135,6 +135,54 @@ class ChainParamsTest {
     }
 
     @Test
+    void aKeptMethodWhoseBodyUsesARemovedImportIsRemovedToo() throws IOException {
+        twoBots();
+        write(called, "starting-params/bot/Choosing.java", """
+                package com.b.params.bot;
+
+                import com.botmaker.bot.params.Param;
+                import com.botmaker.sdk.api.signin.Account;
+                import java.time.Duration;
+
+                @Param
+                public class Choosing {
+                    public Duration giveUpAfter() {
+                        return Duration.ofMinutes(Account.none().minutes());
+                    }
+
+                    public Duration wait() {
+                        return Duration.ofMinutes(2);
+                    }
+                }
+                """);
+        ChainParams.Fitted fitted = fit();
+        String copied = Files.readString(caller.resolve("starting-params/com_github_x/b/Choosing.java"));
+        assertFalse(copied.contains("Account"), copied);
+        assertFalse(copied.contains("giveUpAfter"), copied);
+        assertTrue(copied.contains("wait()"), copied);
+        assertEquals(List.of(new ChainParams.CopyNote(CalledBot.from("com.github.x:b"), "Choosing.giveUpAfter",
+                ChainParams.CANNOT_SET)), fitted.notes());
+    }
+
+    @Test
+    void theCopiesAreJournaled() throws IOException {
+        twoBots();
+        com.botmaker.core.project.FileJournal journal = new com.botmaker.core.project.FileJournal();
+
+        journal.keeping(() -> {
+            try {
+                return fit();
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+
+        Path copy = caller.resolve("starting-params/com_github_x/b/Choosing.java").toAbsolutePath().normalize();
+        assertTrue(journal.before().containsKey(copy), journal.before().keySet().toString());
+        assertEquals(null, journal.before().get(copy));
+    }
+
+    @Test
     void aSecretCrosses() throws IOException {
         twoBots();
         write(called, "starting-params/bot/Login.java", """

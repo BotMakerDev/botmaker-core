@@ -17,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `ChainParams` (2026-12-01, plan `2026-12-01-source-writer.md` phase 6): a called bot's group copy drops a member whose
+  body or initializer still names an import the copy removed (it kept the method and lost the import, so the caller
+  stopped compiling), and each copy is written through `SourceWriter` (atomic, parsed, journaled) and each removal
+  tells the `FileJournal`. Not done, a decision: no whole-bot `COMPILE` check here; the fit has no compiler, and the
+  pre-compile fit is followed by the compile itself.
 - `BotApiMigration` (2026-12-01, plan `2026-12-01-source-writer.md` phase 5) moves a bot's imports to botmaker-bot-api as
   one `SourceWriter` batch: journaled, with a snapshot before it, every file or none, and a file that does not parse
   already is left as it is instead of rewritten.
