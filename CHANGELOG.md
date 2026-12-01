@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `project.SourceWriter` (2026-12-01, plan `2026-12-01-source-writer.md` phase 2): a batch of a bot's source files
+  parsed in memory, optionally compiled, snapshotted once, journaled, written atomically and put back whole when one
+  write fails. Nothing uses it yet; the writers move onto it in phases 3 to 6.
+
 ### Fixed
 
 - `ProjectManager.deleteProject` and `restoreProject` refuse a name that is not one folder directly under the archive
