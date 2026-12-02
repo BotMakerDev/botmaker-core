@@ -5,6 +5,7 @@ package com.botmaker.core.assist;
 
 import com.botmaker.core.plugin.HomeServices;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.ToolCalls;
 import com.botmaker.plugin.api.StudioServices;
 import com.botmaker.plugin.api.assist.AgentContext;
@@ -88,23 +89,29 @@ public final class PluginTools {
         return out;
     }
 
-    /** The bound plugins' tools served by the core with no screen, each call given {@code services}' context. */
-    public static List<SyncToolSpecification> headless(McpJsonMapper json, Supplier<StudioServices> services) {
+    /**
+     * {@code set}'s plugins' tools served by the core with no screen, each looked up and called within {@code set}
+     * ({@link PluginHost#in}) and given {@code services}' context. Two open bots on one plugin serve one tool name each:
+     * looked up in the shown set, a call on one bot ran the other's copy (2026-12-02).
+     */
+    public static List<SyncToolSpecification> headless(McpJsonMapper json, Supplier<PluginSet> set,
+                                                       Supplier<StudioServices> services) {
         List<SyncToolSpecification> out = new ArrayList<>();
-        for (StudioDriver.PluginTool owned : named()) {
+        for (StudioDriver.PluginTool owned : PluginHost.in(set.get(), () -> named())) {
             String description = described(owned.tool().description(), owned.pluginName());
             out.add(McpTools.spec(json, owned.name(), description, McpTools.schemaOf(owned.tool().schema()),
                     meta(owned.pluginName()), request -> {
+                PluginSet bound = set.get();
                 // The tool bound now: a rebind closes the loader the served one came from.
-                Optional<StudioDriver.PluginTool> live = named(false).stream()
+                Optional<StudioDriver.PluginTool> live = PluginHost.in(bound, () -> named(false)).stream()
                         .filter(t -> t.name().equals(owned.name())).findFirst();
                 if (live.isEmpty()) {
                     return McpTools.result(owned.name() + " is no longer served: its plugin was removed. List the "
                             + "tools again.", true);
                 }
                 try {
-                    return answered(context -> ToolCalls.once(
-                            () -> live.get().tool().invoke(McpTools.arguments(request), context)), services.get());
+                    return PluginHost.in(bound, () -> answered(context -> ToolCalls.once(
+                            () -> live.get().tool().invoke(McpTools.arguments(request), context)), services.get()));
                 } catch (RuntimeException | LinkageError e) {
                     Optional<String> needsBot = needsBot(e);
                     if (needsBot.isPresent()) return McpTools.result(owned.name() + ": " + needsBot.get(), true);

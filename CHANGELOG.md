@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A plugin's tool acts on the bot it was called on** (2026-12-02). With two bots open on one plugin (GoogleSignIn and
+  GoogleSignOut on the SDK), the core looked each served tool up in the shown bot's plugins and ran it there, so
+  `which_screen` on one bot read the other's map. Each project's tools are now looked up and called within its own
+  plugins.
 - **An upgrade breaks only what the new jars lack** (2026-12-02, the user's report): a chain whose last call now
   answers another type (`Button…typesSecret(…)`, now a `TextField`) flagged its type and every member of it as gone,
   and finishing the upgrade seeded rules for each and set every `Button` field of GoogleSignIn to `null`. An error whose

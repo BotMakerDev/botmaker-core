@@ -3,7 +3,13 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.core.assist.PluginTools;
 import com.botmaker.core.project.ProjectConfig;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
+import io.modelcontextprotocol.spec.McpSchema;
 import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.host.LoadedPlugin;
@@ -20,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.Supplier;
@@ -203,6 +210,60 @@ class PluginHostInstancesTest {
     }
 
     /** A plugin of its own artifact, in a jar whose pom declares it. */
+    @Test
+    void a_projects_plugin_tool_is_its_own_sets_whichever_is_shown() throws IOException {
+        // Two bots on one SDK: the same tool name in both sets, each answering its own bot (2026-12-02, which_screen
+        // on GoogleSignIn read GoogleSignOut's map while GoogleSignOut's set was the shown one).
+        first.bind(List.of(toolJar("first").toString()), null, false);
+        second.bind(List.of(toolJar("second").toString()), null, false);
+        PluginHost.show(second);
+
+        McpJsonMapper json = new JacksonMcpJsonMapper(new ObjectMapper());
+        SyncToolSpecification who = PluginTools.headless(json, () -> first, () -> null).stream()
+                .filter(tool -> tool.tool().name().equals("dup_who")).findFirst().orElseThrow();
+        McpSchema.CallToolResult answer = who.callHandler()
+                .apply(null, McpSchema.CallToolRequest.builder().name("dup_who").arguments(Map.of("nothing", "-")).build());
+
+        assertEquals("first", ((McpSchema.TextContent) answer.content().getFirst()).text());
+    }
+
+    /** A plugin {@code test:dup} whose one tool, {@code who}, answers {@code answer}. */
+    private Path toolJar(String answer) throws IOException {
+        Path src = dir.resolve(answer + "-src/pdup/Plugin.java");
+        Files.createDirectories(src.getParent());
+        Files.writeString(src, "package pdup; import com.botmaker.plugin.api.*; import com.botmaker.plugin.api.assist.*;"
+                + " import java.util.List;"
+                + " public final class Plugin extends DeclaredPlugin {"
+                + " public Plugin() { super(StudioPlugin.declare().assistant(Tools.class)); }"
+                + " public record Who(String nothing) {}"
+                + " public static final class Tools implements AssistantHolder {"
+                + " public List<AssistantTool<?>> tools() { return List.of(AssistantTool.named(\"who\")"
+                + ".describedAs(\"Says whose\").takes(Who.class).handledBy(Tools::who)); }"
+                + " static AgentReply who(Who who, AgentContext context) { return AgentReply.text(\"" + answer + "\"); }"
+                + " } }");
+        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        assumeTrue(javac != null, "no javac in this JRE");
+        Path classes = Files.createDirectories(dir.resolve(answer + "-classes"));
+        assertEquals(0, javac.run(null, null, null, "-cp",
+                StudioPlugin.class.getProtectionDomain().getCodeSource().getLocation().getPath(),
+                "-d", classes.toString(), src.toString()), "the fixture compiles");
+        Path pom = classes.resolve("META-INF/maven/test/dup/pom.xml");
+        Files.createDirectories(pom.getParent());
+        Files.writeString(pom, "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><groupId>test</groupId>"
+                + "<artifactId>dup</artifactId><name>dup</name>"
+                + "<properties><botmaker.plugin>pdup.Plugin</botmaker.plugin></properties></project>");
+        Path jar = dir.resolve(answer + ".jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar));
+             Stream<Path> walk = Files.walk(classes)) {
+            for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                out.putNextEntry(new JarEntry(classes.relativize(file).toString().replace('\\', '/')));
+                out.write(Files.readAllBytes(file));
+                out.closeEntry();
+            }
+        }
+        return jar;
+    }
+
     private Path pluginJar(String artifact) throws IOException {
         String type = "p" + artifact + ".Plugin";
         Path src = dir.resolve(artifact + "-src/p" + artifact + "/Plugin.java");

@@ -726,7 +726,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     /** {@code project}'s bound plugins' tools, served by the core while no Studio serves them (2026-11-10). */
     private void servePlugins(OpenProject project) {
-        tools.plugins(project.directory(), PluginTools.headless(JSON, () -> PluginHost.in(project.plugins(),
+        tools.plugins(project.directory(), PluginTools.headless(JSON, project::plugins, () -> PluginHost.in(project.plugins(),
                 () -> HostServices.forProject(project.config(), UiPort.NONE))));
     }
 
@@ -804,7 +804,9 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 homeSaid = List.of("The catalog's plugins could not be bound: " + said(e));
                 return;
             }
-            tools.homePlugins(PluginTools.headless(JSON, HomeServices::new));
+            // The set the home's plugins were bound in, whichever is shown when a tool is called.
+            PluginSet bound = PluginHost.current();
+            tools.homePlugins(PluginTools.headless(JSON, () -> bound, HomeServices::new));
         }));
     }
 
