@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -105,6 +106,16 @@ class ParamLinksTest {
 
         assertEquals(List.of(called("account")), ParamLinks.candidates(caller, own("account"), PLUGINS));
         assertFalse(ParamLinks.candidates(caller, own("account"), PLUGINS).contains(new Ref(CALLED_FACTS, "login")));
+    }
+
+    /** The Parameters window asks for every own card at once: one read of the sources, the same answers. */
+    @Test
+    void candidatesOfSeveralAreEachOnesAlone() throws IOException {
+        ParamLinks.link(caller, own("other"), called("linked"), PLUGINS);
+
+        Map<Ref, List<Ref>> all = ParamLinks.candidates(caller, List.of(own("account"), own("seen")), PLUGINS);
+        assertEquals(Map.of(own("account"), ParamLinks.candidates(caller, own("account"), PLUGINS),
+                own("seen"), List.of()), all);
     }
 
     @Test

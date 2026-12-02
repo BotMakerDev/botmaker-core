@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `ParamLinks.candidates(project, Collection<Ref>, plugins)` (2026-12-03): what each of several of the bot's
+  parameters may be linked to, the sources read once; the Parameters window asks it on each reload.
 - **Linked parameters** (2026-12-02, spec `2026-11-30-linked-parameters-design.md`): `calls.ParamLinks` links a called
   bot's parameter to one of the caller's own in `calls/Links.java` (`Request.LinkParam`, `UnlinkParam`;
   `CoreClient.linkParam`, `unlinkParam`), refused with a sentence for another type, a parameter that changes during a

@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,10 +63,25 @@ public final class ParamLinks {
      * run writes; null knows none.
      */
     public static List<Ref> candidates(Path project, Ref mine, ClassLoader plugins) throws IOException {
+        return candidates(project, List.of(mine), plugins).get(mine);
+    }
+
+    /**
+     * {@link #candidates(Path, Ref, ClassLoader)} of each of {@code mine}, the sources read once (the Parameters
+     * window asks for every card of the bot's on each reload).
+     */
+    public static Map<Ref, List<Ref>> candidates(Path project, Collection<Ref> mine, ClassLoader plugins)
+            throws IOException {
         Map<Ref, Parameter> all = parameters(project, plugins);
+        Set<Ref> taken = read(project).stream().flatMap(entry -> entry.theirs().stream()).collect(Collectors.toSet());
+        Map<Ref, List<Ref>> out = new LinkedHashMap<>();
+        for (Ref each : mine) out.put(each, candidates(all, taken, each));
+        return out;
+    }
+
+    private static List<Ref> candidates(Map<Ref, Parameter> all, Set<Ref> taken, Ref mine) {
         Parameter own = all.get(mine);
         if (own == null || !own.own() || !own.linkable()) return List.of();
-        Set<Ref> taken = read(project).stream().flatMap(entry -> entry.theirs().stream()).collect(Collectors.toSet());
         return all.values().stream()
                 .filter(each -> !each.own() && each.linkable() && each.type().equals(own.type())
                         && !taken.contains(each.ref()))
