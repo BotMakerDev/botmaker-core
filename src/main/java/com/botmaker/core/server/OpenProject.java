@@ -866,7 +866,11 @@ public final class OpenProject implements AutoCloseable {
             return new EditResult.Refused(e.getMessage());
         }
         if (outcome instanceof CallLinks.Outcome.Refused(String why)) return new EditResult.Refused(why);
-        return reload();
+        EditResult reloaded = reload();
+        // The names of the bots it calls and their parameters' copies follow the pom now, not at the next run's
+        // compile: a block names a bot as soon as it is linked (2026-12-02).
+        if (reloaded instanceof EditResult.Accepted) fitParams();
+        return reloaded;
     }
 
     /**
