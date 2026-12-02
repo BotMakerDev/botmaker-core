@@ -78,7 +78,9 @@ public final class RegistryHolds implements LiveRuns {
             List<PluginPool<?>> pools = plugin.plugin().pools();
             if (pools == null) continue;
             for (PluginPool<?> pool : pools) {
-                if (pool.parameter().id().equals(id)) return Optional.of(plugin.coordinate().toString());
+                if (pool.parameter().filter(filled -> filled.id().equals(id)).isPresent()) {
+                    return Optional.of(plugin.coordinate().toString());
+                }
             }
         }
         return Optional.empty();

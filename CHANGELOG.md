@@ -306,6 +306,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin's pool for a type is read and deals nothing yet** (2026-11-30, spec
+  `2026-11-30-linked-parameters-design.md`): follows the contract's `PluginPool.parameter()` becoming an `Optional`.
+
 - **Each open project binds its own plugins** (2026-11-29, plan `2026-11-29-run-page-and-open-bots.md` phase 0a):
   `PluginHost`'s state is a `PluginSet` per bound project, so one process can keep several bots' plugins apart. Its
   statics answer for `PluginHost.current()`: the set `PluginHost.in` bound for the work in hand, else the one shown

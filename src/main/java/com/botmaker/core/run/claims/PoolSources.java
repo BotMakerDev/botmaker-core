@@ -120,10 +120,13 @@ public final class PoolSources {
         Map<String, Map<String, Object>> typed = new HashMap<>();
         for (Declared plugin : plugins) {
             for (PluginPool<?> pool : plugin.pools()) {
-                Optional<Target> method = bound.apply(pool.parameter().id());
+                // A pool for a type deals nothing yet (spec 2026-11-30-linked-parameters).
+                if (pool.parameter().isEmpty()) continue;
+                String parameter = pool.parameter().get().id();
+                Optional<Target> method = bound.apply(parameter);
                 if (method.isEmpty()) continue;
                 pools.add(plugin(plugin.coordinate(), method.get().method(), pool, grammar, services, typed));
-                targets.put(pool.parameter().id(), method.get());
+                targets.put(parameter, method.get());
             }
         }
         Read own = ofBot(bot, readings);
@@ -164,7 +167,7 @@ public final class PoolSources {
             };
             for (Declared plugin : plugins) {
                 for (PluginPool<?> pool : plugin.pools()) {
-                    if (!pool.parameter().id().equals(reason.pool())) continue;
+                    if (pool.parameter().filter(filled -> filled.id().equals(reason.pool())).isEmpty()) continue;
                     try {
                         for (PoolOffer offer : pool.offers(shortfall, services)) {
                             if (!titles.contains(offer.title())) titles.add(offer.title());
@@ -213,7 +216,7 @@ public final class PoolSources {
 
     private static <T> Dealer.Source plugin(String coordinate, String method, PluginPool<T> pool, ValueGrammar grammar,
                                             StudioServices services, Map<String, Map<String, Object>> typed) {
-        ManagedParam<T> parameter = pool.parameter();
+        ManagedParam<T> parameter = pool.parameter().orElseThrow();
         Map<String, T> values = new LinkedHashMap<>();
         List<T> candidates;
         try {
