@@ -7,6 +7,7 @@ import com.botmaker.core.TestSources;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.java.index.nav.Uses;
 import com.botmaker.java.index.BotIndex;
+import com.botmaker.plugin.host.PluginCoordinate;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
@@ -620,6 +622,34 @@ class MigrateEngineTest {
         Path before = Path.of(api.previous(project, List.of(jar.toString())).getFirst());
         assertTrue(before.startsWith(cache), before.toString());
         assertTrue(java.util.Arrays.equals(Files.readAllBytes(oldJar), Files.readAllBytes(before)));
+    }
+
+    /**
+     * A snapshot jar's copy keeps its sources jar beside it (2026-12-03), where {@link PluginRules} reads a plugin's
+     * {@code @Migrate} rules: without it, no rule of a {@code -SNAPSHOT} plugin was ever read. A copy kept before
+     * gets its sources at the next load.
+     */
+    @Test
+    void aSnapshotJarsCopyKeepsItsSourcesBesideIt() throws IOException {
+        Path cache = dir.resolve("api-cache-sources");
+        Path folder = Files.createDirectories(dir.resolve("m2-sources/lib/1.0-SNAPSHOT"));
+        Path jar = Files.copy(oldJar, folder.resolve("lib-1.0-SNAPSHOT.jar"));
+        Path project = dir.resolve("project-sources");
+        ApiCache api = new ApiCache(cache);
+        api.loaded(project, List.of(jar.toString()));
+        // Asked from a classpath not loaded yet, the one recorded is the copy.
+        List<String> upgraded = List.of(dir.resolve("upgraded.jar").toString());
+        Path copy = Path.of(api.previous(project, upgraded).getFirst());
+        assertTrue(copy.startsWith(cache), copy.toString());
+        PluginCoordinate lib = new PluginCoordinate("g", "lib");
+        assertTrue(PluginRules.sourcesJar(copy, lib).isEmpty(), "no sources installed, none kept");
+
+        Path sources = Files.writeString(folder.resolve("lib-1.0-SNAPSHOT-sources.jar"), "sources");
+        api.loaded(project, List.of(jar.toString()));
+        Path kept = copy.resolveSibling(copy.getFileName().toString().replace(".jar", "-sources.jar"));
+        assertEquals("sources", Files.readString(kept));
+        assertEquals(Optional.of(kept), PluginRules.sourcesJar(copy, lib));
+        assertTrue(Files.isRegularFile(sources), "the installed sources are left");
     }
 
     @Test

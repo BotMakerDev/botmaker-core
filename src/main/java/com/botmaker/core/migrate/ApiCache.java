@@ -83,7 +83,9 @@ public final class ApiCache {
                     record.setProperty(entry + ".current", kept(jar));
                     record.setProperty(entry + ".stamp", stamp);
                 }
-                kept.add(root.resolve(record.getProperty(entry + ".current") + ".jar").toString());
+                String current = record.getProperty(entry + ".current");
+                keepSources(jar, current);
+                kept.add(root.resolve(current + ".jar").toString());
             } catch (IOException | UncheckedIOException e) {
                 System.err.println("Could not keep a copy of " + jar.getFileName() + " for migrations: "
                         + e.getMessage());
@@ -171,6 +173,26 @@ public final class ApiCache {
             }
         } catch (IOException e) {
             System.err.println("Could not write the migration cache for " + project + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * {@code jar}'s sources jar, installed beside it, copied beside its copy {@code <sha>.jar} as
+     * {@code <sha>-sources.jar} when that has none (2026-12-03): {@link PluginRules} reads a plugin's {@code @Migrate}
+     * rules there, and found none for a {@code -SNAPSHOT} plugin before. One kept is never replaced: the copy's bytes
+     * never change, and the sources installed with them came first.
+     */
+    private void keepSources(Path jar, String sha) throws IOException {
+        String name = jar.getFileName().toString();
+        Path sources = jar.resolveSibling(name.substring(0, name.length() - ".jar".length()) + "-sources.jar");
+        Path copy = root.resolve(sha + "-sources.jar");
+        if (!Files.isRegularFile(sources) || Files.exists(copy)) return;
+        Path partial = Files.createTempFile(root, "sources", ".part");
+        try {
+            Files.copy(sources, partial, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(partial, copy, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(partial);
         }
     }
 
