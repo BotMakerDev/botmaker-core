@@ -7,10 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Linked parameters** (2026-12-02, spec `2026-11-30-linked-parameters-design.md`): `calls.ParamLinks` links a called
+  bot's parameter to one of the caller's own in `calls/Links.java` (`Request.LinkParam`, `UnlinkParam`;
+  `CoreClient.linkParam`, `unlinkParam`), refused with a sentence for another type, a parameter that changes during a
+  run or in a run-written group, or a called parameter already linked. Each fit drops a line whose parameter is gone,
+  said in the run output. At a call the linked parameter takes the caller's value: what its run was handed
+  (`run.claims.DealtValues`), else its `params/`, else `starting-params/`; a link joining two types ends the call
+  `Failed`.
+- A plugin parameter declared `followsCaller()` that both bots bind takes the caller's value at a call.
+- A type of a jar the caller resolves crosses into a called bot's copy (`ChainParams.crossing`), as `java.*` and
+  bot-api's do.
+
 ### Fixed
 
-- A called bot's parameter group annotated by a plugin (the SDK's `@Facts`) is copied into its caller without that
-  annotation, whose import the copy drops (2026-12-02): the copy did not compile, and each compile reset it.
+- A called bot's parameter group marked by a plugin's annotation whose import does not cross (the SDK's `@Facts`) is
+  not copied into its caller, each of its parameters noted *callers cannot set it* (2026-12-02): the copy did not
+  compile, and each compile reset it.
 
 ### Changed
 

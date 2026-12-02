@@ -11,6 +11,7 @@ import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.PluginWrite;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.trial.TrialAsk;
+import com.botmaker.java.edit.LinksFile;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
@@ -41,6 +42,8 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.DevReload.class, name = "devReload"),
         @JsonSubTypes.Type(value = Request.LinkBot.class, name = "linkBot"),
         @JsonSubTypes.Type(value = Request.UnlinkBot.class, name = "unlinkBot"),
+        @JsonSubTypes.Type(value = Request.LinkParam.class, name = "linkParam"),
+        @JsonSubTypes.Type(value = Request.UnlinkParam.class, name = "unlinkParam"),
         @JsonSubTypes.Type(value = Request.ApplyUpdate.class, name = "applyUpdate"),
         @JsonSubTypes.Type(value = Request.Compile.class, name = "compile"),
         @JsonSubTypes.Type(value = Request.Run.class, name = "run"),
@@ -299,6 +302,24 @@ public sealed interface Request {
     record UnlinkBot(long id, String bot) implements Request {
         public UnlinkBot {
             requireBot(bot);
+        }
+    }
+
+    /**
+     * Links the called bot's parameter {@code theirs} to the bot's own {@code mine} in {@code calls/Links.java}, as
+     * {@code ParamLinks.link} does (spec {@code 2026-11-30-linked-parameters-design.md}). Refused, nothing written, with
+     * why: another type, a parameter that changes during a run, one already linked.
+     */
+    record LinkParam(long id, LinksFile.Ref mine, LinksFile.Ref theirs) implements Request {
+        public LinkParam {
+            if (mine == null || theirs == null) throw new IllegalArgumentException("a link names both parameters");
+        }
+    }
+
+    /** Unlinks the called bot's parameter {@code theirs} from the bot's own {@code mine}; see {@link LinkParam}. */
+    record UnlinkParam(long id, LinksFile.Ref mine, LinksFile.Ref theirs) implements Request {
+        public UnlinkParam {
+            if (mine == null || theirs == null) throw new IllegalArgumentException("an unlink names both parameters");
         }
     }
 

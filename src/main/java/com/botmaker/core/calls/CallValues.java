@@ -9,11 +9,16 @@ import com.botmaker.core.run.SideRunner.CallBuild;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.Canonical;
+import com.botmaker.core.run.claims.PoolSources;
+import com.botmaker.core.project.managed.ManagedIds;
+import com.botmaker.java.edit.LinksFile;
+import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.parse.JavaLevel;
+import org.eclipse.jdt.core.dom.Annotation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
@@ -28,6 +33,7 @@ import java.lang.classfile.MethodModel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,10 +56,41 @@ final class CallValues {
 
     private CallValues() {}
 
+    /**
+     * The caller's run as a call sees it (spec {@code 2026-11-30-linked-parameters-design.md}): what it was handed
+     * ({@link DealtValues}), and each plugin parameter that follows its caller, bound in both bots.
+     */
+    record CallerRun(List<RunPlan.Pooled> dealt, List<BoundPair> following) {
+
+        static final CallerRun NONE = new CallerRun(List.of(), List.of());
+
+        CallerRun {
+            dealt = List.copyOf(dealt);
+            following = List.copyOf(following);
+        }
+    }
+
+    /** One plugin parameter that follows its caller: the caller's method {@code mine}, the called bot's {@code theirs}. */
+    record BoundPair(PoolSources.Target mine, PoolSources.Target theirs) {}
+
     /** What {@code caller} hands {@code bot}, built as {@code build}, with {@code set} what its run set. */
     static List<RunPlan.Pooled> pooled(JavaLevel level, Path caller, CalledBot bot, CallBuild build,
                                        List<CallAsk.Value> set) throws IOException {
+        return pooled(level, caller, bot, build, set, CallerRun.NONE);
+    }
+
+    /**
+     * What {@code caller} hands {@code bot}: for each of its parameters a linked one's value, else the caller's copy's,
+     * else its own starting value; a followed plugin parameter takes the caller's; then what the caller's run set. The
+     * caller's value of a link or a followed parameter is what its run was handed, else its {@code params/}, else its
+     * {@code starting-params/}.
+     *
+     * @throws IOException a file did not read, or a link joins two types, naming both parameters
+     */
+    static List<RunPlan.Pooled> pooled(JavaLevel level, Path caller, CalledBot bot, CallBuild build,
+                                       List<CallAsk.Value> set, CallerRun run) throws IOException {
         Map<String, String> values = new LinkedHashMap<>(inFiles(level, caller, bot));
+        linked(level, caller, bot, run.dealt(), values);
         for (CallAsk.Value value : set) {
             String key = value.group() + "#" + value.method();
             if (CallAsk.Type.fromId(value.type()) == CallAsk.Type.STARTING) values.remove(key);
@@ -70,7 +107,135 @@ final class CallValues {
                     () -> System.err.println("[BotMaker] " + bot + " has no parameter " + group + "." + method
                             + " any more: the caller's value is left out"));
         });
+        if (!run.following().isEmpty()) {
+            Map<String, String> mine = callerValues(level, caller, run.dealt());
+            for (BoundPair pair : run.following()) {
+                String value = mine.get(pair.mine().owner() + "#" + pair.mine().method());
+                if (value == null) continue;
+                out.removeIf(pooled -> pooled.owner().equals(pair.theirs().owner())
+                        && pooled.method().equals(pair.theirs().method()));
+                out.add(new RunPlan.Pooled(pair.theirs().owner(), pair.theirs().method(), pair.theirs().descriptor(),
+                        value, "", List.of()));
+            }
+        }
         return out;
+    }
+
+    /**
+     * Puts each link of {@code caller}'s {@code calls/Links.java} that names {@code bot}'s copy into {@code values},
+     * keyed {@code Group#method}, the caller's value of its own parameter. A line naming a parameter either bot no longer
+     * has is said and skipped; one whose value does not read leaves the called bot's starting value, said.
+     */
+    private static void linked(JavaLevel level, Path caller, CalledBot bot, List<RunPlan.Pooled> dealt,
+                               Map<String, String> values) throws IOException {
+        List<LinksFile.Entry> entries = ParamLinks.read(caller);
+        if (entries.isEmpty()) return;
+        ProjectConfig config = ProjectConfig.forDirectory(caller);
+        String copy = config.parametersPackage() + "."
+                + ChainParams.folderOf(bot).toString().replace('\\', '/').replace('/', '.');
+        Map<LinksFile.Ref, ParamLinks.Parameter> known = ParamLinks.parameters(caller,
+                CallValues.class.getClassLoader());
+        Map<String, String> mine = null;
+        for (LinksFile.Entry entry : entries) {
+            for (LinksFile.Ref theirs : entry.theirs()) {
+                int dot = theirs.owner().lastIndexOf('.');
+                if (dot < 0 || !theirs.owner().substring(0, dot).equals(copy)) continue;
+                String key = theirs.owner().substring(dot + 1) + "#" + theirs.method();
+                String line = name(entry.mine()) + " → " + name(theirs);
+                ParamLinks.Parameter from = known.get(entry.mine());
+                ParamLinks.Parameter to = known.get(theirs);
+                if (from == null || to == null) {
+                    System.err.println("[BotMaker] the link " + line + " names a parameter that is gone: skipped");
+                    continue;
+                }
+                if (!from.type().equals(to.type())) {
+                    throw new IOException(name(entry.mine()) + " is a " + from.type() + " but " + bot.artifactId()
+                            + "'s " + name(theirs) + " is a " + to.type() + ": unlink them or change one");
+                }
+                if (mine == null) mine = callerValues(level, caller, dealt);
+                String value = mine.get(entry.mine().owner() + "#" + entry.mine().method());
+                if (value == null) {
+                    System.err.println("[BotMaker] the link " + line + ": the caller's value does not read, so "
+                            + bot.artifactId() + " runs at its starting value");
+                    values.remove(key);
+                } else {
+                    values.put(key, value);
+                }
+            }
+        }
+    }
+
+    /**
+     * The caller's own value of each of its parameters, {@code pkg.Group#method}: its {@code starting-params/}, its
+     * {@code params/} over it, then what its run was {@code dealt}.
+     */
+    static Map<String, String> callerValues(JavaLevel level, Path caller, List<RunPlan.Pooled> dealt)
+            throws IOException {
+        ProjectConfig config = ProjectConfig.forDirectory(caller);
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Path root : List.of(caller.resolve(ParamsFitter.STARTING), config.parametersPackageDir())) {
+            if (!Files.isDirectory(root)) continue;
+            List<Path> files;
+            try (Stream<Path> each = Files.walk(root)) {
+                files = each.filter(path -> path.toString().endsWith(".java")).sorted().toList();
+            }
+            for (Path file : files) read(level, Files.readString(file), out, true, "the call");
+        }
+        for (RunPlan.Pooled value : dealt) out.put(value.owner() + "#" + value.method(), value.value());
+        return out;
+    }
+
+    /**
+     * Each plugin parameter of {@code followed} that both the caller and the called bot bind, by its id: the caller's
+     * method and the called bot's, found in {@code classes}. A parameter one of them lacks follows nothing.
+     */
+    static List<BoundPair> following(JavaLevel level, Path caller, Path called, Path classes,
+                                     Collection<ManagedValue<?>> followed) throws IOException {
+        if (followed.isEmpty()) return List.of();
+        Map<String, LinksFile.Ref> mine = marked(level, caller, followed);
+        Map<String, LinksFile.Ref> theirs = marked(level, called, followed);
+        List<BoundPair> out = new ArrayList<>();
+        mine.forEach((id, ref) -> {
+            LinksFile.Ref other = theirs.get(id);
+            if (other == null) return;
+            descriptor(classes, other.owner(), other.method()).ifPresent(descriptor -> out.add(new BoundPair(
+                    new PoolSources.Target(ref.owner(), ref.method(), descriptor, ""),
+                    new PoolSources.Target(other.owner(), other.method(), descriptor, ""))));
+        });
+        return out;
+    }
+
+    /** By id, the method of {@code project}'s groups that carries the mark of one of {@code known}. */
+    private static Map<String, LinksFile.Ref> marked(JavaLevel level, Path project,
+                                                     Collection<ManagedValue<?>> known) throws IOException {
+        ProjectConfig config = ProjectConfig.forDirectory(project);
+        Map<String, LinksFile.Ref> out = new LinkedHashMap<>();
+        for (Path root : List.of(project.resolve(ParamsFitter.STARTING), config.parametersPackageDir())) {
+            if (!Files.isDirectory(root)) continue;
+            List<Path> files;
+            try (Stream<Path> each = Files.walk(root)) {
+                files = each.filter(path -> path.toString().endsWith(".java")).sorted().toList();
+            }
+            for (Path file : files) {
+                CompilationUnit unit = SourceParser.parse(level, Files.readString(file));
+                if (SourceParser.hasSyntaxErrors(unit) || unit.getPackage() == null) continue;
+                String pack = unit.getPackage().getName().getFullyQualifiedName();
+                for (Object each : unit.types()) {
+                    if (!(each instanceof TypeDeclaration group) || BotAnnotation.PARAM.on(group) == null) continue;
+                    for (MethodDeclaration method : group.getMethods()) {
+                        Annotation mark = ManagedIds.on(method, known);
+                        if (mark == null) continue;
+                        out.putIfAbsent(ManagedIds.idOf(mark, known), new LinksFile.Ref(
+                                pack + "." + group.getName().getIdentifier(), method.getName().getIdentifier()));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String name(LinksFile.Ref ref) {
+        return ref.group() + "." + ref.method();
     }
 
     /** Each parameter of the caller's copy, {@code Group#method} to its value written one way. */

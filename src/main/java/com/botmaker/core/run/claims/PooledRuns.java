@@ -193,9 +193,13 @@ public final class PooledRuns {
             for (; next < held.size(); next++) {
                 Held one = held.get(next);
                 Process process;
+                List<RunPlan.Pooled> dealt = read.pooled(one.row());
+                // A call the run makes reads what it was dealt (linked parameters, 2026-11-30), from its first moment.
+                DealtValues.keep(one.runId(), dealt);
                 try {
-                    process = launcher.launch(one.runId(), read.pooled(one.row()));
+                    process = launcher.launch(one.runId(), dealt);
                 } catch (IOException | RuntimeException e) {
+                    DealtValues.forget(one.runId());
                     registry.release(one.runId());
                     failed.add("run " + (one.row().index() + 1) + " did not start: " + e.getMessage());
                     if (allOrNone) {
@@ -212,7 +216,10 @@ public final class PooledRuns {
                 }
                 // Given to the run's own process: freed when it ends, even when this core has gone.
                 registry.locked(locked -> locked.moveTo(one.runId(), process.toHandle()));
-                process.onExit().thenRun(() -> registry.release(one.runId()));
+                process.onExit().thenRun(() -> {
+                    registry.release(one.runId());
+                    DealtValues.forget(one.runId());
+                });
                 started.add(new Started(one.row().index(), one.runId(), process, one.row().picks(),
                         one.row().notes()));
             }

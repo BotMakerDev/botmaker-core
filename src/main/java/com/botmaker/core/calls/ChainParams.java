@@ -53,6 +53,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -153,10 +154,16 @@ public final class ChainParams {
     /**
      * Fits {@code project}'s copies of {@code chain}'s parameters: writes what differs, removes what no bot of the chain
      * gives any more. {@code paramsRoot} is the project's {@code params} package folder and {@code basePackage} its
-     * base package.
+     * base package. Only the JDK's and bot-api's types cross.
      */
     public static Fitted fit(JavaLevel level, Path project, Path paramsRoot, String basePackage, CalledBots.Chain chain)
             throws IOException {
+        return fit(level, project, paramsRoot, basePackage, chain, ChainParams::crosses);
+    }
+
+    /** {@link #fit(JavaLevel, Path, Path, String, CalledBots.Chain)} where the types {@code crosses} names cross. */
+    public static Fitted fit(JavaLevel level, Path project, Path paramsRoot, String basePackage, CalledBots.Chain chain,
+                             Predicate<String> crosses) throws IOException {
         Path startingRoot = project.resolve(ParamsFitter.STARTING);
         List<Path> changed = new ArrayList<>();
         List<CopyNote> notes = new ArrayList<>();
@@ -179,7 +186,7 @@ public final class ChainParams {
             Map<String, String> wanted = new TreeMap<>();
             List<CopyNote> mine = new ArrayList<>();
             groupsOf(linked.source()).forEach((name, source) ->
-                    copy(level, source, pkg, linked.bot(), mine).ifPresent(text -> wanted.put(name, text)));
+                    copy(level, source, pkg, linked.bot(), mine, crosses).ifPresent(text -> wanted.put(name, text)));
             Path target = startingRoot.resolve(folder);
             List<Decision> decided = new ArrayList<>();
             for (Decision decision : decisionsIn(target)) {
@@ -260,9 +267,15 @@ public final class ChainParams {
     /**
      * {@code source}, a group of {@code bot}'s, as the caller's copy: in {@code pkg}, without the imports and methods
      * that name a type a caller cannot set, each such parameter noted in {@code notes}. Empty for a file that is no
-     * {@code @Param} group or does not parse.
+     * {@code @Param} group or does not parse. Only the JDK's and bot-api's types cross.
      */
     static Optional<String> copy(JavaLevel level, String source, String pkg, CalledBot bot, List<CopyNote> notes) {
+        return copy(level, source, pkg, bot, notes, ChainParams::crosses);
+    }
+
+    /** {@link #copy(JavaLevel, String, String, CalledBot, List)} where the types {@code crosses} names cross. */
+    static Optional<String> copy(JavaLevel level, String source, String pkg, CalledBot bot, List<CopyNote> notes,
+                                 Predicate<String> crosses) {
         CompilationUnit unit = SourceParser.parse(level, source);
         if (SourceParser.hasSyntaxErrors(unit) || unit.getPackage() == null) return Optional.empty();
         TypeDeclaration group = null;
@@ -280,16 +293,22 @@ public final class ChainParams {
         for (Object each : unit.imports()) {
             ImportDeclaration imp = (ImportDeclaration) each;
             String name = imp.getName().getFullyQualifiedName();
-            if (crosses(name) || name.equals(MIGRATE)) imports.add(imp);
+            if (crosses.test(name) || name.equals(MIGRATE)) imports.add(imp);
             else {
                 rewrite.remove(imp, null);
                 if (!imp.isOnDemand()) gone.add(name.substring(name.lastIndexOf('.') + 1));
             }
         }
-        // A plugin's annotation on the group (the SDK's @Facts) is the called bot's own meaning: it goes with its import.
+        // A plugin's annotation on the group (the SDK's @Facts: values the run writes) makes it the called bot's own.
         for (Object each : group.modifiers()) {
             if (each instanceof Annotation annotation && usesAny(annotation.getTypeName(), gone)) {
-                rewrite.remove(annotation, null);
+                for (MethodDeclaration method : group.getMethods()) {
+                    if (ParamsFitter.isParameter(method)) {
+                        notes.add(new CopyNote(bot, group.getName().getIdentifier() + "."
+                                + method.getName().getIdentifier(), CANNOT_SET));
+                    }
+                }
+                return Optional.empty();
             }
         }
         // A member the copy keeps may still name, in a body or an initializer, what its import no longer brings.
@@ -300,9 +319,9 @@ public final class ChainParams {
         }
         for (MethodDeclaration method : group.getMethods()) {
             if (!usesAny(method.getBody(), gone)) {
-                if (namesOnlyCrossing(method, imports)) continue;
+                if (namesOnlyCrossing(method, imports, crosses)) continue;
                 // the bot's own rename rule, which carries the caller's value across its rename (spec §5.6)
-                if (ParamsFitter.renameTarget(method).isPresent() && returnCrosses(method, imports)) continue;
+                if (ParamsFitter.renameTarget(method).isPresent() && returnCrosses(method, imports, crosses)) continue;
             }
             rewrite.remove(method, null);
             if (ParamsFitter.isParameter(method)) {
@@ -327,16 +346,38 @@ public final class ChainParams {
         return found[0];
     }
 
-    /** Whether a qualified name is of a type a caller may set: the JDK's or bot-api's. */
+    /** Whether a qualified name is of a type every caller may set: the JDK's or bot-api's. */
     private static boolean crosses(String qualified) {
         return qualified.startsWith("java.") || qualified.startsWith("com.botmaker.bot.");
     }
 
+    /**
+     * The types a caller whose resolved classpath is {@code jars} may set (spec 2026-11-30, *Types that cross a call*):
+     * the JDK's, bot-api's, and every class one of those jars holds, a nested one by its dotted name. A jar that does
+     * not read adds nothing.
+     */
+    public static Predicate<String> crossing(List<String> jars) {
+        Set<String> classes = new HashSet<>();
+        for (String jar : jars) {
+            if (!jar.endsWith(".jar")) continue;
+            try (ZipFile zip = new ZipFile(jar)) {
+                zip.stream().map(ZipEntry::getName)
+                        .filter(name -> name.endsWith(".class") && !name.startsWith("META-INF/"))
+                        .forEach(name -> classes.add(name.substring(0, name.length() - ".class".length())
+                                .replace('/', '.').replace('$', '.')));
+            } catch (IOException e) {
+                // a jar that does not read lends no type
+            }
+        }
+        return qualified -> crosses(qualified) || classes.contains(qualified);
+    }
+
     /** Whether every type {@code method}'s return type names crosses, by {@code imports}. */
-    private static boolean returnCrosses(MethodDeclaration method, List<ImportDeclaration> imports) {
+    private static boolean returnCrosses(MethodDeclaration method, List<ImportDeclaration> imports,
+                                         Predicate<String> crosses) {
         List<Name> names = new ArrayList<>();
         method.getReturnType2().accept(typeNames(names));
-        return names.stream().allMatch(name -> resolvesCrossing(name.getFullyQualifiedName(), imports));
+        return names.stream().allMatch(name -> resolvesCrossing(name.getFullyQualifiedName(), imports, crosses));
     }
 
     private static ASTVisitor typeNames(List<Name> names) {
@@ -356,7 +397,8 @@ public final class ChainParams {
     }
 
     /** Whether every type {@code method}'s signature and annotations name crosses, by {@code imports}. */
-    private static boolean namesOnlyCrossing(MethodDeclaration method, List<ImportDeclaration> imports) {
+    private static boolean namesOnlyCrossing(MethodDeclaration method, List<ImportDeclaration> imports,
+                                             Predicate<String> crosses) {
         List<Name> names = new ArrayList<>();
         ASTVisitor collect = typeNames(names);
         if (method.getReturnType2() != null) method.getReturnType2().accept(collect);
@@ -365,20 +407,22 @@ public final class ChainParams {
             if (each instanceof Annotation annotation) names.add(annotation.getTypeName());
         }
         for (Object each : method.thrownExceptionTypes()) ((Type) each).accept(collect);
-        return names.stream().allMatch(name -> resolvesCrossing(name.getFullyQualifiedName(), imports));
+        return names.stream().allMatch(name -> resolvesCrossing(name.getFullyQualifiedName(), imports, crosses));
     }
 
-    /** Whether the type {@code written} in a source of {@code imports} is the JDK's or bot-api's. */
-    private static boolean resolvesCrossing(String written, List<ImportDeclaration> imports) {
+    /** Whether the type {@code written} in a source of {@code imports}, which all cross, is one {@code crosses}. */
+    private static boolean resolvesCrossing(String written, List<ImportDeclaration> imports, Predicate<String> crosses) {
         String first = written.contains(".") ? written.substring(0, written.indexOf('.')) : written;
-        if (Character.isLowerCase(first.charAt(0))) return crosses(written);
+        if (Character.isLowerCase(first.charAt(0))) return crosses.test(written);
         for (ImportDeclaration imp : imports) {
             String name = imp.getName().getFullyQualifiedName();
             if (!imp.isOnDemand() && !imp.isStatic() && name.endsWith("." + first)) return true;
         }
         for (ImportDeclaration imp : imports) {
-            if (imp.isOnDemand() && !imp.isStatic() && loads(imp.getName().getFullyQualifiedName() + "." + first)) {
-                return true;
+            if (imp.isOnDemand() && !imp.isStatic()) {
+                String named = imp.getName().getFullyQualifiedName() + "." + first;
+                // the JDK's and bot-api's by loading, since every package of theirs crosses; a library's by its jar
+                if (loads(named) || !crosses(named) && crosses.test(named)) return true;
             }
         }
         return loads("java.lang." + first);
@@ -628,7 +672,7 @@ public final class ChainParams {
     }
 
     /** The folders of {@code startingRoot}, {@code <group>/<artifact>}, that hold a {@link #MARK}. */
-    private static List<Path> markedFolders(Path startingRoot) throws IOException {
+    static List<Path> markedFolders(Path startingRoot) throws IOException {
         if (!Files.isDirectory(startingRoot)) return List.of();
         try (Stream<Path> walk = Files.walk(startingRoot, 3)) {
             return walk.filter(p -> p.getFileName().toString().equals(MARK) && Files.isRegularFile(p))
@@ -674,12 +718,12 @@ public final class ChainParams {
     }
 
     /** Deletes {@code file} after telling the journal what it held, so a refused together puts it back. */
-    private static void deleteHeard(Path file) throws IOException {
+    static void deleteHeard(Path file) throws IOException {
         FileJournal.heard(file, Files.readString(file), false);
         Files.delete(file);
     }
 
-    private static List<Path> writeIfDiffers(Path project, Path file, String text) throws IOException {
+    static List<Path> writeIfDiffers(Path project, Path file, String text) throws IOException {
         if (Files.isRegularFile(file) && Files.readString(file).equals(text)) return List.of();
         SourceWriter.Result written = SourceWriter.of(null)
                 .write("", List.of(new SourceWriter.Change(file, text)), SourceWriter.Check.PARSE);
@@ -687,7 +731,7 @@ public final class ChainParams {
         return List.of(project.relativize(file));
     }
 
-    private static List<Path> javaFiles(Path dir) throws IOException {
+    static List<Path> javaFiles(Path dir) throws IOException {
         if (!Files.isDirectory(dir)) return List.of();
         try (Stream<Path> files = Files.list(dir)) {
             return files.filter(f -> Files.isRegularFile(f) && f.toString().endsWith(".java"))

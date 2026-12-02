@@ -13,6 +13,8 @@ import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.RunAgent;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.run.CallAsk;
+import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.run.claims.DealtValues;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
@@ -22,6 +24,9 @@ import com.botmaker.core.services.ProgressReporter;
 import com.botmaker.core.sharing.BmkOpen;
 import com.botmaker.core.sharing.CatalogIndex;
 import com.botmaker.core.sharing.UnpackedBots;
+import com.botmaker.java.parse.JavaLevel;
+import com.botmaker.plugin.api.source.ManagedParam;
+import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.shared.ipc.IpcEnv;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryServer;
@@ -102,6 +107,17 @@ public final class CallRunner implements CallHost {
         }
     }
 
+    /** The plugin parameters a called bot takes from its caller ({@code followsCaller}); none when no plugin loads. */
+    private static List<ManagedValue<?>> followed() {
+        try {
+            return PluginHost.managedValues().stream()
+                    .filter(value -> value instanceof ManagedParam<?> param && param.followsCaller())
+                    .toList();
+        } catch (RuntimeException | LinkageError e) {
+            return List.of();
+        }
+    }
+
     /** The card a caller shows while its call goes. */
     static TelemetryEvent.Status waiting(CalledBot bot) {
         return new TelemetryEvent.Status(CARD, "waiting on " + bot.artifactId(), 0, 0, List.of(), List.of(), false);
@@ -128,7 +144,10 @@ public final class CallRunner implements CallHost {
         }
         List<RunPlan.Pooled> pooled;
         try {
-            pooled = CallValues.pooled(JavacRelease.level(caller), caller, bot, build, set);
+            JavaLevel level = JavacRelease.level(caller);
+            CallValues.CallerRun callerRun = new CallValues.CallerRun(DealtValues.of(parent),
+                    CallValues.following(level, caller, dir, build.classes(), followed()));
+            pooled = CallValues.pooled(level, caller, bot, build, set, callerRun);
         } catch (IOException e) {
             return new CallResult.Failed("the caller's values for " + bot.artifactId() + " could not be read: "
                     + e.getMessage());
@@ -159,6 +178,8 @@ public final class CallRunner implements CallHost {
             if (value != null) environment.put(name, value);
         }
         // The caller's end hook stays on its process until that ends: it holds the call only while the call lives.
+        // Its own calls read what it was handed (linked parameters, 2026-11-30).
+        DealtValues.keep(held.runId(), pooled);
         try {
             Files.deleteIfExists(endWords);
             Process process = SideRunner.startCall(build, held, pooled, endWords, environment);
@@ -188,6 +209,7 @@ public final class CallRunner implements CallHost {
             if (call != null) stop(call);
             return new CallResult.Stopped();
         } finally {
+            DealtValues.forget(held.runId());
             if (server != null) server.close();
         }
     }

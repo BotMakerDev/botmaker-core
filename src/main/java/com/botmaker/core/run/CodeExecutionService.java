@@ -6,6 +6,7 @@ package com.botmaker.core.run;
 import com.botmaker.core.calls.CallRunner;
 import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.calls.ChainParams;
+import com.botmaker.core.calls.ParamLinks;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
@@ -566,8 +567,18 @@ public class CodeExecutionService {
             CalledBots.Chain chain = CalledBots.resolve(project, StudioProjectSettings.devModeIn(project),
                     CalledBots.Places.ofThisPcOffline());
             ChainParams.Fitted fitted = ChainParams.fit(state.level(), project,
-                    config.parametersPackageDir().toAbsolutePath().normalize(), config.mainPackage(), chain);
-            if (fitted.changed().isEmpty()) return;
+                    config.parametersPackageDir().toAbsolutePath().normalize(), config.mainPackage(), chain,
+                    ChainParams.crossing(state.getResolvedClasspath()));
+            // a parameter an unlink or an update took away takes no value any more (spec 2026-11-30)
+            List<String> said = new ArrayList<>();
+            boolean pruned = false;
+            try {
+                pruned = !ParamLinks.prune(project, said).isEmpty();
+            } catch (IOException | RuntimeException e) {
+                said.add("the links of the bots' parameters could not be fitted: " + e.getMessage());
+            }
+            said.forEach(line -> warn("WARN " + line));
+            if (fitted.changed().isEmpty() && !pruned) return;
             fitted.notes().forEach(note -> warn("WARN " + note.bot() + "'s " + note.parameter() + " is left out of"
                     + " this bot's copy: " + note.why() + "."));
             sourcesWritten.run();

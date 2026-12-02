@@ -83,12 +83,13 @@ class ChainParamsTest {
     }
 
     /**
-     * A plugin's annotation on the group ({@code @Facts}, the SDK's) loses its import in the copy, so it goes too: the
-     * copy kept it and did not compile, and the pre-compile fit reset it to its starting copy (2026-12-02).
+     * A group a plugin's annotation marks ({@code @Facts}, the SDK's: values the run writes) is not copied, each of its
+     * parameters noted: the copy once kept the annotation without its import and never compiled (2026-12-02).
      */
     @Test
-    void aPluginsAnnotationOnTheGroupGoesWithItsImport() {
-        String copied = ChainParams.copy(LATEST, """
+    void aGroupAPluginsAnnotationMarksIsNotCopied() {
+        List<ChainParams.CopyNote> notes = new ArrayList<>();
+        assertTrue(ChainParams.copy(LATEST, """
                 package com.b.params.bot;
 
                 import com.botmaker.bot.params.Param;
@@ -102,11 +103,45 @@ class ChainParamsTest {
                         return false;
                     }
                 }
-                """, "com.a.params.com_github_x.b", CalledBot.from("com.github.x:b"), new ArrayList<>())
-                .orElseThrow();
-        assertFalse(copied.contains("Facts"), copied);
-        assertTrue(copied.contains("@Param\npublic class Switches"), copied);
-        assertTrue(copied.contains("contacts()"), copied);
+                """, "com.a.params.com_github_x.b", CalledBot.from("com.github.x:b"), notes).isEmpty());
+        assertEquals(List.of(new ChainParams.CopyNote(CalledBot.from("com.github.x:b"), "Switches.contacts",
+                ChainParams.CANNOT_SET)), notes);
+    }
+
+    /** A type of a library the caller resolves crosses; one only the called bot has is left out (2026-11-30). */
+    @Test
+    void aTypeTheCallersLibrariesHoldCrosses() throws IOException {
+        Path jar = root.resolve("lib.jar");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+            zip.putNextEntry(new ZipEntry("com/lib/signin/GoogleAccount.class"));
+            zip.closeEntry();
+        }
+        List<ChainParams.CopyNote> notes = new ArrayList<>();
+        String copied = ChainParams.copy(LATEST, """
+                package com.b.params.bot;
+
+                import com.botmaker.bot.params.Param;
+                import com.lib.signin.GoogleAccount;
+                import com.b.Own;
+
+                @Param
+                public class Google {
+                    public GoogleAccount account() {
+                        return GoogleAccount.of("");
+                    }
+
+                    public Own own() {
+                        return Own.FIRST;
+                    }
+                }
+                """, "com.a.params.com_github_x.b", CalledBot.from("com.github.x:b"), notes,
+                ChainParams.crossing(List.of(jar.toString()))).orElseThrow();
+
+        assertTrue(copied.contains("import com.lib.signin.GoogleAccount;"), copied);
+        assertTrue(copied.contains("GoogleAccount account()"), copied);
+        assertFalse(copied.contains("Own"), copied);
+        assertEquals(List.of(new ChainParams.CopyNote(CalledBot.from("com.github.x:b"), "Google.own",
+                ChainParams.CANNOT_SET)), notes);
     }
 
     @Test
