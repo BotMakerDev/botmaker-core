@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- A called bot's parameter group annotated by a plugin (the SDK's `@Facts`) is copied into its caller without that
+  annotation, whose import the copy drops (2026-12-02): the copy did not compile, and each compile reset it.
+
 ### Changed
 
 - A slot of a type no plugin declares takes one of the bot's own static constants of it (2026-12-02), so *Call a Bot*'s

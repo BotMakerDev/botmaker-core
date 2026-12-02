@@ -286,6 +286,12 @@ public final class ChainParams {
                 if (!imp.isOnDemand()) gone.add(name.substring(name.lastIndexOf('.') + 1));
             }
         }
+        // A plugin's annotation on the group (the SDK's @Facts) is the called bot's own meaning: it goes with its import.
+        for (Object each : group.modifiers()) {
+            if (each instanceof Annotation annotation && usesAny(annotation.getTypeName(), gone)) {
+                rewrite.remove(annotation, null);
+            }
+        }
         // A member the copy keeps may still name, in a body or an initializer, what its import no longer brings.
         for (Object each : group.bodyDeclarations()) {
             if (!(each instanceof MethodDeclaration) && usesAny((BodyDeclaration) each, gone)) {

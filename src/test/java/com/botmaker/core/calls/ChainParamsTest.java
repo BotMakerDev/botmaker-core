@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -79,6 +80,33 @@ class ChainParamsTest {
         String copied = Files.readString(params().resolve("com_github_x/b/Choosing.java"));
         assertTrue(copied.startsWith("package com.a.params.com_github_x.b;"), copied);
         assertTrue(copied.contains("giveUpAfter()"), copied);
+    }
+
+    /**
+     * A plugin's annotation on the group ({@code @Facts}, the SDK's) loses its import in the copy, so it goes too: the
+     * copy kept it and did not compile, and the pre-compile fit reset it to its starting copy (2026-12-02).
+     */
+    @Test
+    void aPluginsAnnotationOnTheGroupGoesWithItsImport() {
+        String copied = ChainParams.copy(LATEST, """
+                package com.b.params.bot;
+
+                import com.botmaker.bot.params.Param;
+                import com.botmaker.sdk.api.params.Facts;
+
+                @Param
+                @Facts
+                public class Switches {
+                    @Param.Shown(changes = Param.Changes.DURING_RUN)
+                    public boolean contacts() {
+                        return false;
+                    }
+                }
+                """, "com.a.params.com_github_x.b", CalledBot.from("com.github.x:b"), new ArrayList<>())
+                .orElseThrow();
+        assertFalse(copied.contains("Facts"), copied);
+        assertTrue(copied.contains("@Param\npublic class Switches"), copied);
+        assertTrue(copied.contains("contacts()"), copied);
     }
 
     @Test
