@@ -113,6 +113,38 @@ class BotApiMigrationTest {
         assertTrue(Files.readString(bot.resolve("pom.xml")).contains("<groupId>com.demo</groupId>"));
     }
 
+    /**
+     * Dev mode runs the host's own bot-api, as it does its plugins (2026-12-02): a released pin moves to the dev build's
+     * {@code -SNAPSHOT} on open, so a bot compiles against what the editor offers (Call a Bot's {@code Calls.call}), and
+     * leaving dev mode puts a {@code -SNAPSHOT} pin back on the release. A released pin outside dev mode is left alone.
+     */
+    @Test
+    void devModePinsTheHostsOwnBotApiAndLeavingItPutsTheReleaseBack(@TempDir Path root) throws IOException {
+        ProjectConfig config = ProjectConfig.forProject("Demo", root);
+        Path bot = config.projectPath();
+        Files.createDirectories(bot);
+        Files.writeString(bot.resolve("pom.xml"), MavenService.blankPomXml(config, Optional.empty()));
+        write(bot.resolve("src/main/java/demo/Demo.java"), MAIN);
+        String coordinate = HostBotApi.GROUP_ID + ":" + HostBotApi.ARTIFACT_ID;
+        MavenService.setDependencyVersions(bot, Map.of(coordinate, "0.0.9"));
+
+        BotApiMigration.run(config);
+        assertEquals(Optional.of("0.0.9"), pin(bot), "a released pin outside dev mode is the author's");
+
+        StudioProjectSettings.empty().withDevMode(true).write(bot.resolve(ProjectConfig.STUDIO_DIR));
+        BotApiMigration.run(config);
+        assertEquals(Optional.of(HostBotApi.devVersion()), pin(bot), "dev mode: the host's own");
+
+        MavenService.setDependencyVersions(bot, Map.of(coordinate, "0.0.9-SNAPSHOT"));
+        StudioProjectSettings.empty().withDevMode(false).write(bot.resolve(ProjectConfig.STUDIO_DIR));
+        BotApiMigration.run(config);
+        assertEquals(Optional.of(HostBotApi.version()), pin(bot), "out of dev mode: no -SNAPSHOT left");
+    }
+
+    private static Optional<String> pin(Path bot) {
+        return MavenService.readDependencyVersion(bot, HostBotApi.GROUP_ID, HostBotApi.ARTIFACT_ID);
+    }
+
     @Test
     void aSecondOpenChangesNothing(@TempDir Path root) throws IOException {
         ProjectConfig config = ProjectConfig.forProject("Demo", root);

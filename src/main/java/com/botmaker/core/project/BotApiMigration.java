@@ -83,6 +83,8 @@ public final class BotApiMigration {
             try {
                 if (MavenService.declareIfAbsent(project, botApi(project))) {
                     report.add("The build file names botmaker-bot-api, the library every bot uses.");
+                } else {
+                    refitPin(project).ifPresent(report::add);
                 }
             } catch (IOException | RuntimeException e) {
                 System.err.println("Could not declare botmaker-bot-api in this project's build file: " + e.getMessage());
@@ -121,6 +123,20 @@ public final class BotApiMigration {
                     + " to botmaker-bot-api, where @Param, Params, Pool, Pools, Claims and Secret now live.");
         }
         return new Result(report, rewritten);
+    }
+
+    /**
+     * The bot-api pin moved where dev mode says (2026-12-02): in dev mode to the host's own build, as its plugins are, so
+     * the bot compiles against what the editor offers; out of it, a {@code -SNAPSHOT} pin back to the release. A
+     * released pin outside dev mode is the author's and stays. Says what moved, if anything.
+     */
+    static Optional<String> refitPin(Path project) throws IOException {
+        String wanted = botApi(project).version();
+        Optional<String> pinned = MavenService.readDependencyVersion(project, HostBotApi.GROUP_ID, HostBotApi.ARTIFACT_ID);
+        if (pinned.isEmpty() || pinned.get().equals(wanted)) return Optional.empty();
+        if (!StudioProjectSettings.devModeIn(project) && !pinned.get().endsWith("-SNAPSHOT")) return Optional.empty();
+        MavenService.setDependencyVersions(project, Map.of(HostBotApi.GROUP_ID + ":" + HostBotApi.ARTIFACT_ID, wanted));
+        return Optional.of("botmaker-bot-api moved from " + pinned.get() + " to " + wanted + ".");
     }
 
     /** The coordinate the project is given: dev mode's SNAPSHOT, else the released bot-api. */

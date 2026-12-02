@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- In dev mode a bot's `botmaker-bot-api` pin moves to the host's own `-SNAPSHOT` on open (2026-12-02), as its plugins
+  do, so it compiles against what the editor offers (*Call a Bot*); out of dev mode a `-SNAPSHOT` pin goes back to the
+  release. A released pin outside dev mode stays the author's.
 - Linking, unlinking or updating a bot this one calls writes `calls/Bots.java` and the called bots' parameter copies
   at once (2026-12-02), not at the next run's compile: a block can name a bot as soon as *Bots it calls* lists it.
 - A bind writes a method value its holder lacks (2026-12-01, the user's call), as it already did a parameter: with its
