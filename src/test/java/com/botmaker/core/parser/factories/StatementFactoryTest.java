@@ -179,6 +179,14 @@ class StatementFactoryTest {
         assertTrue(source.startsWith("Objects.requireNonNull("), source);
     }
 
+    /** Calling a bot is bot-api's, which every bot has: a built-in block, whatever the bot's plugins (2026-12-02). */
+    @Test
+    void callABotIsABuiltInBlockOfBotApi() {
+        assertTrue(BlockCatalog.all().contains(BlockCatalog.CALL_BOT));
+        String source = text(BlockCatalog.CALL_BOT);
+        assertTrue(source.startsWith("Calls.call("), source);
+    }
+
     @Test
     void aLambdaCallEndsInABodyLambda() {
         String source = text(new BlockType.LambdaCall("TEST_LAMBDA", "Lambda Call", BlockCategory.UTILITY,
