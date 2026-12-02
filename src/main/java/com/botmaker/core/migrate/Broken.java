@@ -29,6 +29,7 @@ import org.eclipse.jdt.core.dom.Type;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -97,6 +98,20 @@ public record Broken(OldElement element, List<Sites.Site> sites, State state, Ru
         Map<String, OldElement> elements = new LinkedHashMap<>();
         Map<Path, List<Problem>> errors = now.errors();
         Map<Path, List<Problem>> before = old.errors();
+        // What each new error's spot still binds to in the new jars: an element they still have is not what broke
+        // (2026-12-02: a chain that now answers another type flagged its type, and every member of it, as gone).
+        Map<Path, Map<Integer, String>> stillThere = now.read(units -> {
+            Map<Path, Map<Integer, String>> out = new LinkedHashMap<>();
+            errors.forEach((file, problems) -> {
+                CompilationUnit unit = units.get(file);
+                if (unit == null) return;
+                for (Problem problem : problems) {
+                    used(unit, problem.offset()).ifPresent(element -> out
+                            .computeIfAbsent(file, f -> new HashMap<>()).put(problem.offset(), element.key()));
+                }
+            });
+            return out;
+        });
         old.read(units -> {
             errors.forEach((file, problems) -> {
                 CompilationUnit unit = units.get(file);
@@ -105,7 +120,9 @@ public record Broken(OldElement element, List<Sites.Site> sites, State state, Ru
                 for (Problem problem : before.getOrDefault(file, List.of())) had.add(problem.offset());
                 for (Problem problem : problems) {
                     if (had.contains(problem.offset())) continue;
-                    used(unit, problem.offset()).ifPresent(element -> elements.putIfAbsent(element.key(), element));
+                    String kept = stillThere.getOrDefault(file, Map.of()).get(problem.offset());
+                    used(unit, problem.offset()).filter(element -> !element.key().equals(kept))
+                            .ifPresent(element -> elements.putIfAbsent(element.key(), element));
                 }
             });
             return null;

@@ -25,6 +25,7 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -214,9 +215,50 @@ class MigrateEngineTest {
     static void jars() throws IOException {
         oldJar = jar("old", Map.of("Screen", SCREEN_OLD, "Run", RUN_OLD, "Finder", FINDER_OLD, "Rect", RECT_OLD,
                 "State", STATE_OLD, "Area", AREA_OLD, "Calc", CALC_OLD,
-                "Mark", MARK_OLD));
+                "Mark", MARK_OLD, "Input", INPUT_OLD));
         newJar = jar("new", Map.of("Screen", SCREEN_NEW, "Run", RUN_NEW, "Finder", FINDER_NEW, "Rect", RECT_NEW,
-                "State", STATE_NEW, "Calc", CALC_NEW, "Tag", TAG_NEW));
+                "State", STATE_NEW, "Calc", CALC_NEW, "Tag", TAG_NEW, "Input", INPUT_NEW, "Typed", TYPED_NEW));
+    }
+
+    private static final String INPUT_OLD = """
+            package lib;
+            public class Input {
+                public static Input of() { return new Input(); }
+                public Input free() { return this; }
+                public Input typed() { return this; }
+            }
+            """;
+    private static final String INPUT_NEW = """
+            package lib;
+            public class Input {
+                public static Input of() { return new Input(); }
+                public Input free() { return this; }
+                public Typed typed() { return new Typed(); }
+            }
+            """;
+    private static final String TYPED_NEW = "package lib; public class Typed {}";
+
+    /**
+     * A chain whose last call now answers another type breaks only the declaration it is assigned to: the type and
+     * every call in the chain are still there, so none is broken and nothing is seeded (2026-12-02, the user's report:
+     * GoogleSignIn's {@code Button} fields, given a {@code TextField} by {@code typesSecret}, were all set to null).
+     */
+    @Test
+    void aChainThatNowAnswersAnotherTypeBreaksNothingTheNewJarsStillHave() throws IOException {
+        Bot bot = bot("""
+                package bot;
+
+                import lib.Input;
+
+                public class Bot {
+                    static final Input FIELD = Input.of().free().typed();
+                    static final Input OTHER = Input.of().free();
+                }
+                """, "package bot; public class Migrations {}");
+        Migration migration = Migration.of(bot.now(), bot.old());
+        assertFalse(bot.now().errors().getOrDefault(bot.botFile(), List.of()).isEmpty(), "the field no longer compiles");
+        List<String> broken = migration.broken().stream().map(b -> b.element().display()).toList();
+        assertEquals(List.of(), broken);
     }
 
     @Test

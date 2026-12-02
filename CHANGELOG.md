@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **An upgrade breaks only what the new jars lack** (2026-12-02, the user's report): a chain whose last call now
+  answers another type (`Button…typesSecret(…)`, now a `TextField`) flagged its type and every member of it as gone,
+  and finishing the upgrade seeded rules for each and set every `Button` field of GoogleSignIn to `null`. An error whose
+  spot still binds to the same element in the new jars no longer counts that element as broken.
 - A value written into a set of classes names a class the holder hides in full (2026-12-01): `Account::login` written
   into `Screens`, which has an `Account` screen, imported the SDK's `Account` and named the screen, so the bot no
   longer compiled. `NestedClasses` writes it `com.botmaker.sdk.api.signin.Account::login` (`ShortNames.fittedTo`).
