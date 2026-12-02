@@ -17,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`run.claims.DealtValues`), else its `params/`, else `starting-params/`; a link joining two types ends the call
   `Failed`.
 - A plugin parameter declared `followsCaller()` that both bots bind takes the caller's value at a call.
+- **A plugin's pool for a type is dealt** (2026-12-02): `PluginPool.fills(GoogleAccount.class)` fills every
+  parameter of exactly that type in the bot's own groups that changes outside a run (`BoundMethods.ofType`), each a
+  different element, held under `type:<class>` so no two runs or bots hold one; it deals after the pools listed
+  before it, and a bot's own pool on one of those methods is refused as for a parameter pool. Its offers are listed
+  when too few are free.
 - A type of a jar the caller resolves crosses into a called bot's copy (`ChainParams.crossing`), as `java.*` and
   bot-api's do.
 

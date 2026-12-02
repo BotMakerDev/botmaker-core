@@ -392,7 +392,7 @@ class DealerTest {
         List<PoolSources.Declared> plugins = List.of(new PoolSources.Declared(SDK, List.of(setups, pauses)));
 
         PoolSources.Read read = PoolSources.of(plugins,
-                id -> Optional.of(target(id.equals(SETUP.id()) ? "doSetup" : "pause")), ValueGrammar.empty(), null,
+                id -> Optional.of(target(id.equals(SETUP.id()) ? "doSetup" : "pause")), type -> List.of(), ValueGrammar.empty(), null,
                 "farm", List.of(reading("accounts", "account", "\"a\"", "\"b\"")));
         assertEquals(target("doSetup"), read.targets().get(SETUP.id()));
         assertEquals(new PoolSources.Target("com.bot.params.bot.Farm", "account", "()Ljava/lang/String;",
@@ -405,7 +405,7 @@ class DealerTest {
         assertEquals(List.of("true", "false"), picked(dealing, PAUSE.id()));
 
         PoolSources.Read unbound = PoolSources.of(plugins,
-                id -> id.equals(SETUP.id()) ? Optional.of(target("doSetup")) : Optional.empty(), ValueGrammar.empty(),
+                id -> id.equals(SETUP.id()) ? Optional.of(target("doSetup")) : Optional.empty(), type -> List.of(), ValueGrammar.empty(),
                 null,
                 "farm", List.of());
         assertEquals(List.of("doSetup"), unbound.pools().stream().map(Source::name).toList());
@@ -419,7 +419,7 @@ class DealerTest {
                 .noting((pause, picks, services) -> picks.of(SETUP).filter(setup -> !setup.equals(pause))
                         .map(setup -> "pause " + pause + " while setup " + setup).orElse(null));
         PoolSources.Read read = PoolSources.of(List.of(new PoolSources.Declared(SDK, List.of(setups, pauses))),
-                id -> Optional.of(target(id.equals(SETUP.id()) ? "doSetup" : "pause")), ValueGrammar.empty(), null,
+                id -> Optional.of(target(id.equals(SETUP.id()) ? "doSetup" : "pause")), type -> List.of(), ValueGrammar.empty(), null,
                 "farm", List.of());
 
         Dealing dealing = Dealer.deal(Request.of(read.pools(), 2, List.of()));
@@ -439,7 +439,7 @@ class DealerTest {
                     throw new IllegalStateException("no book");
                 });
         PoolSources.Read read = PoolSources.of(List.of(new PoolSources.Declared(SDK, List.of(setups))),
-                id -> Optional.of(target("doSetup")), ValueGrammar.empty(), null, "farm", List.of());
+                id -> Optional.of(target("doSetup")), type -> List.of(), ValueGrammar.empty(), null, "farm", List.of());
 
         Dealer.Failed failed = assertThrows(Dealer.Failed.class,
                 () -> Dealer.deal(Request.of(read.pools(), 1, List.of())));
@@ -454,7 +454,7 @@ class DealerTest {
                 "()Ljava/lang/String;", "");
         Dealer.Failed failed = assertThrows(Dealer.Failed.class, () -> PoolSources.of(
                 List.of(new PoolSources.Declared(SDK, List.of(setups))), id -> Optional.of(account),
-                ValueGrammar.empty(), null, "farm", List.of(reading("accounts", "account", "\"a\"", "\"b\""))));
+                type -> List.of(), ValueGrammar.empty(), null, "farm", List.of(reading("accounts", "account", "\"a\"", "\"b\""))));
         assertEquals("farm", failed.owner());
         assertTrue(failed.getMessage().contains("Farm::account"), failed.getMessage());
     }
@@ -466,7 +466,7 @@ class DealerTest {
         });
         Dealer.Failed failed = assertThrows(Dealer.Failed.class, () -> PoolSources.of(
                 List.of(new PoolSources.Declared(SDK, List.of(broken))), id -> Optional.of(target("doSetup")),
-                ValueGrammar.empty(), null, "farm", List.of()));
+                type -> List.of(), ValueGrammar.empty(), null, "farm", List.of()));
         assertEquals(SDK, failed.owner());
         assertTrue(failed.getMessage().contains("doSetup"), failed.getMessage());
     }

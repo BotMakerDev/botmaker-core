@@ -40,6 +40,24 @@ public final class BoundMethods {
                 .flatMap(parameter -> target(parameter, sources, classes));
     }
 
+    /**
+     * By a type, the bot's own parameters a pool for it fills (spec {@code 2026-11-30-linked-parameters-design.md}):
+     * each group method of the bot (not a plugin's group, not a called bot's copy) that changes outside a run and is
+     * compiled to return exactly that type, in {@code parameters}' order.
+     */
+    public static Function<Class<?>, List<PoolSources.Target>> ofType(List<JavaParameter> parameters, Path sources,
+                                                                     Path classes) {
+        return type -> {
+            String descriptor = "()" + type.describeConstable().orElseThrow().descriptorString();
+            return parameters.stream()
+                    .filter(parameter -> parameter.group() && !parameter.declaredByPlugin()
+                            && parameter.managedId().isEmpty() && !parameter.row().duringRun())
+                    .flatMap(parameter -> target(parameter, sources, classes).stream())
+                    .filter(target -> target.descriptor().equals(descriptor))
+                    .toList();
+        };
+    }
+
     private static Optional<PoolSources.Target> target(JavaParameter parameter, Path sources, Path classes) {
         Path folder = parameter.file().toAbsolutePath().normalize().getParent();
         Path root = sources.toAbsolutePath().normalize();

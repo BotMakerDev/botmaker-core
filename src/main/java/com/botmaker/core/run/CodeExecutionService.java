@@ -773,7 +773,7 @@ public class CodeExecutionService {
         try {
             List<JavaParameter> applying = JavaParameters.scan(config, state).stream().filter(scope::shown).toList();
             return PoolSources.of(plugins, BoundMethods.of(applying, config.sourceRoot(), classes),
-                    PluginHost.grammar(), services, bot(), JavaParameters.pools(config, state));
+                    BoundMethods.ofType(applying, config.sourceRoot(), classes), PluginHost.grammar(), services, bot(), JavaParameters.pools(config, state));
         } catch (Dealer.Failed e) {
             throw new PooledRuns.Refused(e.getMessage());
         } catch (RuntimeException | LinkageError e) {

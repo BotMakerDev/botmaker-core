@@ -12,6 +12,7 @@ import com.botmaker.plugin.api.run.PluginPool;
 import com.botmaker.plugin.api.run.PoolOffer;
 import com.botmaker.plugin.api.source.ManagedParam;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -29,6 +30,9 @@ import java.util.function.Function;
 public final class PoolSources {
 
     private PoolSources() {}
+
+    /** What a pool for a type is keyed by, before the type's binary name. */
+    public static final String TYPE = "type:";
 
     /**
      * The bot's method a pool fills, which a run's agent rewrites to return what the run was dealt.
@@ -55,13 +59,22 @@ public final class PoolSources {
      * @param pools    in the order a row is dealt
      * @param targets  by each pool's parameter, the method it fills
      * @param warnings what several runs should be told: a pool that could not be read is dealt by nothing
+     * @param spread   by a type pool's key ({@code type:<class>}), the bot's methods it fills, the row's first pick
+     *                 into the first, and so on: each own parameter of the type a different element
      */
-    public record Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings) {
+    public record Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings,
+                       Map<String, List<Target>> spread) {
 
         public Read {
             pools = List.copyOf(pools);
             targets = Map.copyOf(targets);
             warnings = List.copyOf(warnings);
+            spread = Map.copyOf(spread);
+        }
+
+        /** Pools that each fill one method. */
+        public Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings) {
+            this(pools, targets, warnings, Map.of());
         }
 
         /**
@@ -72,6 +85,15 @@ public final class PoolSources {
             List<RunPlan.Pooled> out = new ArrayList<>();
             for (Dealer.Source pool : pools) {
                 List<String> picks = row.picks().get(pool.parameter());
+                List<Target> each = spread.get(pool.parameter());
+                if (each != null && picks != null) {
+                    for (int i = 0; i < Math.min(each.size(), picks.size()); i++) {
+                        Target one = each.get(i);
+                        out.add(new RunPlan.Pooled(one.owner(), one.method(), one.descriptor(), picks.get(i), "",
+                                List.of()));
+                    }
+                    continue;
+                }
                 Target target = targets.get(pool.parameter());
                 if (picks == null || picks.isEmpty() || target == null) continue;
                 String value = pool.take() > 0 ? Canonical.listOf(picks) : picks.getFirst();
@@ -85,6 +107,9 @@ public final class PoolSources {
         public List<RunPlan.Pooled> methods() {
             List<RunPlan.Pooled> out = new ArrayList<>();
             for (Dealer.Source pool : pools) {
+                for (Target one : spread.getOrDefault(pool.parameter(), List.of())) {
+                    out.add(new RunPlan.Pooled(one.owner(), one.method(), one.descriptor(), "", "", List.of()));
+                }
                 Target target = targets.get(pool.parameter());
                 if (target == null) continue;
                 out.add(new RunPlan.Pooled(target.owner(), target.method(), target.descriptor(), "", target.pool(),
@@ -108,31 +133,53 @@ public final class PoolSources {
      * @param plugins  each plugin's pools, a plugin after those it depends on
      * @param bound    the bot's method a plugin's parameter id is bound to; empty for a parameter the bot has no method
      *                 for (a conditional one whose condition does not hold), whose pool is left out of the row
+     * @param ofType   the bot's own parameters a pool for a type fills ({@link BoundMethods#ofType}); none leaves the
+     *                 pool out. A second pool of one type deals nothing: the first fills them all
      * @param bot      who the bot's own elements are held under
      * @param readings the bot's {@code @Pools} groups, read
      * @throws Dealer.Failed when a plugin throws, or gives a candidate the grammar cannot write
      */
-    public static Read of(List<Declared> plugins, Function<String, Optional<Target>> bound, ValueGrammar grammar,
-                          StudioServices services, String bot, List<PoolReader.Reading> readings) {
+    public static Read of(List<Declared> plugins, Function<String, Optional<Target>> bound,
+                          Function<Class<?>, List<Target>> ofType, ValueGrammar grammar, StudioServices services,
+                          String bot, List<PoolReader.Reading> readings) {
         List<Dealer.Source> pools = new ArrayList<>();
         Map<String, Target> targets = new LinkedHashMap<>();
-        // By parameter id, each element back to the plugin's own value: what a narrowing is handed.
+        Map<String, List<Target>> spread = new LinkedHashMap<>();
+        // By pool key, each element back to the plugin's own value: what a narrowing is handed.
         Map<String, Map<String, Object>> typed = new HashMap<>();
         for (Declared plugin : plugins) {
             for (PluginPool<?> pool : plugin.pools()) {
-                // A pool for a type deals nothing yet (spec 2026-11-30-linked-parameters).
-                if (pool.parameter().isEmpty()) continue;
-                String parameter = pool.parameter().get().id();
-                Optional<Target> method = bound.apply(parameter);
+                if (pool.parameter().isEmpty()) {
+                    // A pool for a type (spec 2026-11-30-linked-parameters): one element for each own parameter of it,
+                    // all held under the type, so no two of them, and no two runs, are dealt one element.
+                    String key = TYPE + pool.type().getName();
+                    List<Target> each = ofType.apply(pool.type());
+                    if (each.isEmpty() || spread.containsKey(key)) continue;
+                    String name = each.size() == 1 ? each.getFirst().method() : pool.type().getSimpleName();
+                    Dealer.Source source = plugin(plugin.coordinate(), key, name, pool.type(), pool, grammar,
+                            services, typed);
+                    // Fewer candidates than parameters: the first ones are dealt, the rest keep their own value, so
+                    // a row still deals (a book with no account offers only "none") and no element is dealt twice.
+                    int take = Math.min(each.size(), source.elements().size());
+                    if (take == 0) continue;
+                    pools.add(take > 1 ? source.taking(take) : source);
+                    spread.put(key, each.subList(0, take));
+                    continue;
+                }
+                ManagedParam<?> parameter = pool.parameter().get();
+                Optional<Target> method = bound.apply(parameter.id());
                 if (method.isEmpty()) continue;
-                pools.add(plugin(plugin.coordinate(), method.get().method(), pool, grammar, services, typed));
-                targets.put(parameter, method.get());
+                pools.add(plugin(plugin.coordinate(), parameter.id(), method.get().method(), parameter.form(), pool,
+                        grammar, services, typed));
+                targets.put(parameter.id(), method.get());
             }
         }
         Read own = ofBot(bot, readings);
+        List<Target> filled = new ArrayList<>(targets.values());
+        spread.values().forEach(filled::addAll);
         // One method dealt twice would be rewritten twice, with two values: the bot's pool gives way to the plugin's.
         for (Target mine : own.targets().values()) {
-            for (Target theirs : targets.values()) {
+            for (Target theirs : filled) {
                 if (mine.owner().equals(theirs.owner()) && mine.method().equals(theirs.method())) {
                     String type = mine.owner().substring(mine.owner().lastIndexOf('.') + 1);
                     throw new Dealer.Failed(bot, "fills " + type + "::" + mine.method()
@@ -143,7 +190,7 @@ public final class PoolSources {
         }
         pools.addAll(own.pools());
         targets.putAll(own.targets());
-        return new Read(pools, targets, own.warnings());
+        return new Read(pools, targets, own.warnings(), spread);
     }
 
     /**
@@ -167,7 +214,8 @@ public final class PoolSources {
             };
             for (Declared plugin : plugins) {
                 for (PluginPool<?> pool : plugin.pools()) {
-                    if (pool.parameter().filter(filled -> filled.id().equals(reason.pool())).isEmpty()) continue;
+                    String key = pool.parameter().map(ManagedParam::id).orElse(TYPE + pool.type().getName());
+                    if (!key.equals(reason.pool())) continue;
                     try {
                         for (PoolOffer offer : pool.offers(shortfall, services)) {
                             if (!titles.contains(offer.title())) titles.add(offer.title());
@@ -214,9 +262,16 @@ public final class PoolSources {
         return reading.method() + "() could not be read (" + why + "); make sure the runs differ";
     }
 
-    private static <T> Dealer.Source plugin(String coordinate, String method, PluginPool<T> pool, ValueGrammar grammar,
-                                            StudioServices services, Map<String, Map<String, Object>> typed) {
-        ManagedParam<T> parameter = pool.parameter().orElseThrow();
+    /**
+     * A plugin's pool as the dealing reads it.
+     *
+     * @param key    what it is dealt and held under: its parameter's id, or {@code type:<class>} for a type's
+     * @param method what its elements are called in a reason
+     * @param form   the type the grammar writes each candidate as
+     */
+    private static <T> Dealer.Source plugin(String coordinate, String key, String method, Type form,
+                                            PluginPool<T> pool, ValueGrammar grammar, StudioServices services,
+                                            Map<String, Map<String, Object>> typed) {
         Map<String, T> values = new LinkedHashMap<>();
         List<T> candidates;
         try {
@@ -225,7 +280,7 @@ public final class PoolSources {
             throw new Dealer.Failed(coordinate, "failed while giving the candidates of " + method, e);
         }
         for (T candidate : candidates) {
-            JavaValue written = grammar.spell(parameter.form(), candidate).orElseThrow(() -> new Dealer.Failed(
+            JavaValue written = grammar.spell(form, candidate).orElseThrow(() -> new Dealer.Failed(
                     coordinate, "gave a candidate of " + method + " the host cannot write", null));
             String element;
             try {
@@ -235,7 +290,7 @@ public final class PoolSources {
             }
             values.putIfAbsent(element, candidate);
         }
-        typed.put(parameter.id(), Map.copyOf(values));
+        typed.put(key, Map.copyOf(values));
         // What the plugin lets several runs hold at once (PluginPool.sharing), by element; one run each otherwise.
         Map<String, Integer> shares = new HashMap<>();
         values.forEach((element, candidate) -> {
@@ -263,7 +318,7 @@ public final class PoolSources {
             T candidate = values.get(element);
             return candidate == null ? Optional.empty() : pool.noteOn(candidate, picksOf(picks, typed), services);
         };
-        return Dealer.Source.plugin(coordinate, parameter.id(), method, List.copyOf(values.keySet()))
+        return Dealer.Source.plugin(coordinate, key, method, List.copyOf(values.keySet()))
                 .narrowedBy(narrowing).sharedBy(shares).claiming(claims).noting(noting);
     }
 

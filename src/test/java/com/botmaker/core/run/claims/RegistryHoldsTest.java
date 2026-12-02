@@ -50,7 +50,7 @@ class RegistryHoldsTest {
         PluginPool<Boolean> setups = PluginPool.fills(SETUP).from(services -> List.of(true, false));
         PoolSources.Read read = PoolSources.of(List.of(new PoolSources.Declared(SDK, List.of(setups))),
                 id -> Optional.of(new PoolSources.Target("com.bot.params.sdk.SdkParams", "doSetup", "()Z", "")),
-                ValueGrammar.empty(), null, "farm", List.of());
+                type -> List.of(), ValueGrammar.empty(), null, "farm", List.of());
         return read.pools().getFirst().hold(element);
     }
 
