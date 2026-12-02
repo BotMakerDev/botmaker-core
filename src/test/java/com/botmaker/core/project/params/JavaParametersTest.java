@@ -127,8 +127,12 @@ class JavaParametersTest {
         writeGroup(config, "sdk", "Sdk", "    public int rounds() { return 2; }\n");
 
         assertEquals(List.of("Parameters"), JavaParameters.ownClasses(config, null));
+        // A group of the same name is the bot's own, in params/bot/ (2026-12-03): the plugin's file is left.
         assertTrue(JavaParameters.add(config, null, "Sdk", "speed", TestValues.WHOLE_NUMBER, java("1"), "", null,
-                TestValues.GRAMMAR).isEmpty(), "a plugin's group takes none");
+                TestValues.GRAMMAR).isPresent());
+        assertEquals(group("sdk", "Sdk", "    public int rounds() { return 2; }\n"),
+                Files.readString(groupOf(config, "sdk", "Sdk")), "a plugin's group takes none");
+        assertTrue(Files.readString(groupOf(config, "bot", "Sdk")).contains("public int speed()"));
         JavaParameter rounds = JavaParameters.find(config, null, "Sdk", "rounds", TestValues.GRAMMAR).orElseThrow();
         assertTrue(rounds.declaredByPlugin() && rounds.editable(), rounds.note());
     }
@@ -502,6 +506,22 @@ class JavaParametersTest {
 
         assertTrue(refused.isEmpty());
         assertEquals(1, JavaParameters.scan(config, null, TestValues.GRAMMAR).size());
+    }
+
+    @Test
+    void aGroupOfTheBotsOwnIsAddedBesideACalledBotsCopyOfTheSameName(@TempDir Path root) throws IOException {
+        ProjectConfig config = project(root);
+        // A called bot's copy (2026-11-29) sits in its own folder of params/, as a plugin's does.
+        writeGroup(config, "signout", "Google", "    public String account() { return \"\"; }\n");
+
+        Optional<ParameterRow> stored = JavaParameters.add(config, null, "Google", "account", TestValues.TEXT,
+                java("\"\""), "", Param.Changes.OUTSIDE_RUN, TestValues.GRAMMAR);
+
+        assertTrue(stored.isPresent(), "the copy's account is the called bot's, not a name the bot took");
+        assertTrue(Files.readString(groupOf(config, "bot", "Google")).contains("public String account()"));
+        assertTrue(Files.readString(startingOf(config, "bot", "Google")).contains("public String account()"));
+        assertEquals(group("signout", "Google", "    public String account() { return \"\"; }\n"),
+                Files.readString(groupOf(config, "signout", "Google")), "the copy is left as it was");
     }
 
     // ---- declaring --------------------------------------------------------------------------------------

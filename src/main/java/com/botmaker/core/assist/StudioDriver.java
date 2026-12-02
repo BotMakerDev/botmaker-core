@@ -8,6 +8,7 @@ import com.botmaker.plugin.api.assist.AssistantTool;
 import com.botmaker.plugin.api.overlay.Area;
 import com.botmaker.core.project.ClassKind;
 
+import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -290,6 +291,22 @@ public interface StudioDriver extends BotRuns {
      */
     default String resetParam(String param, boolean confirm) {
         throw new IllegalArgumentException("Studio resets no parameters here.");
+    }
+
+    /**
+     * Declares the bot's own parameter {@code name} of type {@code form} in its group {@code group} of
+     * {@code params/bot/}, made when the bot has none, at the type's blank value.
+     */
+    default String addParam(String group, String name, Type form) {
+        throw new IllegalArgumentException("Studio adds no parameters here.");
+    }
+
+    /**
+     * Links ({@code on}) or unlinks the called bot's parameter {@code to}, {@code Bot:Class.name}, to the bot's own
+     * {@code param} (spec {@code 2026-11-30-linked-parameters-design.md}).
+     */
+    default String linkParam(String param, String to, boolean on) {
+        throw new IllegalArgumentException("Studio links no parameters here.");
     }
 
     /** Deletes the field {@code field} of {@code file}, refused while anything uses it. */

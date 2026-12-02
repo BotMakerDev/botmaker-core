@@ -7,8 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **A group of the bot's own beside a called bot's copy of the same name** (2026-12-03): `JavaParameters.add` judges
+  the name and finds the group only in the bot's own folders of `params/`, so a caller adds `Google.account` to its
+  own `params/bot/Google.java` while a called bot's copy has one too. It was refused, as if the copy's name were taken.
+
 ### Added
 
+- **`params add`, `link` and `unlink`** (2026-12-03): the MCP's `params` tool declares a bot's own parameter (its
+  type read as `add_method` reads one, `SignatureNames.valueType`) and links or unlinks a called bot's parameter,
+  through `StudioDriver.addParam` and `linkParam`, which Studio serves.
 - `ParamLinks.candidates(project, Collection<Ref>, plugins)` (2026-12-03): what each of several of the bot's
   parameters may be linked to, the sources read once; the Parameters window asks it on each reload.
 - **Linked parameters** (2026-12-02, spec `2026-11-30-linked-parameters-design.md`): `calls.ParamLinks` links a called

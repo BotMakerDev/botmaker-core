@@ -395,16 +395,22 @@ public final class JavaParameters {
                                              String name, Type form, JavaValue value,
                                              String description, Param.Changes changes, ValueGrammar grammar) {
         if (config == null || className == null || className.isBlank()) return Optional.empty();
-        if (find(config, state, className, name, grammar).isPresent()) return Optional.empty();
+        // Only the bot's own folders: a plugin's or a called bot's of the same class name is another class
+        // (2026-12-03), whose names the author's group may take too.
+        List<JavaParameter> mine = scan(config, state, grammar).stream()
+                .filter(parameter -> JavaParameterSource.pluginFolder(parameter.file()).isEmpty()
+                        && parameter.className().equals(className))
+                .toList();
+        if (mine.stream().anyMatch(parameter -> parameter.is(className, name))) return Optional.empty();
         // A plugin's file takes no parameter of the author's.
-        if (classes(config, state).contains(className) && !ownClasses(config, state).contains(className)) {
-            return Optional.empty();
-        }
+        if (!mine.isEmpty() && mine.stream().allMatch(JavaParameter::declaredByPlugin)) return Optional.empty();
         // A group, or a class the bot has none of yet (2026-11-04): a method in params/ and in its starting copy, so
         // the fitter keeps it. Only the declaration passes to the committed copy: it holds the type's blank value, and
         // this computer's stays private until Make this the starting value (the user, 2026-11-04).
-        Optional<Path> group = groupFile(config, state, className, grammar);
-        boolean asGroup = group.isPresent() || !classes(config, state).contains(className);
+        Path own = ownGroupFile(config, className);
+        Optional<Path> group = mine.stream().filter(JavaParameter::group).map(JavaParameter::file).findFirst()
+                .or(() -> Files.isRegularFile(own) ? Optional.of(own) : Optional.empty());
+        boolean asGroup = group.isPresent() || mine.isEmpty();
         Optional<JavaValue> blank = asGroup ? grammar.freshSpelling(form) : Optional.empty();
         if (asGroup && blank.isEmpty()) return Optional.empty();
         if (asGroup && group.isEmpty()) group = createGroup(config, state, className);

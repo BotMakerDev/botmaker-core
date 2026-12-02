@@ -22,6 +22,7 @@ import org.eclipse.jdt.core.dom.EnumDeclaration;
 import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -46,6 +47,16 @@ public final class SignatureNames {
      */
     static SignatureType type(String name, boolean returned) {
         return type(name, returned, List::of);
+    }
+
+    /**
+     * The value type {@code name} names, as {@code params add} declares a parameter of it: one Studio offers, alone
+     * or as {@code List<…>}; never {@code void}.
+     *
+     * @throws IllegalArgumentException naming the types there are
+     */
+    public static Type valueType(String name) {
+        return SignatureTypes.typeOf(type(name, false), PluginHost.grammar());
     }
 
     /**
