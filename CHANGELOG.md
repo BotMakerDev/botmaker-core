@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A slot of a type no plugin declares takes one of the bot's own static constants of it (2026-12-02), so *Call a Bot*'s
+  slot is set to `Bots.GOOGLE_SIGN_OUT` by `edit_code` and shows as writable in `read_tree`; any other text is refused
+  with the constants it could be.
 - In dev mode a bot's `botmaker-bot-api` pin moves to the host's own `-SNAPSHOT` on open (2026-12-02), as its plugins
   do, so it compiles against what the editor offers (*Call a Bot*); out of dev mode a `-SNAPSHOT` pin goes back to the
   release. A released pin outside dev mode stays the author's.

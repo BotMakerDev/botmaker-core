@@ -373,7 +373,7 @@ public final class AssistTurn {
             ITypeBinding expected = EditSession.expectedType(position);
             slots.add(new BlockView.Slot(BlockId.of(position), EditSession.nameOf(expected),
                     EditSession.oneLine(position, source),
-                    session.valueType(expected).isPresent() || expected != null && expected.isEnum()));
+                    session.takesAValue(expected)));
         }
         return slots;
     }

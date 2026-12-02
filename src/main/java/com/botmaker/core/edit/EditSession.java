@@ -264,6 +264,18 @@ public final class EditSession {
             return apply(stage, "set " + slotId + " to " + constant.get().source(),
                     editor -> editor.replaceWithValue(slot.get(), constant.get()));
         }
+        if (type.isEmpty() && expected != null && !expected.isPrimitive()) {
+            Map<String, String> offered = botConstants(stage.analyzer, expected);
+            Optional<JavaValue> own = botConstant(offered, given);
+            if (own.isPresent()) {
+                return apply(stage, "set " + slotId + " to " + own.get().source(),
+                        editor -> editor.replaceWithValue(slot.get(), own.get()));
+            }
+            if (!offered.isEmpty()) {
+                return Outcome.Refused.because("`" + given + "` is none of the bot's " + nameOf(expected)
+                        + " constants: " + offered.keySet() + ".");
+            }
+        }
         if (type.isEmpty()) {
             return Outcome.Refused.because("No loaded plugin declares " + nameOf(expected)
                     + ", so a value of it cannot be written here.");
@@ -613,6 +625,55 @@ public final class EditSession {
     }
 
     /** {@code Owner.FIELD}, {@code Activities.Collect.WON} for a nested enum's, importing its top-level class. */
+    /**
+     * Whether a slot of {@code type} takes a value: a plugin declares the type, it is an enum, or the bot holds a
+     * constant of it (Call a Bot's {@code Bots.GOOGLE_SIGN_OUT}, 2026-12-02).
+     */
+    public boolean takesAValue(ITypeBinding type) {
+        if (valueType(type).isPresent() || type != null && type.isEnum()) return true;
+        if (type == null || type.isPrimitive() || type.isArray() || type.isNullType()) return false;
+        return !botConstants(workspace.analyzer(workspace.stage(source)), type).isEmpty();
+    }
+
+    /**
+     * The bot's own static constants of {@code type}, as the bot writes them ({@code Bots.GOOGLE_SIGN_OUT}): what a
+     * slot of a type no plugin declares takes, such as the {@code CalledBot}s the host writes into
+     * {@code calls/Bots.java}. A type is matched by its erased qualified name, the bindings being another parse's.
+     */
+    private static Map<String, String> botConstants(ProjectAnalyzer analyzer, ITypeBinding type) {
+        Map<String, String> found = new TreeMap<>();
+        for (ResolvedType each : analyzer.getAvailableTypes(null)) {
+            if (each instanceof ResolvedType.FromIndex || each.isPrimitive() || each.isArray()) continue;
+            if (!(analyzer.findTypeByName(each.simpleName()) instanceof ResolvedType.Bound(ITypeBinding owner))
+                    || !owner.isFromSource()) {
+                continue;
+            }
+            for (IVariableBinding field : owner.getDeclaredFields()) {
+                if (constantOf(field, type)) {
+                    found.putIfAbsent(owner.getName() + "." + field.getName(), owner.getErasure().getQualifiedName());
+                }
+            }
+        }
+        return found;
+    }
+
+    /** {@code given}, {@code Owner.FIELD}, as a reference to one of {@code constants} (from {@link #botConstants}). */
+    private static Optional<JavaValue> botConstant(Map<String, String> constants, String given) {
+        String owner = constants.get(given);
+        if (owner == null) return Optional.empty();
+        int dot = given.lastIndexOf('.');
+        AST ast = JavaLevel.LATEST.newAst();
+        QualifiedName name = ast.newQualifiedName(ast.newName(given.substring(0, dot)),
+                ast.newSimpleName(given.substring(dot + 1)));
+        return Optional.of(JavaValue.built(name, List.of(owner)));
+    }
+
+    private static boolean constantOf(IVariableBinding field, ITypeBinding type) {
+        int modifiers = field.getModifiers();
+        return Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers) && !Modifier.isPrivate(modifiers)
+                && nameOf(field.getType()).equals(nameOf(type));
+    }
+
     private static JavaValue reference(ManagedConstants.Constant constant) {
         AST ast = JavaLevel.LATEST.newAst();
         QualifiedName name = ast.newQualifiedName(ast.newName(constant.simpleOwner()),
