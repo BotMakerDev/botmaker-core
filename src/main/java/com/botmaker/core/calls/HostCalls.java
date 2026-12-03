@@ -182,7 +182,7 @@ public final class HostCalls implements BotCalls {
             case DURATION -> returns.equals("Ljava/time/Duration;");
             case SECRET -> returns.equals("Lcom/botmaker/bot/secrets/Secret;");
             case ENUM -> returns.equals("L" + ((Enum<?>) value).getDeclaringClass().getName().replace('.', '/') + ";");
-            case STARTING, UNKNOWN -> false;
+            case PLUGIN, STARTING, UNKNOWN -> false;
         };
     }
 

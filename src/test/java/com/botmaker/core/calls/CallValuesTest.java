@@ -116,6 +116,37 @@ class CallValuesTest {
     }
 
     @Test
+    void aSpelledValueReachesAParameterOfOneOfItsTypes() throws IOException {
+        CallAsk ask = setting(CallAsk.Value.ofSpelled(CALLED + "#other", "a",
+                Optional.of("com.example.Name.of(\"a\")")));
+
+        assertEquals(Optional.of("com.example.Name.of(\"a\")"),
+                value(pooled(ask, CallValues.CallerRun.NONE), CALLED, "other"));
+    }
+
+    @Test
+    void aBoxedParameterAndABlockOfTextCross() throws IOException {
+        compiled(build.classes(), "com.b.params.bot.Google", "account", "other");
+        CallAsk ask = setting(CallAsk.Value.ofSpelled(CALLED + "#other", "a",
+                Optional.of("java.util.List.of(\"\"\"\n        a\n        b\\\n        \"\"\")")));
+
+        assertEquals(Optional.of("java.util.List.of(\"a\\nb\")"),
+                value(pooled(ask, CallValues.CallerRun.NONE), CALLED, "other"));
+    }
+
+    @Test
+    void aSpelledValueOfAnotherTypeOrNotDataIsRefused() {
+        CallValues.Refusal type = assertThrows(CallValues.Refusal.class, () -> pooled(
+                setting(CallAsk.Value.ofSpelled(CALLED + "#other", 3, Optional.of("3"))),
+                CallValues.CallerRun.NONE));
+        assertTrue(type.getMessage().contains("not a java.lang.Integer"), type.getMessage());
+        CallValues.Refusal code = assertThrows(CallValues.Refusal.class, () -> pooled(
+                setting(CallAsk.Value.ofSpelled(CALLED + "#other", "a", Optional.of("a + b"))),
+                CallValues.CallerRun.NONE));
+        assertTrue(code.getMessage().contains("cannot be written"), code.getMessage());
+    }
+
+    @Test
     void aFollowedPluginParameterTakesTheCallersValue() throws IOException {
         write(caller, "starting-params/com_github_p/q/Running.java", """
                 package com.a.params.com_github_p.q;

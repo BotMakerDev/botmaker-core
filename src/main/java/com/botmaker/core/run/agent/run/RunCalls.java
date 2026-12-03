@@ -7,12 +7,16 @@ import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
 import com.botmaker.bot.params.ParamsMemory;
+import com.botmaker.bot.params.ParamsWriter;
 import com.botmaker.shared.ipc.TelemetryClient;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -47,7 +51,9 @@ final class RunCalls implements Calls.Service {
         List<CallAsk.Value> given = new ArrayList<>();
         for (Map.Entry<String, Object> set : sets.entrySet()) {
             try {
-                given.add(CallAsk.Value.ofSet(set.getKey(), set.getValue()));
+                given.add(CallAsk.Type.of(set.getValue()).isPresent()
+                        ? CallAsk.Value.ofSet(set.getKey(), set.getValue())
+                        : CallAsk.Value.ofSpelled(set.getKey(), set.getValue(), spelled(set.getValue())));
             } catch (IllegalArgumentException e) {
                 return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
             }
@@ -62,6 +68,19 @@ final class RunCalls implements Calls.Service {
         } catch (ExecutionException e) {
             return new CallResult.Failed("the call of " + bot + " lost BotMaker: " + e.getCause().getMessage());
         }
+    }
+
+    /** A plugin's {@code value} as Java, by the bot's own writer; empty when none writes it. */
+    private static Optional<String> spelled(Object value) {
+        try {
+            for (ParamsWriter writer : ServiceLoader.load(ParamsWriter.class)) {
+                Optional<String> java = writer.java(value);
+                if (java.isPresent()) return java;
+            }
+        } catch (ServiceConfigurationError | LinkageError older) {
+            // A runtime older than the member, or one that does not load: nothing writes it.
+        }
+        return Optional.empty();
     }
 
     /** What this run set or forgot of its own parameters, each by its group's qualified name. */

@@ -560,7 +560,7 @@ public class CodeExecutionService {
         Path file = config.mainPackageDir().resolve(TakesWriter.PACKAGE).resolve(TakesWriter.CLASS + ".java");
         try {
             if (!TakesFile.write(state.level(), config.mainPackage(), file,
-                    TakesFile.parameters(state.level(), config.projectPath()))) return;
+                    TakesFile.parameters(state.level(), config.projectPath(), PluginHost.grammar()))) return;
         } catch (IOException | RuntimeException e) {
             warn("WARN what a caller can set of this bot could not be written: " + e.getMessage());
             return;

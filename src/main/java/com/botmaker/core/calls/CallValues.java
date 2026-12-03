@@ -115,9 +115,14 @@ final class CallValues {
         String descriptor = descriptor(build.classes(), set.group(), set.method()).orElseThrow(
                 () -> new Refusal(bot.artifactId() + " has no parameter " + key));
         CallAsk.Type type = CallAsk.Type.fromId(set.type());
-        String expected = descriptorOf(type, set.value());
-        if (expected == null || !descriptor.equals(expected)) {
-            throw new Refusal(key + " of " + bot.artifactId() + " is " + descriptor + ", not a " + set.type());
+        // A primitive parameter and its box take the same value: a call's Object always arrives boxed.
+        String wanted = unboxed(descriptor);
+        boolean fits = type == CallAsk.Type.PLUGIN
+                ? spelledTypes(set.value()).anyMatch(name -> wanted.equals(unboxed(descriptorOfClass(name))))
+                : wanted.equals(unboxed(descriptorOf(type, set.value())));
+        if (!fits) {
+            throw new Refusal(key + " of " + bot.artifactId() + " is " + descriptor + ", not a " + (type
+                    == CallAsk.Type.PLUGIN ? spelledTypes(set.value()).findFirst().orElse(set.type()) : set.type()));
         }
         String java = java(set).orElseThrow(() -> new Refusal(key + " is set to a value that cannot be written: "
                 + set.value()));
@@ -139,10 +144,48 @@ final class CallValues {
             case SECRET -> "()Lcom/botmaker/bot/secrets/Secret;";
             case ENUM -> {
                 int hash = words.indexOf('#');
-                yield hash <= 0 ? null : "()L" + words.substring(0, hash).replace('.', '/') + ";";
+                yield hash <= 0 ? null : descriptorOfClass(words.substring(0, hash));
             }
-            case STARTING, UNKNOWN -> null;
+            case PLUGIN, STARTING, UNKNOWN -> null;
         };
+    }
+
+    private static String unboxed(String descriptor) {
+        if (descriptor == null) return "";
+        return switch (descriptor) {
+            case "()Ljava/lang/Boolean;" -> "()Z";
+            case "()Ljava/lang/Character;" -> "()C";
+            case "()Ljava/lang/Byte;" -> "()B";
+            case "()Ljava/lang/Short;" -> "()S";
+            case "()Ljava/lang/Integer;" -> "()I";
+            case "()Ljava/lang/Long;" -> "()J";
+            case "()Ljava/lang/Float;" -> "()F";
+            case "()Ljava/lang/Double;" -> "()D";
+            default -> descriptor;
+        };
+    }
+
+    private static String descriptorOfClass(String binaryName) {
+        String name = binaryName.replace('.', '/');
+        // An array's binary name is its descriptor already.
+        return name.startsWith("[") ? "()" + name : "()L" + name + ";";
+    }
+
+    /** The class and supertypes a spelled value names ({@code CallAsk.Value.ofSpelled}), its own class first. */
+    private static Stream<String> spelledTypes(String words) {
+        int line = words.indexOf('\n');
+        return line <= 0 ? Stream.empty() : Stream.of(words.substring(0, line).split(","));
+    }
+
+    /** A spelled value's Java written one way; null for what is not data (a literal, a constant, a factory). */
+    private static String spelled(String words) {
+        int line = words.indexOf('\n');
+        if (line <= 0) return null;
+        try {
+            return JavaValue.parse(words.substring(line + 1)).map(Canonical::of).orElse(null);
+        } catch (Canonical.Unwritten e) {
+            return null;
+        }
     }
 
     /**
@@ -328,6 +371,7 @@ final class CallValues {
             case DURATION -> "java.time.Duration.parse(" + Canonical.string(words) + ")";
             case ENUM -> enumConstant(words);
             case SECRET -> "com.botmaker.bot.secrets.Secret.of(" + Canonical.string(words) + ")";
+            case PLUGIN -> spelled(words);
             case STARTING, UNKNOWN -> null;
         });
     }

@@ -4,6 +4,7 @@
 package com.botmaker.core.calls;
 
 import com.botmaker.java.edit.TakesWriter.Parameter;
+import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.JavaLevel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,26 +30,30 @@ class TakesFileTest {
     }
 
     @Test
-    void aParameterWhoseTypeCrossesIsSettableAndOthersSaySoWhy() throws IOException {
+    void aParameterOfAnyTypeIsSettableButOneTheBotDeclares() throws IOException {
         group("""
                 package com.demo.params.bot;
                 import com.botmaker.bot.params.Param;
+                import com.demo.Shape;
+                import java.util.*;
                 @Param
                 public final class Run {
                     public int times() { return 3; }
                     public java.time.DayOfWeek day() { return java.time.DayOfWeek.MONDAY; }
-                    public java.util.List<String> names() { return java.util.List.of(); }
+                    public List<String[]> names() { return List.of(); }
+                    public List<Shape> shapes() { return List.of(); }
                 }
                 """);
-        List<Parameter> found = TakesFile.parameters(JavaLevel.LATEST, project);
-        assertEquals(3, found.size(), found.toString());
+        List<Parameter> found = TakesFile.parameters(JavaLevel.LATEST, project, ValueGrammar.empty());
+        assertEquals(4, found.size(), found.toString());
         assertTrue(found.stream().filter(p -> p.method().equals("times")).findFirst().orElseThrow().key()
                 .equals("com.demo.params.bot.Run#times"));
         String source = com.botmaker.java.edit.TakesWriter.source(JavaLevel.LATEST, "com.demo", found);
         assertTrue(source.contains("Takes times(int v)"), source);
         assertTrue(source.contains("Takes day(java.time.DayOfWeek v)"), source);
-        assertFalse(source.contains("Takes names("), source);
-        assertTrue(source.contains("Run#names"), source);
+        assertTrue(source.contains("Takes names(java.util.List<java.lang.String[]> v)"), source);
+        assertFalse(source.contains("Takes shapes("), source);
+        assertTrue(source.contains("Run#shapes"), source);
     }
 
     @Test

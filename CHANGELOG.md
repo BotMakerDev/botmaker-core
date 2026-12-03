@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
+- Beside it, a call sets a parameter of **any type** (2026-12-03): `Takes.java` has a setter for every parameter
+  but one of a type the called bot declares itself, and a plugin's value or a list crosses as Java the caller wrote.
 - **The `@Param.FromCaller` matching** (2026-12-03, spec `2026-12-03-called-bot-takes-design.md`; none of it was
   released): `CallChecks`, `CallTakes`, `ChainUpdate`, the matching of `CallInputs` and `CallValues`' caller-file
   layers, and what `CallLinks.link` added to the caller. A call hands only what it sets (`CallAsk.sets`, failing closed)

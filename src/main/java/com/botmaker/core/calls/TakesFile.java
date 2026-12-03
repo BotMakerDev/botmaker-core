@@ -7,6 +7,7 @@ import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.java.edit.TakesWriter;
 import com.botmaker.java.edit.TakesWriter.Parameter;
 import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.JavaLevel;
 
 import java.io.IOException;
@@ -14,31 +15,38 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * A bot's {@code calls/Takes.java}, kept current by the host (spec {@code 2026-12-03-called-bot-takes-design.md}):
- * one setter for each parameter of its {@code starting-params/} whose type a call can carry. The parameters it
- * leaves out are named in the file, with why.
+ * one setter for each parameter of its {@code starting-params/}, whatever its type. The one a caller cannot have a
+ * setter for, of a type the bot declares itself, is named in the file, with why. Whether a value can be written is
+ * the call's to say: one that cannot fails it.
  */
 public final class TakesFile {
 
-    /** What crosses a call besides the primitives below and the enums ({@code CallAsk.Type}). */
-    private static final Set<String> CROSSING = Set.of("java.lang.String", "java.time.Duration",
-            "com.botmaker.bot.secrets.Secret");
-
-    private static final Set<String> PRIMITIVES = Set.of("boolean", "char", "int", "long", "double", "float");
+    /** Everything between the class names of a written type: {@code <}, {@code ,}, {@code ? extends}, {@code []}. */
+    private static final Pattern BETWEEN_NAMES = Pattern.compile("[^\\w.$]+");
 
     private TakesFile() {}
 
-    /** Every parameter under {@code project}'s {@code starting-params/}, each settable or said why not. */
-    public static List<Parameter> parameters(JavaLevel level, Path project) throws IOException {
+    /**
+     * Every parameter under {@code project}'s {@code starting-params/}, each settable or said why not. {@code grammar}
+     * says which package an on-demand import takes a plugin's type from.
+     */
+    public static List<Parameter> parameters(JavaLevel level, Path project, ValueGrammar grammar) throws IOException {
         List<Parameter> out = new ArrayList<>();
         for (CallInputs.Input input : CallInputs.in(level, project.resolve(ParamsFitter.STARTING))) {
-            String type = input.typeNames().getFirst();
-            if (crosses(type)) out.add(Parameter.settable(input.owner(), input.method(), type));
-            else out.add(Parameter.fixed(input.owner(), input.method(), type, "its type, " + type
-                    + ", does not cross a call"));
+            String type = input.wholeName(name -> grammar.named(name).isPresent() || ofThisProcess(name));
+            int params = input.owner().indexOf(".params.");
+            String own = params < 0 ? null : input.owner().substring(0, params + 1);
+            if (own != null && Stream.of(BETWEEN_NAMES.split(type)).anyMatch(name -> name.startsWith(own))) {
+                out.add(Parameter.fixed(input.owner(), input.method(), type, "its type, " + type
+                        + ", is this bot's own, which a caller has no name for"));
+            } else {
+                out.add(Parameter.settable(input.owner(), input.method(), type));
+            }
         }
         return out;
     }
@@ -73,11 +81,10 @@ public final class TakesFile {
         return out;
     }
 
-    static boolean crosses(String type) {
-        if (PRIMITIVES.contains(type) || CROSSING.contains(type)) return true;
-        if (!type.startsWith("java.") && !type.startsWith("com.botmaker.bot.")) return false;
+    private static boolean ofThisProcess(String name) {
         try {
-            return Class.forName(type, false, TakesFile.class.getClassLoader()).isEnum();
+            Class.forName(name, false, TakesFile.class.getClassLoader());
+            return true;
         } catch (ClassNotFoundException | LinkageError e) {
             return false;
         }

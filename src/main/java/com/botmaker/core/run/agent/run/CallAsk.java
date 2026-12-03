@@ -10,9 +10,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * A call of another bot as the caller's run asks the host for it (spec {@code 2026-11-29-bot-contract-design.md}
@@ -83,6 +85,33 @@ public record CallAsk(String bot, List<Value> values, List<Value> sets) {
             return new Value(key.substring(0, hash), key.substring(hash + 1), type.id(), type.words(set));
         }
 
+        /**
+         * A plugin's {@code set} for the parameter {@code key}, as the caller's grammar wrote it. Its words are the
+         * value's class and every supertype, comma-separated, a newline, then the Java: the core checks the
+         * parameter's type against the names without loading either bot's classes.
+         *
+         * @throws IllegalArgumentException for a key that is not {@code pkg.Group#method} or when {@code java} is empty
+         */
+        public static Value ofSpelled(String key, Object set, Optional<String> java) {
+            int hash = key.indexOf('#');
+            if (hash <= 0 || hash == key.length() - 1) {
+                throw new IllegalArgumentException("a parameter's key is pkg.Group#method, not " + key);
+            }
+            String written = java.orElseThrow(() -> new IllegalArgumentException(key + " is set to a "
+                    + set.getClass().getName() + ", which does not cross a call"));
+            Set<String> types = new LinkedHashSet<>();
+            supertypes(set.getClass(), types);
+            return new Value(key.substring(0, hash), key.substring(hash + 1), Type.PLUGIN.id(),
+                    String.join(",", types) + "\n" + written);
+        }
+
+        private static void supertypes(Class<?> type, Set<String> out) {
+            if (type == null || type == Object.class) return;
+            out.add(type.getName());
+            supertypes(type.getSuperclass(), out);
+            for (Class<?> each : type.getInterfaces()) supertypes(each, out);
+        }
+
         /** {@code parameter} back at its starting value. */
         public static Value starting(Method parameter) {
             return new Value(parameter.getDeclaringClass().getName(), parameter.getName(), Type.STARTING.id(),
@@ -94,6 +123,8 @@ public record CallAsk(String bot, List<Value> values, List<Value> sets) {
     public enum Type {
         STRING("string"), BOOLEAN("boolean"), CHAR("char"), INT("int"), LONG("long"), DOUBLE("double"),
         FLOAT("float"), DURATION("duration"), ENUM("enum"), SECRET("secret"),
+        /** A plugin's value, written by the caller's grammar ({@link Value#ofSpelled}); only ever a set. */
+        PLUGIN("plugin"),
         /** The caller forgot it: the called bot's starting value. */
         STARTING("starting"),
         /** A kind this build does not know: left out. */

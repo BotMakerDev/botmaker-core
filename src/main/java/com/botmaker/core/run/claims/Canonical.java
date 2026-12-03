@@ -22,6 +22,7 @@ import org.eclipse.jdt.core.dom.QualifiedType;
 import org.eclipse.jdt.core.dom.SimpleType;
 import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.TextBlock;
+import com.botmaker.java.grammar.JdkLiterals;
 import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeLiteral;
 
@@ -77,7 +78,8 @@ public final class Canonical {
     private String written(Expression node) {
         return switch (node) {
             case StringLiteral literal -> quoted(literal.getLiteralValue(), '"');
-            case TextBlock block -> quoted(block.getLiteralValue(), '"');
+            // Not getLiteralValue, which keeps the block's indentation and escapes.
+            case TextBlock block -> quoted((String) JdkLiterals.readAny(block).orElseThrow(), '"');
             case CharacterLiteral literal -> quoted(String.valueOf(literal.charValue()), '\'');
             case NumberLiteral number -> number(number.getToken(), false);
             case PrefixExpression prefix when prefix.getOperand() instanceof NumberLiteral number

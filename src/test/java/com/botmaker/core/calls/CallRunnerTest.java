@@ -89,7 +89,8 @@ class CallRunnerTest {
             held.close();
         }
         assertEquals("done", Files.readString(caller.resolve("result.txt")));
-        assertEquals("from-caller", Files.readString(callee.resolve("seen.txt")));
+        assertEquals("starter", Files.readString(callee.resolve("seen.txt")),
+                "a call that sets nothing runs the bot on its own starting value");
         assertTrue(registry.live().isEmpty(), "neither run stays live");
     }
 

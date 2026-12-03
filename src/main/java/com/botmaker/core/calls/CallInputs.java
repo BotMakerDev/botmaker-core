@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -40,23 +41,27 @@ final class CallInputs {
     record Input(String owner, String method, Type type) {
 
         /**
-         * The qualified names its type may have, likeliest first, as its file's imports and package make it whole: a
-         * single-type import's, else {@code java.lang}'s when that has it, else each on-demand import's package's,
-         * then the file's own package's. Type arguments stay as written.
+         * Its type as another file writes it, every class whole. A name its file did not make whole is
+         * {@code java.lang}'s, else an on-demand import's when {@code known} has it there, else its package's.
          */
-        List<String> typeNames() {
+        String wholeName(Predicate<String> known) {
             CompilationUnit unit = (CompilationUnit) type.getRoot();
             String pkg = unit.getPackage() == null ? "" : unit.getPackage().getName().getFullyQualifiedName();
-            List<String> onDemand = new ArrayList<>();
-            for (Object each : unit.imports()) {
-                ImportDeclaration imp = (ImportDeclaration) each;
-                if (imp.isOnDemand() && !imp.isStatic()) onDemand.add(imp.getName().getFullyQualifiedName());
-            }
-            List<String> out = new ArrayList<>();
-            out.add(TypeNodes.resolvedName(type, bare -> javaLang(bare).orElse(qualified(pkg, bare))));
-            for (String each : onDemand) out.add(TypeNodes.resolvedName(type, bare -> qualified(each, bare)));
-            out.add(TypeNodes.resolvedName(type, bare -> qualified(pkg, bare)));
-            return out.stream().distinct().toList();
+            return TypeNodes.wholeName(type, bare -> {
+                // A nested name, Map.Entry, is made whole by its first segment.
+                int dot = bare.indexOf('.');
+                String first = dot < 0 ? bare : bare.substring(0, dot);
+                String rest = bare.substring(first.length());
+                return javaLang(first).orElseGet(() -> {
+                    for (Object each : unit.imports()) {
+                        ImportDeclaration imp = (ImportDeclaration) each;
+                        if (!imp.isOnDemand() || imp.isStatic()) continue;
+                        String candidate = qualified(imp.getName().getFullyQualifiedName(), first);
+                        if (known.test(candidate)) return candidate;
+                    }
+                    return qualified(pkg, first);
+                }) + rest;
+            });
         }
 
         private static String qualified(String pkg, String bare) {
