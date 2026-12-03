@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Every run can write a value** (2026-12-03): a bot whose classpath brings no `ParamsWriter` (one without the SDK)
+  runs, tries, debugs and is called with the host's writer jar last on its classpath (`RunWriterJar`).
+
 ### Removed
 
 - Beside it, a call sets a parameter of **any type** (2026-12-03): `Takes.java` has a setter for every parameter

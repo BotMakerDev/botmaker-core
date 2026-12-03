@@ -126,7 +126,8 @@ public final class SideRunner implements SideRuns {
         // instance, and what the run plays on otherwise it claims itself, against every other run.
         Optional<HeldRun> held = HeldRun.open(RunRegistry.ofThisPc(), SeveralRuns.bot(dir));
         command.addAll(BotJvm.runAgent(config, null, held));
-        command.addAll(List.of("-cp", String.join(File.pathSeparator, classpath), config.entryClassName()));
+        command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(classpath)),
+                config.entryClassName()));
         ProcessBuilder builder = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true)
                 // appended: the next account's run must not wipe the output of the one that failed
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(config.compiledOutputPath().resolveSibling(OUTPUT)
@@ -245,7 +246,8 @@ public final class SideRunner implements SideRuns {
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(Map.of(RunEnd.PROPERTY, endWords.toString())));
         command.addAll(BotJvm.callAgent(config, build.classes(), held, pooled));
-        command.addAll(List.of("-cp", String.join(File.pathSeparator, build.classpath()), config.entryClassName()));
+        command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(build.classpath())),
+                config.entryClassName()));
         ProcessBuilder builder = new ProcessBuilder(command).directory(config.projectPath().toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(config.compiledOutputPath().resolveSibling(OUTPUT)
@@ -276,7 +278,8 @@ public final class SideRunner implements SideRuns {
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(Map.of()));
         command.addAll(agent.arguments());
-        command.addAll(List.of("-cp", String.join(File.pathSeparator, build.classpath()), config.entryClassName()));
+        command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(build.classpath())),
+                config.entryClassName()));
         Path log = SeveralRuns.log(config.projectPath(), runId);
         Process process;
         try {

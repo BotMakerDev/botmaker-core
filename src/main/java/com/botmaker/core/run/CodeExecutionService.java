@@ -291,7 +291,7 @@ public class CodeExecutionService {
                 command.addAll(BotJvm.options(state.getSettings()));
                 command.addAll(BotJvm.keepingRunAgent(config, state.getSettings(), held));
                 command.addAll(sessionHandoffArguments());
-                command.addAll(launch.tail(classpath));
+                command.addAll(launch.tail(RunWriterJar.after(classpath)));
                 ProcessBuilder pb = new ProcessBuilder(command)
                         .directory(config.projectPath().toFile());
 
@@ -369,7 +369,7 @@ public class CodeExecutionService {
         command.addAll(BotJvm.options(state.getSettings()));
         command.addAll(BotJvm.runAgent(config, state.getSettings()));
         command.addAll(sessionHandoffArguments());
-        command.addAll(List.of("-cp", cp.toString(), TryHost.class.getName()));
+        command.addAll(List.of("-cp", RunWriterJar.after(cp.toString()), TryHost.class.getName()));
         return command;
     }
 
@@ -806,7 +806,7 @@ public class CodeExecutionService {
                     command.addAll(BotJvm.options(state.getSettings()));
                     command.addAll(agent.arguments());
                     // No session hand-off: the project's one live session would put every run on one window.
-                    command.addAll(new Launch(null, config.entryClassName(), List.of()).tail(classpath));
+                    command.addAll(new Launch(null, config.entryClassName(), List.of()).tail(RunWriterJar.after(classpath)));
                     Files.createDirectories(outputs);
                     ProcessBuilder builder = new ProcessBuilder(command).directory(config.projectPath().toFile())
                             .redirectErrorStream(true)
