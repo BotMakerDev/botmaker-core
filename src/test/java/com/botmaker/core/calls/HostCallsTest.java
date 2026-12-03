@@ -69,9 +69,6 @@ class HostCallsTest {
         IOException unknown = assertThrows(IOException.class,
                 () -> calls.start(CALLEE, Map.of("nope", "x"), List.of()));
         assertEquals("callee has no parameter nope", unknown.getMessage());
-        IOException wrongType = assertThrows(IOException.class,
-                () -> calls.start(CALLEE, Map.of("name", 3), List.of()));
-        assertEquals("name of callee does not take a Integer", wrongType.getMessage());
         IOException twice = assertThrows(IOException.class,
                 () -> calls.start(CALLEE, Map.of("name", "a", "Login.name", "b"), List.of()));
         assertEquals("Login.name of callee is given twice", twice.getMessage());

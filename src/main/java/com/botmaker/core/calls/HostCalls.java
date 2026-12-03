@@ -9,7 +9,6 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.RunPlan;
-import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
@@ -153,37 +152,12 @@ public final class HostCalls implements BotCalls {
                         + bot.artifactId() + " is given twice");
             }
             Object value = each.getValue();
-            CallAsk.Type type = CallAsk.Type.of(value).orElseThrow(() -> new IOException(name + " of "
-                    + bot.artifactId() + " is given " + (value == null ? "nothing" : "a " + value.getClass().getSimpleName())
-                    + ", which does not cross a call"));
-            if (!fits(type, value, descriptor.substring(descriptor.indexOf(')') + 1))) {
-                throw new IOException(name + " of " + bot.artifactId() + " does not take a "
-                        + value.getClass().getSimpleName());
-            }
-            CallAsk.Value crossing = new CallAsk.Value(owner.substring(owner.lastIndexOf('.') + 1), method, type.id(),
-                    type.words(value));
-            String java = CallValues.java(crossing).orElseThrow(() -> new IOException(name + " of "
-                    + bot.artifactId() + " cannot be written: " + value));
-            out.add(new RunPlan.Pooled(owner, method, descriptor, java, "", List.of()));
+            String java = PluginHost.grammar().initializerOfAny(value).map(written -> written.node().toString())
+                    .orElseThrow(() -> new IOException(name + " of " + bot.artifactId() + " cannot be written: no "
+                            + "plugin writes a " + value.getClass().getSimpleName()));
+            out.add(new RunPlan.Pooled(owner, method, descriptor, java, "", List.of(), true));
         }
         return out;
-    }
-
-    /** Whether a value of {@code type} is what a method returning {@code returns} (a descriptor) gives. */
-    static boolean fits(CallAsk.Type type, Object value, String returns) {
-        return switch (type) {
-            case STRING -> returns.equals("Ljava/lang/String;");
-            case BOOLEAN -> returns.equals("Z") || returns.equals("Ljava/lang/Boolean;");
-            case CHAR -> returns.equals("C") || returns.equals("Ljava/lang/Character;");
-            case INT -> returns.equals("I") || returns.equals("Ljava/lang/Integer;");
-            case LONG -> returns.equals("J") || returns.equals("Ljava/lang/Long;");
-            case DOUBLE -> returns.equals("D") || returns.equals("Ljava/lang/Double;");
-            case FLOAT -> returns.equals("F") || returns.equals("Ljava/lang/Float;");
-            case DURATION -> returns.equals("Ljava/time/Duration;");
-            case SECRET -> returns.equals("Lcom/botmaker/bot/secrets/Secret;");
-            case ENUM -> returns.equals("L" + ((Enum<?>) value).getDeclaringClass().getName().replace('.', '/') + ";");
-            case PLUGIN, STARTING, UNKNOWN -> false;
-        };
     }
 
     /** The top-level classes compiled into {@code dir}, the package {@code pkg}. */

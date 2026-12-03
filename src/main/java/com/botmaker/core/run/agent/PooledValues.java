@@ -8,11 +8,14 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -50,7 +53,8 @@ public final class PooledValues {
             try {
                 Optional<String> differs = differs(one, loader);
                 if (differs.isPresent()) return differs;
-                Object value = WrittenValues.build(one.value(), returned(one, loader), loader, writtenIn(one));
+                Object value = one.written() ? read(one, loader)
+                        : WrittenValues.build(one.value(), returned(one, loader), loader, writtenIn(one));
                 built.put(one.key(), value == null ? Null.NULL : value);
             } catch (WrittenValues.Unbuilt e) {
                 return Optional.of(one.said() + " could not take its value: " + e.getMessage());
@@ -59,6 +63,28 @@ public final class PooledValues {
         VALUES.clear();
         VALUES.putAll(built);
         return Optional.empty();
+    }
+
+    /**
+     * A call's value, read by the bot's own {@code ParamsWriter} against the method's declared type; reached by
+     * reflection, as this half of the agent names only the JDK.
+     */
+    private static Object read(RunPlan.Pooled one, ClassLoader loader) {
+        try {
+            Type type = Class.forName(one.owner(), false, loader).getDeclaredMethod(one.method())
+                    .getGenericReturnType();
+            Class<?> service = Class.forName("com.botmaker.bot.params.ParamsWriter", false, loader);
+            Method reader = service.getMethod("read", Type.class, String.class);
+            for (Object writer : ServiceLoader.load(service, loader)) {
+                Optional<?> value = (Optional<?>) reader.invoke(writer, type, one.value());
+                if (value.isPresent()) return value.get();
+            }
+            // Never the value itself in these words: a parameter is private, and they reach the run's output.
+            throw new WrittenValues.Unbuilt("no plugin of this bot reads what " + one.method() + " is given as a "
+                    + type.getTypeName(), null);
+        } catch (ReflectiveOperationException | ServiceConfigurationError | LinkageError e) {
+            throw new WrittenValues.Unbuilt("what " + one.method() + " is given could not be read: " + e, e);
+        }
     }
 
     /** The class {@code one}'s value was written in: its pool's group, or for a plugin's pool the parameter's group. */

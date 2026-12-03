@@ -12,6 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Every run can write a value** (2026-12-03): a bot whose classpath brings no `ParamsWriter` (one without the SDK)
   runs, tries, debugs and is called with the host's writer jar last on its classpath (`RunWriterJar`).
 
+### Changed
+
+- **A call's values are Java** (2026-12-03): the caller's grammar writes them and the called run's reads them against
+  the parameter's declared type, with no per-type code between. A type no plugin of the called bot declares (a
+  `Duration` without plugin-basics, an undeclared enum) now fails the call.
+
 ### Removed
 
 - Beside it, a call sets a parameter of **any type** (2026-12-03): `Takes.java` has a setter for every parameter

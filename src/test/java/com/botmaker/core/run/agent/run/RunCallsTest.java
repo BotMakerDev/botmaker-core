@@ -6,35 +6,22 @@ package com.botmaker.core.run.agent.run;
 import com.botmaker.bot.calls.CallResult;
 import org.junit.jupiter.api.Test;
 
-import java.time.DayOfWeek;
-import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** What a run's call carries (plan {@code 2026-11-29-bot-calls-local.md} phase 7). */
 class RunCallsTest {
 
     @Test
-    void anAskCarriesItsValuesAndQualifiedGroups() throws Exception {
-        var method = RunCallsTest.class.getDeclaredMethod("onlyWhatBothBotsLoadCrosses");
-        CallAsk ask = new CallAsk("g:a", List.of(CallAsk.Value.of(method, "x").orElseThrow()));
+    void anAskCarriesItsValuesAsJavaWithQualifiedGroups() throws Exception {
+        CallAsk ask = new CallAsk("g:a", List.of(CallAsk.Value.of("a.b.Group#x", "5L")));
 
         CallAsk read = CallAsk.read(ask.json());
         assertEquals(ask, read);
-        assertEquals(RunCallsTest.class.getName(), read.values().getFirst().group());
-    }
-
-    @Test
-    void onlyWhatBothBotsLoadCrosses() throws NoSuchMethodException {
-        var method = RunCallsTest.class.getDeclaredMethod("onlyWhatBothBotsLoadCrosses");
-        assertEquals("PT2M", CallAsk.Value.of(method, Duration.ofMinutes(2)).orElseThrow().value());
-        assertEquals("java.time.DayOfWeek#MONDAY", CallAsk.Value.of(method, DayOfWeek.MONDAY).orElseThrow().value());
-        assertEquals("long", CallAsk.Value.of(method, 5L).orElseThrow().type());
-        assertEquals(Optional.empty(), CallAsk.Value.of(method, Double.NaN));
-        assertEquals(Optional.empty(), CallAsk.Value.of(method, new Object()));
-        assertEquals(Optional.empty(), CallAsk.Value.of(method, List.of("a")));
+        assertEquals("a.b.Group", read.values().getFirst().group());
+        assertThrows(IllegalArgumentException.class, () -> CallAsk.Value.of("x", "5L"));
     }
 
     @Test

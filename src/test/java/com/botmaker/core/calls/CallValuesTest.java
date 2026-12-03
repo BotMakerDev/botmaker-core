@@ -83,67 +83,20 @@ class CallValuesTest {
 
     @Test
     void aValueTheCallSetsReachesTheCalledBot() throws IOException {
-        CallAsk ask = setting(CallAsk.Value.ofSet(CALLED + "#other", "given"),
-                CallAsk.Value.ofSet(CALLED + "#account", "wins"));
+        CallAsk ask = setting(CallAsk.Value.of(CALLED + "#other", "\"given\""),
+                CallAsk.Value.of(CALLED + "#account", "\"wins\""));
 
         List<RunPlan.Pooled> values = pooled(ask, CallValues.CallerRun.NONE);
         assertEquals(Optional.of("\"given\""), value(values, CALLED, "other"));
         assertEquals(Optional.of("\"wins\""), value(values, CALLED, "account"));
+        assertTrue(values.stream().allMatch(RunPlan.Pooled::written), "the called run's grammar reads a set");
     }
 
     @Test
     void aSetOfAParameterTheBotLacksIsRefused() {
         CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
-                setting(CallAsk.Value.ofSet(CALLED + "#nothing", "x")), CallValues.CallerRun.NONE));
+                setting(CallAsk.Value.of(CALLED + "#nothing", "\"x\"")), CallValues.CallerRun.NONE));
         assertTrue(refused.getMessage().contains("has no parameter " + CALLED + "#nothing"), refused.getMessage());
-    }
-
-    @Test
-    void aSetOfTheWrongTypeIsRefused() {
-        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
-                setting(CallAsk.Value.ofSet(CALLED + "#other", 3)), CallValues.CallerRun.NONE));
-        assertTrue(refused.getMessage().contains("not a int"), refused.getMessage());
-    }
-
-    @Test
-    void aSetValueThatCannotBeWrittenIsRefused() {
-        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
-                setting(new CallAsk.Value("com.b.params.bot.Google", "other", "string", null),
-                        new CallAsk.Value("com.b.params.bot.Google", "account", "duration", "soon")),
-                CallValues.CallerRun.NONE));
-        assertTrue(refused.getMessage().contains("not a duration") || refused.getMessage().contains("cannot be written"),
-                refused.getMessage());
-    }
-
-    @Test
-    void aSpelledValueReachesAParameterOfOneOfItsTypes() throws IOException {
-        CallAsk ask = setting(CallAsk.Value.ofSpelled(CALLED + "#other", "a",
-                Optional.of("com.example.Name.of(\"a\")")));
-
-        assertEquals(Optional.of("com.example.Name.of(\"a\")"),
-                value(pooled(ask, CallValues.CallerRun.NONE), CALLED, "other"));
-    }
-
-    @Test
-    void aBoxedParameterAndABlockOfTextCross() throws IOException {
-        compiled(build.classes(), "com.b.params.bot.Google", "account", "other");
-        CallAsk ask = setting(CallAsk.Value.ofSpelled(CALLED + "#other", "a",
-                Optional.of("java.util.List.of(\"\"\"\n        a\n        b\\\n        \"\"\")")));
-
-        assertEquals(Optional.of("java.util.List.of(\"a\\nb\")"),
-                value(pooled(ask, CallValues.CallerRun.NONE), CALLED, "other"));
-    }
-
-    @Test
-    void aSpelledValueOfAnotherTypeOrNotDataIsRefused() {
-        CallValues.Refusal type = assertThrows(CallValues.Refusal.class, () -> pooled(
-                setting(CallAsk.Value.ofSpelled(CALLED + "#other", 3, Optional.of("3"))),
-                CallValues.CallerRun.NONE));
-        assertTrue(type.getMessage().contains("not a java.lang.Integer"), type.getMessage());
-        CallValues.Refusal code = assertThrows(CallValues.Refusal.class, () -> pooled(
-                setting(CallAsk.Value.ofSpelled(CALLED + "#other", "a", Optional.of("a + b"))),
-                CallValues.CallerRun.NONE));
-        assertTrue(code.getMessage().contains("cannot be written"), code.getMessage());
     }
 
     @Test

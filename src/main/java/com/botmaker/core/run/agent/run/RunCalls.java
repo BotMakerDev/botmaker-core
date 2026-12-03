@@ -51,9 +51,10 @@ final class RunCalls implements Calls.Service {
         List<CallAsk.Value> given = new ArrayList<>();
         for (Map.Entry<String, Object> set : sets.entrySet()) {
             try {
-                given.add(CallAsk.Type.of(set.getValue()).isPresent()
-                        ? CallAsk.Value.ofSet(set.getKey(), set.getValue())
-                        : CallAsk.Value.ofSpelled(set.getKey(), set.getValue(), spelled(set.getValue())));
+                String java = written(set.getValue()).orElseThrow(() -> new IllegalArgumentException(set.getKey()
+                        + " is set to a " + set.getValue().getClass().getName()
+                        + ", which no plugin of this bot writes"));
+                given.add(CallAsk.Value.of(set.getKey(), java));
             } catch (IllegalArgumentException e) {
                 return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
             }
@@ -70,8 +71,8 @@ final class RunCalls implements Calls.Service {
         }
     }
 
-    /** A plugin's {@code value} as Java, by the bot's own writer; empty when none writes it. */
-    private static Optional<String> spelled(Object value) {
+    /** {@code value} as Java, by the bot's own writer; empty when none writes it. */
+    private static Optional<String> written(Object value) {
         try {
             for (ParamsWriter writer : ServiceLoader.load(ParamsWriter.class)) {
                 Optional<String> java = writer.java(value);
@@ -87,11 +88,16 @@ final class RunCalls implements Calls.Service {
     static List<CallAsk.Value> values(CalledBot bot) {
         List<CallAsk.Value> out = new ArrayList<>();
         for (Map.Entry<Method, Object> set : ParamsMemory.setValues().entrySet()) {
-            CallAsk.Value.of(set.getKey(), set.getValue()).ifPresentOrElse(out::add, () -> System.err.println(
-                    "[BotMaker] " + set.getKey().getName() + " goes to " + bot + " at its value in params/: its type"
-                            + " does not cross a call"));
+            Method parameter = set.getKey();
+            written(set.getValue()).ifPresentOrElse(
+                    java -> out.add(new CallAsk.Value(parameter.getDeclaringClass().getName(), parameter.getName(),
+                            java)),
+                    () -> System.err.println("[BotMaker] " + parameter.getName() + " goes to " + bot
+                            + " at its value in params/: no plugin of this bot writes it"));
         }
-        for (Method forgot : ParamsMemory.forgotten()) out.add(CallAsk.Value.starting(forgot));
+        for (Method forgot : ParamsMemory.forgotten()) {
+            out.add(new CallAsk.Value(forgot.getDeclaringClass().getName(), forgot.getName(), ""));
+        }
         return out;
     }
 }

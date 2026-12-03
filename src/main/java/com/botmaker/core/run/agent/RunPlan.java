@@ -43,9 +43,16 @@ public record RunPlan(TracePlan trace, Optional<Path> runs, Optional<Path> inner
      * @param pool       the {@code @Pools} method it was dealt from, {@code group#method}, which the agent builds
      *                   again to check it lists what the core read; empty for a plugin's pool
      * @param elements   that pool's elements as the core read them, each as {@code Canonical} writes it
+     * @param written    {@code value} is a call's, as the caller's grammar wrote it, which the run's own grammar reads
      */
     public record Pooled(String owner, String method, String descriptor, String value, String pool,
-                         List<String> elements) {
+                         List<String> elements, boolean written) {
+
+        /** A value as {@code Canonical} writes it. */
+        public Pooled(String owner, String method, String descriptor, String value, String pool,
+                      List<String> elements) {
+            this(owner, method, descriptor, value, pool, elements, false);
+        }
 
         public Pooled {
             Objects.requireNonNull(owner, "owner");
@@ -114,6 +121,7 @@ public record RunPlan(TracePlan trace, Optional<Path> runs, Optional<Path> inner
             properties.setProperty(at + "descriptor", one.descriptor());
             properties.setProperty(at + "value", one.value());
             properties.setProperty(at + "pool", one.pool());
+            properties.setProperty(at + "written", Boolean.toString(one.written()));
             properties.setProperty(at + "elements", Integer.toString(one.elements().size()));
             for (int j = 0; j < one.elements().size(); j++) {
                 properties.setProperty(at + "elements." + j, one.elements().get(j));
@@ -133,7 +141,8 @@ public record RunPlan(TracePlan trace, Optional<Path> runs, Optional<Path> inner
             for (int j = 0; j < listed; j++) elements.add(properties.getProperty(at + "elements." + j, ""));
             pooled.add(new Pooled(properties.getProperty(at + "owner", ""), properties.getProperty(at + "method", ""),
                     properties.getProperty(at + "descriptor", ""), properties.getProperty(at + "value", ""),
-                    properties.getProperty(at + "pool", ""), elements));
+                    properties.getProperty(at + "pool", ""), elements,
+                    Boolean.parseBoolean(properties.getProperty(at + "written", "false"))));
         }
         String runId = properties.getProperty(RUN_ID, "").strip();
         return new RunPlan(TracePlan.from(properties), path(properties, RUNS), path(properties, INNER), pooled,

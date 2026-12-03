@@ -198,6 +198,10 @@ per user.
   load plugins and values with: keep those public. `parser.EditorFixture` is the core's own: a `CodeEditor` over a source
   string with no block drawn; `TestSources` gives the classpath and source root a test parses against.
 
+- A call's values are Java (2026-12-03): `CallAsk.Value` is `group`, `method`, `java`, and `RunPlan.Pooled.written`
+  makes the child's agent read it with the bot's `ParamsWriter.read`. Write no per-type code in the call path.
+  `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ParamsWriter`.
+
 ## Rules
 
 - Imports nothing above it: no `javafx`, no `com.botmaker.studio`, no SDK (`CoreLayersTest`).

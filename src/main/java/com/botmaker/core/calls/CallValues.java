@@ -24,7 +24,6 @@ import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 
-import javax.lang.model.SourceVersion;
 import java.io.IOException;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
@@ -105,86 +104,26 @@ final class CallValues {
     }
 
     /**
-     * One value the call {@code set} for a parameter of the called bot, which wins over any other value for it.
-     * Fails closed (2026-12-03): no such parameter in the build, a type it does not take or a value that cannot be
-     * written is a {@link Refusal}, never the parameter's starting value.
+     * One value the call {@code set} for a parameter of the called bot, which wins over any other value for it. No
+     * such parameter in the build is a {@link Refusal}; whether the value is one of its type the called run's own
+     * grammar says, which stops the run when it is not, never leaving the starting value.
      */
     private static void setOne(CalledBot bot, CallBuild build, CallAsk.Value set, List<RunPlan.Pooled> out)
             throws Refusal {
         String key = set.group() + "#" + set.method();
         String descriptor = descriptor(build.classes(), set.group(), set.method()).orElseThrow(
                 () -> new Refusal(bot.artifactId() + " has no parameter " + key));
-        CallAsk.Type type = CallAsk.Type.fromId(set.type());
-        // A primitive parameter and its box take the same value: a call's Object always arrives boxed.
-        String wanted = unboxed(descriptor);
-        boolean fits = type == CallAsk.Type.PLUGIN
-                ? spelledTypes(set.value()).anyMatch(name -> wanted.equals(unboxed(descriptorOfClass(name))))
-                : wanted.equals(unboxed(descriptorOf(type, set.value())));
-        if (!fits) {
-            throw new Refusal(key + " of " + bot.artifactId() + " is " + descriptor + ", not a " + (type
-                    == CallAsk.Type.PLUGIN ? spelledTypes(set.value()).findFirst().orElse(set.type()) : set.type()));
-        }
-        String java = java(set).orElseThrow(() -> new Refusal(key + " is set to a value that cannot be written: "
-                + set.value()));
+        if (set.java().isEmpty()) throw new Refusal(key + " is set to nothing");
         out.removeIf(pooled -> pooled.owner().equals(set.group()) && pooled.method().equals(set.method()));
-        out.add(new RunPlan.Pooled(set.group(), set.method(), descriptor, java, "", List.of()));
+        out.add(new RunPlan.Pooled(set.group(), set.method(), descriptor, set.java(), "", List.of(), true));
     }
 
-    /** The descriptor of a no-argument method returning a value of {@code type}; null for a type that has none. */
-    private static String descriptorOf(CallAsk.Type type, String words) {
-        return switch (type) {
-            case STRING -> "()Ljava/lang/String;";
-            case BOOLEAN -> "()Z";
-            case CHAR -> "()C";
-            case INT -> "()I";
-            case LONG -> "()J";
-            case DOUBLE -> "()D";
-            case FLOAT -> "()F";
-            case DURATION -> "()Ljava/time/Duration;";
-            case SECRET -> "()Lcom/botmaker/bot/secrets/Secret;";
-            case ENUM -> {
-                int hash = words.indexOf('#');
-                yield hash <= 0 ? null : descriptorOfClass(words.substring(0, hash));
-            }
-            case PLUGIN, STARTING, UNKNOWN -> null;
-        };
-    }
-
-    private static String unboxed(String descriptor) {
-        if (descriptor == null) return "";
-        return switch (descriptor) {
-            case "()Ljava/lang/Boolean;" -> "()Z";
-            case "()Ljava/lang/Character;" -> "()C";
-            case "()Ljava/lang/Byte;" -> "()B";
-            case "()Ljava/lang/Short;" -> "()S";
-            case "()Ljava/lang/Integer;" -> "()I";
-            case "()Ljava/lang/Long;" -> "()J";
-            case "()Ljava/lang/Float;" -> "()F";
-            case "()Ljava/lang/Double;" -> "()D";
-            default -> descriptor;
-        };
-    }
-
-    private static String descriptorOfClass(String binaryName) {
-        String name = binaryName.replace('.', '/');
-        // An array's binary name is its descriptor already.
-        return name.startsWith("[") ? "()" + name : "()L" + name + ";";
-    }
-
-    /** The class and supertypes a spelled value names ({@code CallAsk.Value.ofSpelled}), its own class first. */
-    private static Stream<String> spelledTypes(String words) {
-        int line = words.indexOf('\n');
-        return line <= 0 ? Stream.empty() : Stream.of(words.substring(0, line).split(","));
-    }
-
-    /** A spelled value's Java written one way; null for what is not data (a literal, a constant, a factory). */
-    private static String spelled(String words) {
-        int line = words.indexOf('\n');
-        if (line <= 0) return null;
+    /** A value's Java as {@code Canonical} writes it; empty for what is not data (a literal, a constant, a factory). */
+    private static Optional<String> canonical(String java) {
         try {
-            return JavaValue.parse(words.substring(line + 1)).map(Canonical::of).orElse(null);
+            return JavaValue.parse(java).map(Canonical::of);
         } catch (Canonical.Unwritten e) {
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -198,13 +137,13 @@ final class CallValues {
         Map<String, String> starting = null;
         for (CallAsk.Value value : set) {
             String key = value.group() + "#" + value.method();
-            if (CallAsk.Type.fromId(value.type()) == CallAsk.Type.STARTING) {
+            if (value.java().isEmpty()) {
                 if (starting == null) starting = values(level, List.of(caller.resolve(ParamsFitter.STARTING)));
                 String back = starting.get(key);
                 if (back == null) out.remove(key);
                 else out.put(key, back);
             } else {
-                java(value).ifPresentOrElse(java -> out.put(key, java), () -> System.err.println("[BotMaker] "
+                canonical(value.java()).ifPresentOrElse(java -> out.put(key, java), () -> System.err.println("[BotMaker] "
                         + value.method() + " as the caller's run set it does not cross a call: its file value goes"));
             }
         }
@@ -220,7 +159,11 @@ final class CallValues {
         ProjectConfig config = ProjectConfig.forDirectory(caller);
         Map<String, String> out = values(level,
                 List.of(caller.resolve(ParamsFitter.STARTING), config.parametersPackageDir()));
-        for (RunPlan.Pooled value : dealt) out.put(value.owner() + "#" + value.method(), value.value());
+        for (RunPlan.Pooled value : dealt) {
+            // One this run's own caller set is the grammar's Java, which a call of its own hands on written one way.
+            Optional<String> java = value.written() ? canonical(value.value()) : Optional.of(value.value());
+            java.ifPresent(one -> out.put(value.owner() + "#" + value.method(), one));
+        }
         return out;
     }
 
@@ -355,56 +298,6 @@ final class CallValues {
                 }
             }
         }
-    }
-
-    /** {@code value} written as the agent builds it; empty for a type this build does not know. */
-    static Optional<String> java(CallAsk.Value value) {
-        String words = value.value();
-        return Optional.ofNullable(switch (CallAsk.Type.fromId(value.type())) {
-            case STRING -> Canonical.string(words);
-            case CHAR -> words.length() == 1 ? Canonical.character(words.charAt(0)) : null;
-            case BOOLEAN -> Boolean.toString(Boolean.parseBoolean(words));
-            case INT -> number(words, "");
-            case LONG -> number(words, "L");
-            case DOUBLE -> number(words, "D");
-            case FLOAT -> number(words, "F");
-            case DURATION -> "java.time.Duration.parse(" + Canonical.string(words) + ")";
-            case ENUM -> enumConstant(words);
-            case SECRET -> "com.botmaker.bot.secrets.Secret.of(" + Canonical.string(words) + ")";
-            case PLUGIN -> spelled(words);
-            case STARTING, UNKNOWN -> null;
-        });
-    }
-
-    private static String number(String words, String suffix) {
-        try {
-            switch (suffix) {
-                case "" -> Integer.parseInt(words);
-                case "L" -> Long.parseLong(words);
-                default -> {
-                    double parsed = Double.parseDouble(words);
-                    if (!Double.isFinite(parsed)) return null;
-                }
-            }
-        } catch (NumberFormatException e) {
-            return null;
-        }
-        boolean negative = words.startsWith("-");
-        String digits = (negative ? words.substring(1) : words) + suffix;
-        return negative ? "-" + digits : digits;
-    }
-
-    /** {@code java.time.DayOfWeek#MONDAY} as {@code java.time.DayOfWeek.MONDAY}; a nested class's {@code $} a dot. */
-    private static String enumConstant(String words) {
-        int hash = words.indexOf('#');
-        if (hash <= 0 || hash == words.length() - 1) return null;
-        String type = words.substring(0, hash);
-        String constant = words.substring(hash + 1);
-        if (!type.startsWith("java.") && !type.startsWith("com.botmaker.bot.")) return null;
-        for (String part : (type.replace('$', '.') + "." + constant).split("\\.")) {
-            if (!SourceVersion.isIdentifier(part)) return null;
-        }
-        return type.replace('$', '.') + "." + constant;
     }
 
     /** The descriptor of {@code owner}'s method {@code name}, taking nothing, in the compiled {@code classes}. */

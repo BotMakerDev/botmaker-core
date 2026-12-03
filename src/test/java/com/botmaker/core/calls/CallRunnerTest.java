@@ -6,7 +6,6 @@ package com.botmaker.core.calls;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
-import com.botmaker.bot.secrets.Secret;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.core.run.RunTelemetry;
@@ -103,7 +102,7 @@ class CallRunnerTest {
         CallRunner runner = runner(caller, registry());
 
         CallAsk.Answer set = runner.call(new CallAsk(CALLEE.coordinate(), List.of(),
-                        List.of(CallAsk.Value.ofSet(LOGIN + "#name", "set \"now\""))).json(),
+                        List.of(CallAsk.Value.of(LOGIN + "#name", "\"set \\\"now\\\"\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("done", set.ending(), set.why());
         assertEquals("set \"now\"", Files.readString(callee.resolve("seen.txt")));
@@ -119,7 +118,7 @@ class CallRunnerTest {
     void aSetOfAParameterTheBotLacksFailsTheCall() throws Exception {
         callee("");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
-                        List.of(), List.of(CallAsk.Value.ofSet(LOGIN + "#nothing", "x"))).json(),
+                        List.of(), List.of(CallAsk.Value.of(LOGIN + "#nothing", "\"x\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("failed", answer.ending(), answer.why());
         assertTrue(answer.why().contains("has no parameter"), answer.why());
@@ -172,19 +171,18 @@ class CallRunnerTest {
     }
 
     @Test
-    void aSecretCrossesByName() throws Exception {
+    void aValueNoPluginOfTheCalledBotReadsStopsIt() throws Exception {
         Path callee = callee("""
                 java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().key().name());
                 """);
         Path caller = caller("from-caller");
-        CallAsk.Value value = CallAsk.Value.of(CallRunnerTest.class.getDeclaredMethod("secret"),
-                Secret.of("work-key")).orElseThrow();
-        assertEquals("work-key", value.value(), "only its name crosses");
+        // A bot with no plugin declaring Secret: nothing reads one.
         CallAsk.Answer answer = runner(caller, registry()).call(new CallAsk(CALLEE.coordinate(), List.of(),
-                        List.of(new CallAsk.Value(LOGIN, "key", value.type(), value.value()))).json(),
+                        List.of(CallAsk.Value.of(LOGIN + "#key",
+                                "com.botmaker.bot.secrets.Secret.of(\"work-key\")"))).json(),
                 Optional.empty(), status -> { }, event -> { });
-        assertEquals("done", answer.ending(), answer.why());
-        assertEquals("work-key", Files.readString(callee.resolve("seen.txt")));
+        assertEquals("failed", answer.ending(), answer.why());
+        assertTrue(Files.notExists(callee.resolve("seen.txt")), "the bot never ran on its starting value");
     }
 
     @Test
@@ -212,11 +210,6 @@ class CallRunnerTest {
                 new CallAsk(GROUP + ":stranger", List.of(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals("failed", answer.ending());
         assertTrue(answer.why().contains("is not a bot this one links"), answer.why());
-    }
-
-    @SuppressWarnings("unused") // its type is what a test reads
-    private static Secret secret() {
-        return Secret.of("x");
     }
 
     /** The called bot: a group {@code Login} of {@code name()} and {@code key()}, and a main of {@code body}. */
