@@ -10,7 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **A `-SNAPSHOT` plugin's `@Migrate` rules are read** (2026-12-03): the migration cache keeps the plugin's sources jar
-  beside its copy of the jar, where the rules are read. Before, `migration list` named none of them.
+  beside its copy of the jar, where the rules are read. Before, `migration list` named none of them. Sources older
+  than their jar, an earlier build's seen mid-install, wait for the next load.
 - **A group of the bot's own beside a called bot's copy of the same name** (2026-12-03): `JavaParameters.add` judges
   the name and finds the group only in the bot's own folders of `params/`, so a caller adds `Google.account` to its
   own `params/bot/Google.java` while a called bot's copy has one too. It was refused, as if the copy's name were taken.

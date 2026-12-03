@@ -17,6 +17,7 @@ import javax.tools.ToolProvider;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -650,6 +651,30 @@ class MigrateEngineTest {
         assertEquals("sources", Files.readString(kept));
         assertEquals(Optional.of(kept), PluginRules.sourcesJar(copy, lib));
         assertTrue(Files.isRegularFile(sources), "the installed sources are left");
+    }
+
+    /**
+     * A load between {@code mvn install} writing the jar and writing its sources sees the older build's sources: they
+     * are not kept for the new jar's copy, and the next load, once the new sources are in, keeps those.
+     */
+    @Test
+    void sourcesOlderThanTheirJarAreNotKeptForItsCopy() throws IOException {
+        Path cache = dir.resolve("api-cache-race");
+        Path folder = Files.createDirectories(dir.resolve("m2-race/lib/1.0-SNAPSHOT"));
+        Path jar = Files.copy(oldJar, folder.resolve("lib-1.0-SNAPSHOT.jar"));
+        Path sources = Files.writeString(folder.resolve("lib-1.0-SNAPSHOT-sources.jar"), "old build");
+        Files.setLastModifiedTime(sources, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() - 60_000));
+        Path project = dir.resolve("project-race");
+        ApiCache api = new ApiCache(cache);
+        api.loaded(project, List.of(jar.toString()));
+        Path copy = Path.of(api.previous(project, List.of(dir.resolve("upgraded.jar").toString())).getFirst());
+        PluginCoordinate lib = new PluginCoordinate("g", "lib");
+        assertTrue(PluginRules.sourcesJar(copy, lib).isEmpty(), "an older build's sources are not this jar's");
+
+        Files.writeString(sources, "new build");
+        Files.setLastModifiedTime(sources, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 1_000));
+        api.loaded(project, List.of(jar.toString()));
+        assertEquals("new build", Files.readString(PluginRules.sourcesJar(copy, lib).orElseThrow()));
     }
 
     @Test

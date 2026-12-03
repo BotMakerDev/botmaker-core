@@ -179,14 +179,28 @@ public final class ApiCache {
     /**
      * {@code jar}'s sources jar, installed beside it, copied beside its copy {@code <sha>.jar} as
      * {@code <sha>-sources.jar} when that has none (2026-12-03): {@link PluginRules} reads a plugin's {@code @Migrate}
-     * rules there, and found none for a {@code -SNAPSHOT} plugin before. One kept is never replaced: the copy's bytes
-     * never change, and the sources installed with them came first.
+     * rules there, and found none for a {@code -SNAPSHOT} plugin before. Sources older than the jar are an earlier
+     * build's, seen between {@code mvn install} writing the jar and writing them: left for the next load. One kept
+     * is never replaced: the copy's bytes never change. Best-effort: sources that cannot be kept leave the jar's copy.
      */
-    private void keepSources(Path jar, String sha) throws IOException {
+    private void keepSources(Path jar, String sha) {
         String name = jar.getFileName().toString();
         Path sources = jar.resolveSibling(name.substring(0, name.length() - ".jar".length()) + "-sources.jar");
         Path copy = root.resolve(sha + "-sources.jar");
-        if (!Files.isRegularFile(sources) || Files.exists(copy)) return;
+        try {
+            if (!Files.isRegularFile(sources) || Files.exists(copy)
+                    || Files.getLastModifiedTime(sources).compareTo(Files.getLastModifiedTime(jar)) < 0) {
+                return;
+            }
+            Files.createDirectories(root);
+            copySources(sources, copy);
+        } catch (IOException e) {
+            System.err.println("Could not keep the sources of " + jar.getFileName() + " for migrations: "
+                    + e.getMessage());
+        }
+    }
+
+    private void copySources(Path sources, Path copy) throws IOException {
         Path partial = Files.createTempFile(root, "sources", ".part");
         try {
             Files.copy(sources, partial, StandardCopyOption.REPLACE_EXISTING);
