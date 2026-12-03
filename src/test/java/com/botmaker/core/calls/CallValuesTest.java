@@ -5,11 +5,13 @@ package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.managed.TestValue;
 import com.botmaker.core.run.SideRunner.CallBuild;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.java.parse.JavaLevel;
+import com.botmaker.plugin.api.source.ManagedValue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -158,6 +160,46 @@ class CallValuesTest {
         assertEquals(Optional.of("\"start\""), value(values, CALLED, "account"));
         assertEquals(Optional.empty(), value(pooled(ask, CallValues.CallerRun.NONE),
                 "com.b.params.com_github_p.q.Running", "place"), "one not followed stays at its starting value");
+    }
+
+    static final ManagedValue<Integer> FOLLOWED = ManagedValue.param(TestValue.Id.PAUSE).in(TestValue.Holder.SDK)
+            .startsAs(CallValuesTest::pause).shown("Pause").followsCaller().because("Followed.");
+
+    public static int pause() {
+        return 1;
+    }
+
+    @Test
+    void onlyAFollowedMarkPairsNotEveryMarkOfItsPlugin() throws IOException {
+        // A live call handed every SDK parameter of its caller, its plan too, when only the place followed (2026-12-03).
+        String group = """
+                package %s.params.com_github_p.q;
+
+                import %s;
+                import com.botmaker.bot.params.Param;
+
+                @Param
+                public class Running {
+                    @TestValue(TestValue.Id.PAUSE)
+                    public int pause() {
+                        return 2;
+                    }
+
+                    @TestValue(TestValue.Id.DO_SETUP)
+                    public boolean doSetup() {
+                        return true;
+                    }
+                }
+                """;
+        write(caller, "starting-params/com_github_p/q/Running.java",
+                group.formatted("com.a", TestValue.class.getCanonicalName()));
+        write(called, "starting-params/com_github_p/q/Running.java",
+                group.formatted("com.b", TestValue.class.getCanonicalName()));
+        compiled(build.classes(), "com.b.params.com_github_p.q.Running", "pause", "doSetup");
+
+        List<CallValues.BoundPair> pairs = CallValues.following(LEVEL, caller, called, build.classes(),
+                List.of(FOLLOWED));
+        assertEquals(List.of("pause"), pairs.stream().map(pair -> pair.theirs().method()).toList());
     }
 
     private List<RunPlan.Pooled> pooled(CallAsk ask, CallValues.CallerRun run) throws IOException {

@@ -25,12 +25,23 @@ public final class HeldRun implements AutoCloseable {
 
     private final RunRegistry registry;
     private final String runId;
+    /** False for a run another holds ({@link #dealt}): closing it frees nothing. */
+    private final boolean owned;
     private final AtomicBoolean open = new AtomicBoolean(true);
     private final List<Path> forgotten = new CopyOnWriteArrayList<>();
 
-    private HeldRun(RunRegistry registry, String runId) {
+    private HeldRun(RunRegistry registry, String runId, boolean owned) {
         this.registry = registry;
         this.runId = runId;
+        this.owned = owned;
+    }
+
+    /**
+     * The run of several {@link PooledRuns} holds as {@code runId}, for what its calls and statuses go by (2026-12-03):
+     * its own end frees it, so closing this handle frees nothing.
+     */
+    public static HeldRun dealt(RunRegistry registry, String runId) {
+        return new HeldRun(registry, runId, false);
     }
 
     /**
@@ -46,7 +57,7 @@ public final class HeldRun implements AutoCloseable {
         String runId = RunRegistry.newRunId();
         try {
             registry.hold(LiveRun.calledBy(runId, bot, List.of(), List.of(), parent));
-            return Optional.of(new HeldRun(registry, runId));
+            return Optional.of(new HeldRun(registry, runId, true));
         } catch (UncheckedIOException | IllegalStateException e) {
             System.err.println("This run's claims are not checked against other runs: " + e.getMessage());
             return Optional.empty();
@@ -89,7 +100,7 @@ public final class HeldRun implements AutoCloseable {
     /** Frees it and every claim it made, and deletes its files; once. */
     @Override
     public void close() {
-        if (!open.getAndSet(false)) return;
+        if (!open.getAndSet(false) || !owned) return;
         registry.release(runId);
         for (Path file : forgotten) {
             try {

@@ -176,6 +176,18 @@ class RunRegistryTest {
     }
 
     @Test
+    void aDealtRunsHandleNamesItsRunAndNeverFreesIt() {
+        // A run of several is held by PooledRuns until its process ends: the handle its calls go by frees nothing.
+        RunRegistry registry = registry();
+        HeldRun owner = HeldRun.open(registry, "farm").orElseThrow();
+        HeldRun dealt = HeldRun.dealt(registry, owner.runId());
+        assertEquals(owner.runId(), dealt.runId());
+
+        dealt.close();
+        assertEquals(List.of(owner.runId()), registry.live().stream().map(LiveRun::runId).toList());
+    }
+
+    @Test
     void aClaimIsRefusedToAnotherRunAndFreedWithItsRun() {
         RunRegistry registry = registry();
         registry.hold(run("r1", "farm"));

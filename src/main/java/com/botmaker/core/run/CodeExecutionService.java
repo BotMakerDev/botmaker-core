@@ -828,12 +828,23 @@ public class CodeExecutionService {
                     // No session hand-off: the project's one live session would put every run on one window.
                     command.addAll(new Launch(null, config.entryClassName(), List.of()).tail(classpath));
                     Files.createDirectories(outputs);
-                    Process process = new ProcessBuilder(command).directory(config.projectPath().toFile())
+                    ProcessBuilder builder = new ProcessBuilder(command).directory(config.projectPath().toFile())
                             .redirectErrorStream(true)
-                            .redirectOutput(outputs.resolve(runId + ".log").toFile())
-                            .start();
+                            .redirectOutput(outputs.resolve(runId + ".log").toFile());
+                    // Its own channel, so it calls bots with what it was dealt and its cards are kept (2026-12-03);
+                    // its trace stays in its log, out of the one run's view.
+                    TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
+                            Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()));
+                    Process process;
+                    try {
+                        process = builder.start();
+                    } catch (IOException | RuntimeException notStarted) {
+                        if (channel != null) channel.close();
+                        throw notStarted;
+                    }
                     several.add(process);
                     process.onExit().thenRun(() -> {
+                        if (channel != null) channel.close();
                         several.remove(process);
                         commitHostValues("Run " + runId + " of " + config.projectPath().getFileName());
                         try {

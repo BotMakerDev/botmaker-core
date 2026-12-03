@@ -26,6 +26,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A called bot keeps its own plan and settings** (2026-12-03): a call handed every parameter of the caller's plugin
+  whose plugin had one that follows the caller, so a called bot ran on its caller's `plan()` (often none) instead of its
+  own. Only the followed ones (the place, the capture) and what the called bot marks `@Param.FromCaller` are handed now
+  (`CallValues.marked`).
+- **A run of several can call a bot** (2026-12-03): each run `run_bot {runs}` starts gets its own channel, so its calls
+  are served with what it was dealt and its cards are kept (`HeldRun.dealt`); a dealt run's call failed with *calls are
+  served only in a BotMaker run*.
 - **A `-SNAPSHOT` plugin's `@Migrate` rules are read** (2026-12-03): the migration cache keeps the plugin's sources jar
   beside its copy of the jar, where the rules are read. Before, `migration list` named none of them. Sources older
   than their jar, an earlier build's seen mid-install, wait for the next load.

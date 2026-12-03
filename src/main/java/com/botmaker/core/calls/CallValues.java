@@ -37,6 +37,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -199,10 +201,14 @@ final class CallValues {
         return out;
     }
 
-    /** By id, the method of {@code project}'s groups that carries the mark of one of {@code known}. */
+    /**
+     * By id, the method of {@code project}'s groups that carries the mark of one of {@code known}: that value's own id,
+     * not just its plugin's marker, or every parameter of the plugin would follow the caller, its plan too.
+     */
     private static Map<String, Ref> marked(JavaLevel level, Path project,
                                                      Collection<ManagedValue<?>> known) throws IOException {
         ProjectConfig config = ProjectConfig.forDirectory(project);
+        Set<String> ids = known.stream().map(ManagedValue::id).collect(Collectors.toSet());
         Map<String, Ref> out = new LinkedHashMap<>();
         for (Path root : List.of(project.resolve(ParamsFitter.STARTING), config.parametersPackageDir())) {
             if (!Files.isDirectory(root)) continue;
@@ -218,8 +224,9 @@ final class CallValues {
                     if (!(each instanceof TypeDeclaration group) || BotAnnotation.PARAM.on(group) == null) continue;
                     for (MethodDeclaration method : group.getMethods()) {
                         Annotation mark = ManagedIds.on(method, known);
-                        if (mark == null) continue;
-                        out.putIfAbsent(ManagedIds.idOf(mark, known), new Ref(
+                        String id = ManagedIds.idOf(mark, known);
+                        if (!ids.contains(id)) continue;
+                        out.putIfAbsent(id, new Ref(
                                 pack + "." + group.getName().getIdentifier(), method.getName().getIdentifier()));
                     }
                 }
