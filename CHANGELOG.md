@@ -35,26 +35,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **`params add`, `link` and `unlink`** (2026-12-03): the MCP's `params` tool declares a bot's own parameter (its
-  type read as `add_method` reads one, `SignatureNames.valueType`) and links or unlinks a called bot's parameter,
-  through `StudioDriver.addParam` and `linkParam`, which Studio serves.
-- `ParamLinks.candidates(project, Collection<Ref>, plugins)` (2026-12-03): what each of several of the bot's
-  parameters may be linked to, the sources read once; the Parameters window asks it on each reload.
-- **Linked parameters** (2026-12-02, spec `2026-11-30-linked-parameters-design.md`): `calls.ParamLinks` links a called
-  bot's parameter to one of the caller's own in `calls/Links.java` (`Request.LinkParam`, `UnlinkParam`;
-  `CoreClient.linkParam`, `unlinkParam`), refused with a sentence for another type, a parameter that changes during a
-  run or in a run-written group, or a called parameter already linked. Each fit drops a line whose parameter is gone,
-  said in the run output. At a call the linked parameter takes the caller's value: what its run was handed
-  (`run.claims.DealtValues`), else its `params/`, else `starting-params/`; a link joining two types ends the call
-  `Failed`.
+- **A call the core cannot hand its inputs is a compile error** (2026-12-03, spec
+  `2026-12-03-called-bot-inputs-design.md`): before each compile `calls.CallChecks` matches every
+  `Calls.call(Bots.X)` and `Calls.bot(Bots.X).with(…).run()` of the bot against what the called bot marks
+  `@Param.FromCaller`, read on this PC without the network, and a call with no parameter of a marked type, several
+  and no `with` naming one, or a `with` naming a method the caller lacks fails the compile at its line, told as
+  `Diagnostics`. A called bot that cannot be found or read is not judged.
+- **Open removes the old copies** (2026-12-03, same spec): `project.CalledCopies.clean`, an open-time step, backs up
+  to `.botmaker/values-removed/called-copies-<ms>/` and deletes each called bot's copy (a `starting-params/` folder
+  marked `.called-bot` and its `params/` twin) and `calls/Links.java`, saying one line per removal.
+- **`params add`** (2026-12-03): the MCP's `params` tool declares a bot's own parameter (its type read as
+  `add_method` reads one, `SignatureNames.valueType`), through `StudioDriver.addParam`, which Studio serves.
 - A plugin parameter declared `followsCaller()` that both bots bind takes the caller's value at a call.
 - **A plugin's pool for a type is dealt** (2026-12-02): `PluginPool.fills(GoogleAccount.class)` fills every
   parameter of exactly that type in the bot's own groups that changes outside a run (`BoundMethods.ofType`), each a
   different element, held under `type:<class>` so no two runs or bots hold one; it deals after the pools listed
   before it, and a bot's own pool on one of those methods is refused as for a parameter pool. Its offers are listed
   when too few are free.
-- A type of a jar the caller resolves crosses into a called bot's copy (`ChainParams.crossing`), as `java.*` and
-  bot-api's do.
+
+### Removed
+
+- **A called bot's copy of its parameters and the links** (2026-12-03, spec `2026-12-03-called-bot-inputs-design.md`):
+  `calls.ChainParams` (each compile's copy of a called bot's `params/bot/` groups into the caller's
+  `params/<g>/<a>/`), `calls.ParamLinks` and `calls/Links.java`, `Request.LinkParam` and `UnlinkParam`
+  (`CoreClient.linkParam`, `unlinkParam`), and the MCP's `params link` and `unlink` (`StudioDriver.linkParam`). A
+  called bot takes from its caller only what it marks `@Param.FromCaller`, matched by type at each call.
 
 ### Fixed
 

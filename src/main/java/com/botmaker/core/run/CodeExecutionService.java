@@ -5,8 +5,7 @@ package com.botmaker.core.run;
 
 import com.botmaker.core.calls.CallRunner;
 import com.botmaker.core.calls.CalledBots;
-import com.botmaker.core.calls.ChainParams;
-import com.botmaker.core.calls.ParamLinks;
+import com.botmaker.core.calls.CallChecks;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
@@ -49,13 +48,16 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Compiles, runs and tries the open bot, and says how it goes as {@link CoreEvent}s: {@code RunState},
@@ -86,6 +88,8 @@ public class CodeExecutionService {
     private final Object counting = new Object();
     /** A try runs in {@link #tries}: a stop interrupts it there rather than killing a process. */
     private volatile boolean trying;
+    /** The files, below the source root, the last {@link #checkCalls} marked: the next clears those it no longer does. */
+    private volatile Set<String> callMarked = Set.of();
     private WarmTries tries;
     private ConsoleBatcher tryConsole;
 
@@ -482,6 +486,8 @@ public class CodeExecutionService {
         // when javac still refuses the file alone.
         fitParams();
 
+        if (!checkCalls()) return false;
+
         Files.createDirectories(compiledOutputPath);
         StringBuilder output = new StringBuilder();
         boolean compiled = compileSources(snapshot, compiledOutputPath, output);
@@ -517,7 +523,6 @@ public class CodeExecutionService {
      */
     public void fitParams() {
         fitBots();
-        fitChain();
         Path params = config.parametersPackageDir().toAbsolutePath().normalize();
         List<ParamsFitter.Fitted> fitted;
         try {
@@ -554,37 +559,33 @@ public class CodeExecutionService {
     }
 
     /**
-     * Copies the parameters of the bots this bot calls into its {@code starting-params/} (spec 2026-11-29 §5.4), which
-     * the fit then carries into {@code params/}; one WARN per parameter callers cannot set, when a copy changed. A bot
-     * that links none and kept no copy is left alone; never asks the network, never throws.
+     * Whether every call of a bot this bot calls can hand it what it takes (spec 2026-12-03, {@link CallChecks}): each
+     * that cannot is an error at its line, printed as javac's are and told as {@code Diagnostics}, and the compile is
+     * refused. A check that cannot read the bots passes, the call itself saying why at its run; never asks the network.
      */
-    private void fitChain() {
+    private boolean checkCalls() {
         Path project = config.projectPath();
+        List<CallChecks.Problem> problems;
         try {
-            // A pom that does not read lists no link: taken for an unlink, it would drop every copy.
-            if (CalledBots.coordinate(project).isEmpty()) return;
-            if (CalledBots.links(project).isEmpty() && !ChainParams.hasCopies(project)) return;
-            CalledBots.Chain chain = CalledBots.resolve(project, StudioProjectSettings.devModeIn(project),
-                    CalledBots.Places.ofThisPcOffline());
-            ChainParams.Fitted fitted = ChainParams.fit(state.level(), project,
-                    config.parametersPackageDir().toAbsolutePath().normalize(), config.mainPackage(), chain,
-                    ChainParams.crossing(state.getResolvedClasspath()));
-            // a parameter an unlink or an update took away takes no value any more (spec 2026-11-30)
-            List<String> said = new ArrayList<>();
-            boolean pruned = false;
-            try {
-                pruned = !ParamLinks.prune(project, said).isEmpty();
-            } catch (IOException | RuntimeException e) {
-                said.add("the links of the bots' parameters could not be fitted: " + e.getMessage());
-            }
-            said.forEach(line -> warn("WARN " + line));
-            if (fitted.changed().isEmpty() && !pruned) return;
-            fitted.notes().forEach(note -> warn("WARN " + note.bot() + "'s " + note.parameter() + " is left out of"
-                    + " this bot's copy: " + note.why() + "."));
-            sourcesWritten.run();
+            problems = CallChecks.check(state.level(), project, StudioProjectSettings.devModeIn(project));
         } catch (IOException | RuntimeException e) {
-            warn("WARN the parameters of the bots this bot calls could not be copied: " + e.getMessage());
+            warn("WARN the calls of other bots could not be checked: " + e.getMessage());
+            return true;
         }
+        Path root = config.sourceRoot().toAbsolutePath().normalize();
+        Map<String, List<CoreEvent.Diagnostics.Problem>> byFile = new LinkedHashMap<>();
+        for (CallChecks.Problem problem : problems) {
+            print(project.relativize(problem.file()) + ":" + problem.line() + ": error: " + problem.why() + "\n");
+            byFile.computeIfAbsent(root.relativize(problem.file().toAbsolutePath().normalize()).toString(),
+                    file -> new ArrayList<>()).add(new CoreEvent.Diagnostics.Problem(
+                    "", CoreEvent.Diagnostics.Severity.ERROR, problem.line(), problem.why()));
+        }
+        // A file marked by the last check and fixed since is told an empty list, which clears its marks.
+        for (String fixed : callMarked) byFile.putIfAbsent(fixed, List.of());
+        byFile.forEach((file, each) -> events.accept(new CoreEvent.Diagnostics(file, each)));
+        callMarked = byFile.entrySet().stream().filter(entry -> !entry.getValue().isEmpty()).map(Map.Entry::getKey)
+                .collect(Collectors.toUnmodifiableSet());
+        return problems.isEmpty();
     }
 
     /**

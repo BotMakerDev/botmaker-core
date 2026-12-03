@@ -28,7 +28,6 @@ final class ProjectTools {
     private static final String OLD_TYPE = "the old type, as list names it";
     private static final String ELEMENT = "the element, as list names it: GameScreen#marker(ImageTemplate)";
     private static final String PARAM = "the parameter: Class.name, or its name alone when only one has it";
-    private static final String LINKED = "called bot's, as list names it: Bot:Class.name";
 
     /** {@code versions}: the bot's saved versions. */
     sealed interface Versions {
@@ -157,16 +156,6 @@ final class ProjectTools {
                    @Describe("type, as add_method names one") String type)
                 implements Params {
         }
-
-        @Describe("a called bot's parameter takes the value of one of the bot's own, same type")
-        record Link(@Describe("own, Class.name") String param,
-                    @Describe(LINKED) String to) implements Params {
-        }
-
-        @Describe("undo a link")
-        record Unlink(@Describe("own, Class.name") String param,
-                      @Describe(LINKED) String to) implements Params {
-        }
     }
 
     record DeleteField(@Describe(value = FILE, optional = true) String file,
@@ -236,8 +225,6 @@ final class ProjectTools {
                             case Params.Reset reset -> driver.resetParam(reset.param(), yes(reset.confirm()));
                             case Params.Add add -> driver.addParam(add.group(), add.name(),
                                     SignatureNames.valueType(add.type()));
-                            case Params.Link link -> driver.linkParam(link.param(), link.to(), true);
-                            case Params.Unlink unlink -> driver.linkParam(unlink.param(), unlink.to(), false);
                         }),
                 said("delete_field",
                         "Delete a field of the bot's code nothing uses any more, a safety version saved first. "

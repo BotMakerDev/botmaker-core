@@ -7,7 +7,6 @@ import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.calls.CallLinks;
 import com.botmaker.core.calls.ChainUpdate;
-import com.botmaker.core.calls.ParamLinks;
 import com.botmaker.core.assist.AssistTurn;
 import com.botmaker.core.assist.LiveBot;
 import com.botmaker.core.edit.CoreEditor;
@@ -670,9 +669,6 @@ public final class OpenProject implements AutoCloseable {
             case Request.UnlinkBot asked -> linked(() -> CallLinks.unlink(directory(), CalledBot.from(asked.bot()))
                     ? CallLinks.Outcome.Linked.of(true)
                     : new CallLinks.Outcome.Refused(asked.bot() + " is not a bot this one calls."));
-            case Request.LinkParam asked ->
-                    paramLinked(() -> ParamLinks.link(directory(), asked.mine(), asked.theirs(), PluginHost.classLoader()));
-            case Request.UnlinkParam asked -> paramLinked(() -> ParamLinks.unlink(directory(), asked.mine(), asked.theirs()));
             case Request.ApplyUpdate asked -> linked(() -> {
                 CalledBot bot = CalledBot.from(asked.bot());
                 ChainUpdate.Update update = ChainUpdate.plan(directory(), bot, asked.version(), devMode());
@@ -871,25 +867,10 @@ public final class OpenProject implements AutoCloseable {
         }
         if (outcome instanceof CallLinks.Outcome.Refused(String why)) return new EditResult.Refused(why);
         EditResult reloaded = reload();
-        // The names of the bots it calls and their parameters' copies follow the pom now, not at the next run's
-        // compile: a block names a bot as soon as it is linked (2026-12-02).
+        // The names of the bots it calls follow the pom now, not at the next run's compile: a block names a bot as soon
+        // as it is linked (2026-12-02).
         if (reloaded instanceof EditResult.Accepted) fitParams();
         return reloaded;
-    }
-
-    /** A link of a called bot's parameter made or undone in {@code calls/Links.java}; refused with the sentence. */
-    private EditResult paramLinked(ParamLinkChange change) {
-        try {
-            if (!change.make().isEmpty()) sourcesWritten();
-            return new EditResult.Accepted(List.of());
-        } catch (IOException e) {
-            return new EditResult.Refused(e.getMessage());
-        }
-    }
-
-    @FunctionalInterface
-    private interface ParamLinkChange {
-        List<Path> make() throws IOException;
     }
 
     /**

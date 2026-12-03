@@ -16,7 +16,6 @@ import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.PluginWrite;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.trial.TrialAsk;
-import com.botmaker.java.edit.LinksFile;
 import com.botmaker.java.grammar.JavaValue;
 import org.junit.jupiter.api.Test;
 
@@ -50,10 +49,6 @@ class RequestJsonTest {
                 new Request.DevReload(33, "com.github.BotMakerDev", "botmaker-sdk", "Keep exploring"),
                 new Request.LinkBot(34, "com.github.me:GoogleChooseAccount", "0.3.0"),
                 new Request.UnlinkBot(35, "com.github.me:GoogleChooseAccount"),
-                new Request.LinkParam(36, new LinksFile.Ref("com.a.params.bot.Google", "account"),
-                        new LinksFile.Ref("com.a.params.com_github_x.b.Google", "account")),
-                new Request.UnlinkParam(37, new LinksFile.Ref("com.a.params.bot.Google", "account"),
-                        new LinksFile.Ref("com.a.params.com_github_x.b.Google", "account")),
                 new Request.ApplyUpdate(36, "com.github.me:GoogleChooseAccount", "0.3.0"),
                 new Request.Compile(11),
                 new Request.Run(12),

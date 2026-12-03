@@ -11,7 +11,6 @@ import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.Canonical;
 import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.project.managed.ManagedIds;
-import com.botmaker.java.edit.LinksFile;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.JavaValue;
@@ -69,6 +68,9 @@ final class CallValues {
 
     /** One plugin parameter that follows its caller: the caller's method {@code mine}, the called bot's {@code theirs}. */
     record BoundPair(PoolSources.Target mine, PoolSources.Target theirs) {}
+
+    /** A parameter's method: its group, {@code pkg.Group}, and its name. */
+    private record Ref(String owner, String method) {}
 
     /** The call cannot go: the called bot's inputs do not meet the caller's parameters ({@link CallInputs.Refused}). */
     static final class Refusal extends IOException {
@@ -184,11 +186,11 @@ final class CallValues {
     static List<BoundPair> following(JavaLevel level, Path caller, Path called, Path classes,
                                      Collection<ManagedValue<?>> followed) throws IOException {
         if (followed.isEmpty()) return List.of();
-        Map<String, LinksFile.Ref> mine = marked(level, caller, followed);
-        Map<String, LinksFile.Ref> theirs = marked(level, called, followed);
+        Map<String, Ref> mine = marked(level, caller, followed);
+        Map<String, Ref> theirs = marked(level, called, followed);
         List<BoundPair> out = new ArrayList<>();
         mine.forEach((id, ref) -> {
-            LinksFile.Ref other = theirs.get(id);
+            Ref other = theirs.get(id);
             if (other == null) return;
             descriptor(classes, other.owner(), other.method()).ifPresent(descriptor -> out.add(new BoundPair(
                     new PoolSources.Target(ref.owner(), ref.method(), descriptor, ""),
@@ -198,10 +200,10 @@ final class CallValues {
     }
 
     /** By id, the method of {@code project}'s groups that carries the mark of one of {@code known}. */
-    private static Map<String, LinksFile.Ref> marked(JavaLevel level, Path project,
+    private static Map<String, Ref> marked(JavaLevel level, Path project,
                                                      Collection<ManagedValue<?>> known) throws IOException {
         ProjectConfig config = ProjectConfig.forDirectory(project);
-        Map<String, LinksFile.Ref> out = new LinkedHashMap<>();
+        Map<String, Ref> out = new LinkedHashMap<>();
         for (Path root : List.of(project.resolve(ParamsFitter.STARTING), config.parametersPackageDir())) {
             if (!Files.isDirectory(root)) continue;
             List<Path> files;
@@ -217,7 +219,7 @@ final class CallValues {
                     for (MethodDeclaration method : group.getMethods()) {
                         Annotation mark = ManagedIds.on(method, known);
                         if (mark == null) continue;
-                        out.putIfAbsent(ManagedIds.idOf(mark, known), new LinksFile.Ref(
+                        out.putIfAbsent(ManagedIds.idOf(mark, known), new Ref(
                                 pack + "." + group.getName().getIdentifier(), method.getName().getIdentifier()));
                     }
                 }

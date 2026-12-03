@@ -301,14 +301,6 @@ public interface StudioDriver extends BotRuns {
         throw new IllegalArgumentException("Studio adds no parameters here.");
     }
 
-    /**
-     * Links ({@code on}) or unlinks the called bot's parameter {@code to}, {@code Bot:Class.name}, to the bot's own
-     * {@code param} (spec {@code 2026-11-30-linked-parameters-design.md}).
-     */
-    default String linkParam(String param, String to, boolean on) {
-        throw new IllegalArgumentException("Studio links no parameters here.");
-    }
-
     /** Deletes the field {@code field} of {@code file}, refused while anything uses it. */
     default String deleteField(String file, String field) {
         throw new IllegalArgumentException("Studio deletes no fields here.");

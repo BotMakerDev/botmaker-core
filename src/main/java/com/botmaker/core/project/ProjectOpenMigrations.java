@@ -54,6 +54,9 @@ public final class ProjectOpenMigrations {
         report.addAll(contract.report());
         contract.rewritten().forEach((file, updated) -> refreshCachedSource(state, activeFileRewritten, file, updated));
 
+        // 1c. Called bots' inputs (2026-12-03): what the copies of their parameters and calls/Links.java left goes.
+        report.addAll(CalledCopies.clean(config));
+
         // 2. Restore what was deleted outside the Studio.
         //
         //    Two passes used to sit above this one and both are gone with the generator they served.
