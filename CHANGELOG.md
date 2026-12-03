@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **A call hands the called bot what it marks `@Param.FromCaller`** (2026-12-03, spec
+  `2026-12-03-called-bot-inputs-design.md`): `calls.CallInputs` reads the marked parameters off the called bot's
+  `starting-params/` and matches each by type (`TypeNodes.same`) to the caller's parameter, the call's `with` choosing
+  among several; none, or several and none named, fails the call before it starts, saying which. The caller's value is
+  what its run set, else was dealt, else its `params/`, else its `starting-params/`. Nothing else of the caller reaches
+  the called bot: the copy's values and `calls/Links.java` are no longer read at a call. `CallAsk` carries `with`, and
+  its values are the caller's own parameters, by their group's qualified name.
+
 ### Fixed
 
 - **A `-SNAPSHOT` plugin's `@Migrate` rules are read** (2026-12-03): the migration cache keeps the plugin's sources jar

@@ -4,7 +4,6 @@
 package com.botmaker.core.run.agent.run;
 
 import com.botmaker.bot.calls.CallResult;
-import com.botmaker.plugin.api.PluginState;
 import org.junit.jupiter.api.Test;
 
 import java.time.DayOfWeek;
@@ -18,10 +17,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class RunCallsTest {
 
     @Test
-    void aCopysPackageIsSpelledAsTheCoreSpellsIt() {
-        for (String part : List.of("com.github.BotMakerDev", "google-sign-in", "9lives", "a$b", "Ünïcode")) {
-            assertEquals(PluginState.part(part), RunCalls.part(part), part);
-        }
+    void anAskCarriesItsWithAndQualifiedGroups() throws Exception {
+        var method = RunCallsTest.class.getDeclaredMethod("onlyWhatBothBotsLoadCrosses");
+        String key = CallAsk.key(method);
+        assertEquals(RunCallsTest.class.getName() + "#onlyWhatBothBotsLoadCrosses", key);
+        CallAsk ask = new CallAsk("g:a", List.of(key), List.of(CallAsk.Value.of(method, "x").orElseThrow()));
+
+        CallAsk read = CallAsk.read(ask.json());
+        assertEquals(ask, read);
+        assertEquals(RunCallsTest.class.getName(), read.values().getFirst().group());
     }
 
     @Test

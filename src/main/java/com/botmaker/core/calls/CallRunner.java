@@ -101,7 +101,7 @@ public final class CallRunner implements CallHost {
         }
         card.accept(waiting(bot));
         try {
-            return CallAsk.Answer.of(run(bot, read.values(), callerRun.map(HeldRun::runId).orElse(""), events));
+            return CallAsk.Answer.of(run(bot, read, callerRun.map(HeldRun::runId).orElse(""), events));
         } finally {
             card.accept(TelemetryEvent.Status.none(CARD));
         }
@@ -123,7 +123,7 @@ public final class CallRunner implements CallHost {
         return new TelemetryEvent.Status(CARD, "waiting on " + bot.artifactId(), 0, 0, List.of(), List.of(), false);
     }
 
-    private CallResult run(CalledBot bot, List<CallAsk.Value> set, String parent, Consumer<CoreEvent> events) {
+    private CallResult run(CalledBot bot, CallAsk ask, String parent, Consumer<CoreEvent> events) {
         Path dir;
         try {
             Optional<Path> found = folderOf(bot);
@@ -147,7 +147,9 @@ public final class CallRunner implements CallHost {
             JavaLevel level = JavacRelease.level(caller);
             CallValues.CallerRun callerRun = new CallValues.CallerRun(DealtValues.of(parent),
                     CallValues.following(level, caller, dir, build.classes(), followed()));
-            pooled = CallValues.pooled(level, caller, bot, build, set, callerRun);
+            pooled = CallValues.pooled(level, caller, dir, bot, build, ask, callerRun);
+        } catch (CallValues.Refusal e) {
+            return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
         } catch (IOException e) {
             return new CallResult.Failed("the caller's values for " + bot.artifactId() + " could not be read: "
                     + e.getMessage());

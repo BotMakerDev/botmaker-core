@@ -16,14 +16,16 @@ import java.util.Optional;
 
 /**
  * A call of another bot as the caller's run asks the host for it (spec {@code 2026-11-29-bot-contract-design.md}
- * §5.5): the bot, and each value of its parameters this run set, typed, never Java. The core reads the rest of the
- * caller's values off its {@code params/} by the grammar. It crosses as the prompt of a {@code call} ask, and its
- * answer is a {@link Answer}.
+ * §5.5): the bot, the caller's parameters its {@code with} names, and each value of the caller's own parameters this
+ * run set, typed, never Java (spec {@code 2026-12-03-called-bot-inputs-design.md}). The core reads the rest of the
+ * caller's values off its {@code params/} by the grammar, and hands the called bot those of the types it takes. It
+ * crosses as the prompt of a {@code call} ask, and its answer is a {@link Answer}.
  *
  * @param bot    the called bot, {@code groupId:artifactId}
- * @param values what this run set (or forgot) of that bot's parameters in its own copy
+ * @param with   the caller's parameters the call names, each {@code pkg.Group#method}
+ * @param values what this run set (or forgot) of the caller's own parameters
  */
-public record CallAsk(String bot, List<Value> values) {
+public record CallAsk(String bot, List<String> with, List<Value> values) {
 
     /** The ask kind a call goes as on the run's channel. */
     public static final String KIND = "call";
@@ -32,11 +34,17 @@ public record CallAsk(String bot, List<Value> values) {
 
     public CallAsk {
         Objects.requireNonNull(bot, "bot");
+        with = with == null ? List.of() : List.copyOf(with);
         values = values == null ? List.of() : List.copyOf(values);
     }
 
+    /** {@code parameter} as a call's {@code with} names it: {@code pkg.Group#method}. */
+    public static String key(Method parameter) {
+        return parameter.getDeclaringClass().getName() + "#" + parameter.getName();
+    }
+
     /**
-     * One value a caller set, by its group's simple name and its method.
+     * One value a caller set, by its group's qualified name ({@code pkg.Group}) and its method.
      *
      * @param type  {@link Type#id()}
      * @param value the value in that type's words: a number's digits, a duration's ISO text, an enum's class and
@@ -53,14 +61,14 @@ public record CallAsk(String bot, List<Value> values) {
 
         /** {@code parameter}'s value {@code set} in its words, or empty for a type that does not cross. */
         public static Optional<Value> of(Method parameter, Object set) {
-            String group = parameter.getDeclaringClass().getSimpleName();
+            String group = parameter.getDeclaringClass().getName();
             String method = parameter.getName();
             return Type.of(set).map(type -> new Value(group, method, type.id(), type.words(set)));
         }
 
         /** {@code parameter} back at its starting value. */
         public static Value starting(Method parameter) {
-            return new Value(parameter.getDeclaringClass().getSimpleName(), parameter.getName(), Type.STARTING.id(),
+            return new Value(parameter.getDeclaringClass().getName(), parameter.getName(), Type.STARTING.id(),
                     "");
         }
     }
