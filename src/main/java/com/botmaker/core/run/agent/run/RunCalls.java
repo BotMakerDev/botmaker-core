@@ -43,7 +43,7 @@ final class RunCalls implements Calls.Service {
     }
 
     @Override
-    public CallResult run(CalledBot bot, List<Method> with, Map<String, Object> sets) {
+    public CallResult run(CalledBot bot, Map<String, Object> sets) {
         List<CallAsk.Value> given = new ArrayList<>();
         for (Map.Entry<String, Object> set : sets.entrySet()) {
             try {
@@ -52,7 +52,7 @@ final class RunCalls implements Calls.Service {
                 return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
             }
         }
-        CallAsk ask = new CallAsk(bot.coordinate(), with.stream().map(CallAsk::key).toList(), values(bot), given);
+        CallAsk ask = new CallAsk(bot.coordinate(), values(bot), given);
         try {
             String answer = client.ask(CallAsk.KIND, ask.json(), List.of(), -1).get();
             return answer == null ? new CallResult.Stopped() : CallAsk.Answer.read(answer).result();

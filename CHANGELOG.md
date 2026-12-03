@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Removed
+
+- **The `@Param.FromCaller` matching** (2026-12-03, spec `2026-12-03-called-bot-takes-design.md`; none of it was
+  released): `CallChecks`, `CallTakes`, `ChainUpdate`, the matching of `CallInputs` and `CallValues`' caller-file
+  layers, and what `CallLinks.link` added to the caller. A call hands only what it sets (`CallAsk.sets`, failing closed)
+  and the plugin parameters that follow the caller; the entries below that name `FromCaller` are void.
+
 ### Changed
 
 - **A call hands the called bot what it marks `@Param.FromCaller`** (2026-12-03, spec

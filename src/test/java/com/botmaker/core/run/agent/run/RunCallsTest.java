@@ -17,11 +17,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class RunCallsTest {
 
     @Test
-    void anAskCarriesItsWithAndQualifiedGroups() throws Exception {
+    void anAskCarriesItsValuesAndQualifiedGroups() throws Exception {
         var method = RunCallsTest.class.getDeclaredMethod("onlyWhatBothBotsLoadCrosses");
-        String key = CallAsk.key(method);
-        assertEquals(RunCallsTest.class.getName() + "#onlyWhatBothBotsLoadCrosses", key);
-        CallAsk ask = new CallAsk("g:a", List.of(key), List.of(CallAsk.Value.of(method, "x").orElseThrow()));
+        CallAsk ask = new CallAsk("g:a", List.of(CallAsk.Value.of(method, "x").orElseThrow()));
 
         CallAsk read = CallAsk.read(ask.json());
         assertEquals(ask, read);

@@ -43,12 +43,10 @@ import java.util.stream.Stream;
 
 /**
  * The values a call hands the called bot (spec {@code 2026-11-29-bot-contract-design.md} §5.5, spec
- * {@code 2026-12-03-called-bot-inputs-design.md}): to each parameter it marks {@code @Param.FromCaller}, the caller's
- * value of its parameter of that type, read off the caller's files by the grammar, never run, or set by its run, typed.
- * Each becomes a method the called run's agent rewrites to return it, as a pooled run's are.
- *
- * <p>A value the grammar cannot write one way, or a parameter the called bot no longer has, is left at the called
- * bot's own starting value, and said on standard error.
+ * {@code 2026-12-03-called-bot-takes-design.md}): what the call {@linkplain CallAsk#sets sets}, checked and failing the
+ * call when it cannot be handed over, and the caller's value of each plugin parameter that follows its caller. Each
+ * becomes a method the called run's agent rewrites to return it, as a pooled run's are. Everything else of the called
+ * bot runs at its own starting value.
  */
 final class CallValues {
 
@@ -74,7 +72,7 @@ final class CallValues {
     /** A parameter's method: its group, {@code pkg.Group}, and its name. */
     private record Ref(String owner, String method) {}
 
-    /** The call cannot go: the called bot's inputs do not meet the caller's parameters ({@link CallInputs.Refused}). */
+    /** The call cannot go: a value it sets cannot be handed to the called bot. */
     static final class Refusal extends IOException {
         Refusal(String why) {
             super(why);
@@ -82,47 +80,22 @@ final class CallValues {
     }
 
     /**
-     * What {@code caller} hands {@code bot}, whose folder is {@code called} and build {@code build} (spec
-     * {@code 2026-12-03-called-bot-inputs-design.md}): to each parameter it marks {@code @Param.FromCaller}, the
-     * caller's parameter of its type ({@link CallInputs#match}, the {@code ask}'s {@code with} choosing among several);
-     * a followed plugin parameter takes the caller's too. The caller's value is what its run set ({@code ask}'s values),
-     * else what it was handed, else its {@code params/}, else its {@code starting-params/}. Everything else of the called
-     * bot stays at its own starting value, as its build holds it.
+     * What {@code caller} hands {@code bot}, whose folder is {@code called} and build {@code build}: a followed plugin
+     * parameter takes the caller's value (what its run set, else what it was handed, else its {@code params/}, else
+     * its {@code starting-params/}), and what the call {@code set}s wins over it. Everything else of the called bot
+     * stays at its own starting value, as its build holds it.
      *
-     * @throws Refusal     the inputs do not meet: none, or several and none named, of a type it takes
+     * @throws Refusal     a value the call sets cannot be handed over
      * @throws IOException a file did not read
      */
     static List<RunPlan.Pooled> pooled(JavaLevel level, Path caller, Path called, CalledBot bot, CallBuild build,
                                        CallAsk ask, CallerRun run) throws IOException {
         List<RunPlan.Pooled> out = new ArrayList<>();
-        List<CallInputs.Input> theirs = CallInputs.taken(level, called);
-        Map<String, String> mine = null;
-        if (!theirs.isEmpty() || !ask.with().isEmpty()) {            CallInputs.Match match = CallInputs.match(theirs, CallInputs.own(level, caller), ask.with());
-            if (match instanceof CallInputs.Refused(String why)) throw new Refusal(why);
-            mine = handed(level, caller, ask.values(), run.dealt());
-            for (Map.Entry<CallInputs.Input, CallInputs.Input> pair
-                    : ((CallInputs.Matched) match).theirsToMine().entrySet()) {
-                CallInputs.Input to = pair.getKey();
-                String value = mine.get(pair.getValue().key());
-                if (value == null) {
-                    System.err.println("[BotMaker] " + pair.getValue().words() + " does not read, so "
-                            + bot.artifactId() + "'s " + to.words() + " runs at its own starting value");
-                    continue;
-                }
-                descriptor(build.classes(), to.owner(), to.method()).ifPresentOrElse(
-                        descriptor -> out.add(new RunPlan.Pooled(to.owner(), to.method(), descriptor, value, "",
-                                List.of())),
-                        () -> System.err.println("[BotMaker] " + bot + " has no parameter " + to.words()
-                                + " in its build: the caller's value is left out"));
-            }
-        }
         if (!run.following().isEmpty()) {
-            if (mine == null) mine = handed(level, caller, ask.values(), run.dealt());
+            Map<String, String> mine = handed(level, caller, ask.values(), run.dealt());
             for (BoundPair pair : run.following()) {
                 String value = mine.get(pair.mine().owner() + "#" + pair.mine().method());
                 if (value == null) continue;
-                out.removeIf(pooled -> pooled.owner().equals(pair.theirs().owner())
-                        && pooled.method().equals(pair.theirs().method()));
                 out.add(new RunPlan.Pooled(pair.theirs().owner(), pair.theirs().method(), pair.theirs().descriptor(),
                         value, "", List.of()));
             }

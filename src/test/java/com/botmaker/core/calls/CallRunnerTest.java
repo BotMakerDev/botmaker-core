@@ -47,7 +47,7 @@ class CallRunnerTest {
 
     private static final String GROUP = "com.github.x";
     private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee");
-    private static final String ACCOUNT = "com.caller.params.bot.Account";
+    private static final String LOGIN = "com.callee.params.bot.Login";
 
     @TempDir
     Path root;
@@ -102,7 +102,7 @@ class CallRunnerTest {
         CallRunner runner = runner(caller, registry());
 
         CallAsk.Answer set = runner.call(new CallAsk(CALLEE.coordinate(), List.of(),
-                        List.of(new CallAsk.Value(ACCOUNT, "user", "string", "set \"now\""))).json(),
+                        List.of(CallAsk.Value.ofSet(LOGIN + "#name", "set \"now\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("done", set.ending(), set.why());
         assertEquals("set \"now\"", Files.readString(callee.resolve("seen.txt")));
@@ -110,20 +110,18 @@ class CallRunnerTest {
         CallAsk.Answer again = runner.call(new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.empty(),
                 status -> { }, event -> { });
         assertEquals("done", again.ending(), again.why());
-        assertEquals("from-caller", Files.readString(callee.resolve("seen.txt")), "the set went with its call");
+        assertEquals("starter", Files.readString(callee.resolve("seen.txt")),
+                "the set went with its call; the bot runs on its own starting value");
     }
 
     @Test
-    void aForgottenValueGoesBackToTheCallersStartingOne() throws Exception {
-        Path callee = callee("""
-                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
-                """);
-        Path caller = caller("from-caller");
-        CallAsk.Answer answer = runner(caller, registry()).call(new CallAsk(CALLEE.coordinate(), List.of(),
-                        List.of(new CallAsk.Value(ACCOUNT, "user", "starting", ""))).json(),
+    void aSetOfAParameterTheBotLacksFailsTheCall() throws Exception {
+        callee("");
+        CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
+                        List.of(), List.of(CallAsk.Value.ofSet(LOGIN + "#nothing", "x"))).json(),
                 Optional.empty(), status -> { }, event -> { });
-        assertEquals("done", answer.ending(), answer.why());
-        assertEquals("caller-start", Files.readString(callee.resolve("seen.txt")));
+        assertEquals("failed", answer.ending(), answer.why());
+        assertTrue(answer.why().contains("has no parameter"), answer.why());
     }
 
     @Test
@@ -182,7 +180,7 @@ class CallRunnerTest {
                 Secret.of("work-key")).orElseThrow();
         assertEquals("work-key", value.value(), "only its name crosses");
         CallAsk.Answer answer = runner(caller, registry()).call(new CallAsk(CALLEE.coordinate(), List.of(),
-                        List.of(new CallAsk.Value(ACCOUNT, "key", value.type(), value.value()))).json(),
+                        List.of(new CallAsk.Value(LOGIN, "key", value.type(), value.value()))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("done", answer.ending(), answer.why());
         assertEquals("work-key", Files.readString(callee.resolve("seen.txt")));
@@ -244,12 +242,10 @@ class CallRunnerTest {
 
                 @Param
                 public class Login {
-                    @Param.FromCaller
                     public String name() {
                         return "starter";
                     }
 
-                    @Param.FromCaller
                     public Secret key() {
                         return Secret.of("own-key");
                     }

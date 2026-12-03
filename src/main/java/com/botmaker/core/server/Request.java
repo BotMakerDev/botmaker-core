@@ -3,7 +3,6 @@
 
 package com.botmaker.core.server;
 
-import com.botmaker.core.calls.ChainUpdate;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
 import com.botmaker.core.edit.HistoryStep;
@@ -303,9 +302,9 @@ public sealed interface Request {
     }
 
     /**
-     * Updates the bot {@code bot} ({@code groupId:artifactId}) to {@code version} ({@code ChainUpdate.apply}, spec
-     * {@code 2026-12-03-called-bot-inputs-design.md}): the pin moves, and this bot gains a parameter of each type the
-     * new version takes from its caller that it lacks. Then reloads as {@link Reload} does.
+     * Updates the bot {@code bot} ({@code groupId:artifactId}) to {@code version}: the pin moves, as a link at that
+     * version does, and this bot gains nothing (spec {@code 2026-12-03-called-bot-takes-design.md}). Then reloads as
+     * {@link Reload} does.
      */
     record ApplyUpdate(long id, String bot, String version) implements Request {
         public ApplyUpdate {

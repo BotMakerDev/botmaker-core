@@ -16,18 +16,17 @@ import java.util.Optional;
 
 /**
  * A call of another bot as the caller's run asks the host for it (spec {@code 2026-11-29-bot-contract-design.md}
- * §5.5): the bot, the caller's parameters its {@code with} names, and each value of the caller's own parameters this
- * run set, typed, never Java (spec {@code 2026-12-03-called-bot-inputs-design.md}). The core reads the rest of the
- * caller's values off its {@code params/} by the grammar, and hands the called bot those of the types it takes. It
- * crosses as the prompt of a {@code call} ask, and its answer is a {@link Answer}.
+ * §5.5): the bot, the called bot's parameters the call sets, and each value of the caller's own parameters this run
+ * set, typed, never Java, which a plugin parameter that follows its caller takes (spec
+ * {@code 2026-12-03-called-bot-takes-design.md}). It crosses as the prompt of a {@code call} ask, and its answer is a
+ * {@link Answer}.
  *
  * @param bot    the called bot, {@code groupId:artifactId}
- * @param with   the caller's parameters the call names, each {@code pkg.Group#method}
  * @param values what this run set (or forgot) of the caller's own parameters
  * @param sets   the called bot's parameters the call sets ({@code Call.set}), each by its group's qualified name and
  *               its method; the core checks each and ends the call failed on one it cannot hand over
  */
-public record CallAsk(String bot, List<String> with, List<Value> values, List<Value> sets) {
+public record CallAsk(String bot, List<Value> values, List<Value> sets) {
 
     /** The ask kind a call goes as on the run's channel. */
     public static final String KIND = "call";
@@ -36,19 +35,13 @@ public record CallAsk(String bot, List<String> with, List<Value> values, List<Va
 
     public CallAsk {
         Objects.requireNonNull(bot, "bot");
-        with = with == null ? List.of() : List.copyOf(with);
         values = values == null ? List.of() : List.copyOf(values);
         sets = sets == null ? List.of() : List.copyOf(sets);
     }
 
     /** A call that sets nothing of the called bot. */
-    public CallAsk(String bot, List<String> with, List<Value> values) {
-        this(bot, with, values, List.of());
-    }
-
-    /** {@code parameter} as a call's {@code with} names it: {@code pkg.Group#method}. */
-    public static String key(Method parameter) {
-        return parameter.getDeclaringClass().getName() + "#" + parameter.getName();
+    public CallAsk(String bot, List<Value> values) {
+        this(bot, values, List.of());
     }
 
     /**

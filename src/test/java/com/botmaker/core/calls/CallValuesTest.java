@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** What a call hands the called bot: its marked parameters, from the caller's of their type (spec 2026-12-03). */
+/** What a call hands the called bot: what it sets, and the plugin parameters that follow the caller (spec 2026-12-03). */
 class CallValuesTest {
 
     private static final JavaLevel LEVEL = JavaLevel.LATEST;
@@ -60,7 +60,6 @@ class CallValuesTest {
 
                 @Param
                 public class Google {
-                    @Param.FromCaller
                     public String account() {
                         return "theirs";
                     }
@@ -77,44 +76,15 @@ class CallValuesTest {
     }
 
     @Test
-    void aMarkedParameterTakesTheCallersStartingValue() throws IOException {
-        List<RunPlan.Pooled> values = pooled(ask(), CallValues.CallerRun.NONE);
-        assertEquals(Optional.of("\"start\""), value(values, CALLED, "account"));
-        assertEquals(Optional.empty(), value(values, CALLED, "other"), "an unmarked one stays the called bot's own");
+    void nothingIsHandedUnlessTheCallSetsItOrAPluginParameterFollows() throws IOException {
+        assertEquals(List.of(), pooled(ask(), CallValues.CallerRun.NONE),
+                "the called bot runs on its own starting values");
     }
 
     @Test
-    void theCallersPrivateValueWinsOverItsStartingOne() throws IOException {
-        write(caller, "src/main/java/com/a/params/bot/Google.java", own("String", "\"mine\""));
-
-        assertEquals(Optional.of("\"mine\""), value(pooled(ask(), CallValues.CallerRun.NONE), CALLED, "account"));
-    }
-
-    @Test
-    void theCallersDealtValueWins() throws IOException {
-        write(caller, "src/main/java/com/a/params/bot/Google.java", own("String", "\"mine\""));
-        RunPlan.Pooled dealt = new RunPlan.Pooled(MINE, "account", "()Ljava/lang/String;", "\"dealt\"", "",
-                List.of());
-
-        assertEquals(Optional.of("\"dealt\""),
-                value(pooled(ask(), new CallValues.CallerRun(List.of(dealt), List.of())), CALLED, "account"));
-    }
-
-    @Test
-    void whatTheCallersRunSetWinsAndAForgottenOneIsBackAtStarting() throws IOException {
-        write(caller, "src/main/java/com/a/params/bot/Google.java", own("String", "\"mine\""));
-
-        assertEquals(Optional.of("\"set\""), value(pooled(ask(new CallAsk.Value(MINE, "account", "string", "set")),
-                CallValues.CallerRun.NONE), CALLED, "account"));
-        assertEquals(Optional.of("\"start\""), value(pooled(ask(new CallAsk.Value(MINE, "account", "starting", "")),
-                CallValues.CallerRun.NONE), CALLED, "account"));
-    }
-
-    @Test
-    void aValueTheCallSetsReachesTheCalledBotAndWinsOverTheCallers() throws IOException {
-        write(caller, "src/main/java/com/a/params/bot/Google.java", own("String", "\"mine\""));
-        CallAsk ask = new CallAsk(B.coordinate(), List.of(), List.of(), List.of(CallAsk.Value.ofSet(CALLED + "#other",
-                "given"), CallAsk.Value.ofSet(CALLED + "#account", "wins")));
+    void aValueTheCallSetsReachesTheCalledBot() throws IOException {
+        CallAsk ask = setting(CallAsk.Value.ofSet(CALLED + "#other", "given"),
+                CallAsk.Value.ofSet(CALLED + "#account", "wins"));
 
         List<RunPlan.Pooled> values = pooled(ask, CallValues.CallerRun.NONE);
         assertEquals(Optional.of("\"given\""), value(values, CALLED, "other"));
@@ -146,31 +116,6 @@ class CallValuesTest {
     }
 
     @Test
-    void aCallerWithNoneOfTheTypeIsRefused() throws IOException {
-        write(caller, "starting-params/bot/Google.java", own("int", "3"));
-
-        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class,
-                () -> pooled(ask(), CallValues.CallerRun.NONE));
-        assertTrue(refused.getMessage().contains("Google.account takes a String"), refused.getMessage());
-    }
-
-    @Test
-    void aWithToABotThatTakesNothingIsRefused() throws IOException {
-        write(called, "starting-params/bot/Google.java", own("String", "\"theirs\"").replace("com.a.", "com.b."));
-
-        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
-                new CallAsk(B.coordinate(), List.of(MINE + "#account"), List.of()), CallValues.CallerRun.NONE));
-        assertTrue(refused.getMessage().contains("Google.account"), refused.getMessage());
-    }
-
-    @Test
-    void anUnreadableValueLeavesTheCalledBotsOwn() throws IOException {
-        write(caller, "starting-params/bot/Google.java", own("String", "\"a\" + \"b\""));
-
-        assertEquals(Optional.empty(), value(pooled(ask(), CallValues.CallerRun.NONE), CALLED, "account"));
-    }
-
-    @Test
     void aFollowedPluginParameterTakesTheCallersValue() throws IOException {
         write(caller, "starting-params/com_github_p/q/Running.java", """
                 package com.a.params.com_github_p.q;
@@ -187,12 +132,11 @@ class CallValuesTest {
         CallValues.BoundPair pair = new CallValues.BoundPair(
                 new PoolSources.Target("com.a.params.com_github_p.q.Running", "place", "()Ljava/lang/String;", ""),
                 new PoolSources.Target("com.b.params.com_github_p.q.Running", "place", "()Ljava/lang/String;", ""));
-        // Two String parameters now: the call names which one goes to the marked account.
-        CallAsk ask = new CallAsk(B.coordinate(), List.of(MINE + "#account"), List.of());
+        CallAsk ask = ask();
 
         List<RunPlan.Pooled> values = pooled(ask, new CallValues.CallerRun(List.of(), List.of(pair)));
         assertEquals(Optional.of("\"Waydroid\""), value(values, "com.b.params.com_github_p.q.Running", "place"));
-        assertEquals(Optional.of("\"start\""), value(values, CALLED, "account"));
+        assertEquals(Optional.empty(), value(values, CALLED, "account"), "a parameter not followed is not handed");
         assertEquals(Optional.empty(), value(pooled(ask, CallValues.CallerRun.NONE),
                 "com.b.params.com_github_p.q.Running", "place"), "one not followed stays at its starting value");
     }
@@ -242,11 +186,11 @@ class CallValuesTest {
     }
 
     private static CallAsk setting(CallAsk.Value... sets) {
-        return new CallAsk(B.coordinate(), List.of(), List.of(), List.of(sets));
+        return new CallAsk(B.coordinate(), List.of(), List.of(sets));
     }
 
     private static CallAsk ask(CallAsk.Value... set) {
-        return new CallAsk(B.coordinate(), List.of(), List.of(set));
+        return new CallAsk(B.coordinate(), List.of(set));
     }
 
     private static Optional<String> value(List<RunPlan.Pooled> values, String owner, String method) {

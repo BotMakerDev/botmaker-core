@@ -5,7 +5,6 @@ package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.project.UserLibrary;
-import com.botmaker.core.project.params.TestValues;
 import com.botmaker.core.services.MavenService;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
@@ -36,7 +35,7 @@ class CallLinksTest {
 
         CallLinks.Outcome outcome = link(a, root);
 
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), outcome);
+        assertEquals(new CallLinks.Outcome.Linked(true), outcome);
         Model pom;
         try (Reader in = Files.newBufferedReader(a.resolve("pom.xml"))) {
             pom = new MavenXpp3Reader().read(in);
@@ -49,7 +48,7 @@ class CallLinksTest {
         assertEquals(List.of(), MavenService.readDeclaredLibraries(a), "nor a plugin");
         MavenService.writeUserLibraries(a, List.of(new UserLibrary("org.example", "lib", "1.0")));
         assertEquals(1, MavenService.readBotLinks(a).size(), "Manage Libraries keeps the bots it calls");
-        assertEquals(new CallLinks.Outcome.Linked(false, List.of()), link(a, root));
+        assertEquals(new CallLinks.Outcome.Linked(false), link(a, root));
         assertTrue(CallLinks.unlink(a, B));
         assertEquals(List.of(), MavenService.readBotLinks(a));
     }
@@ -79,51 +78,21 @@ class CallLinksTest {
     }
 
     @Test
-    void linkingAddsAParameterOfAMissingType(@TempDir Path root) throws Exception {
-        Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        called(root, "@Param.FromCaller public String account() { return \"theirs\"; }");
-
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
-
-        for (String copy : List.of("starting-params/bot/Google.java", "src/main/java/com/a/params/bot/Google.java")) {
-            assertFalse(Files.exists(a.resolve(copy)), "linking adds nothing to the caller: " + copy);
-        }
-    }
-
-    @Test
-    void linkingAddsToAnExistingClassOfThatName(@TempDir Path root) throws Exception {
+    void linkingAddsNothingToTheCaller(@TempDir Path root) throws Exception {
         Path a = BotFolders.folder(root, "com.github.x", "A", "a");
         group(a, "starting-params/bot/Google.java", "public int tries() { return 3; }");
-        group(a, "src/main/java/com/a/params/bot/Google.java", "public int tries() { return 5; }");
-        called(root, "@Param.FromCaller public String account() { return \"theirs\"; }");
+        called(root, "public String account() { return \"theirs\"; }", "public String other() { return \"\"; }");
 
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
+        assertEquals(new CallLinks.Outcome.Linked(true), link(a, root));
 
-        String mine = Files.readString(a.resolve("src/main/java/com/a/params/bot/Google.java"));
-        assertTrue(mine.contains("return 5;") && !mine.contains("account"), mine);
-    }
-
-    @Test
-    void linkingAddsNothingWhenTheTypeIsThere(@TempDir Path root) throws Exception {
-        Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        group(a, "starting-params/bot/Settings.java", "public String name() { return \"\"; }");
-        called(root, "@Param.FromCaller public String account() { return \"theirs\"; }");
-
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
-        assertFalse(Files.exists(a.resolve("starting-params/bot/Google.java")));
-    }
-
-    @Test
-    void twoParametersOfOneTypeAreLinked(@TempDir Path root) throws Exception {
-        Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        called(root, "public String account() { return \"\"; }", "public String other() { return \"\"; }");
-
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
         assertEquals(1, MavenService.readBotLinks(a).size());
+        String mine = Files.readString(a.resolve("starting-params/bot/Google.java"));
+        assertTrue(mine.contains("tries") && !mine.contains("account"), mine);
+        assertFalse(Files.exists(a.resolve("src/main/java/com/a/params/bot/Google.java")));
     }
 
     private static CallLinks.Outcome link(Path caller, Path root) throws IOException {
-        return CallLinks.link(caller, B, SNAPSHOT, true, BotFolders.places(root), TestValues.GRAMMAR);
+        return CallLinks.link(caller, B, SNAPSHOT, true, BotFolders.places(root));
     }
 
     /** The called bot B, its group {@code Google} holding {@code methods}. */

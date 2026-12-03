@@ -5,7 +5,6 @@ package com.botmaker.core.run;
 
 import com.botmaker.core.calls.CallRunner;
 import com.botmaker.core.calls.TakesFile;
-import com.botmaker.core.calls.CallChecks;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
@@ -49,16 +48,13 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /**
  * Compiles, runs and tries the open bot, and says how it goes as {@link CoreEvent}s: {@code RunState},
@@ -89,8 +85,6 @@ public class CodeExecutionService {
     private final Object counting = new Object();
     /** A try runs in {@link #tries}: a stop interrupts it there rather than killing a process. */
     private volatile boolean trying;
-    /** The files, below the source root, the last {@link #checkCalls} marked: the next clears those it no longer does. */
-    private volatile Set<String> callMarked = Set.of();
     private WarmTries tries;
     private ConsoleBatcher tryConsole;
 
@@ -487,8 +481,6 @@ public class CodeExecutionService {
         // when javac still refuses the file alone.
         fitParams();
 
-        if (!checkCalls()) return false;
-
         Files.createDirectories(compiledOutputPath);
         StringBuilder output = new StringBuilder();
         boolean compiled = compileSources(snapshot, compiledOutputPath, output);
@@ -574,36 +566,6 @@ public class CodeExecutionService {
             return;
         }
         sourcesWritten.run();
-    }
-
-    /**
-     * Whether every call of a bot this bot calls can hand it what it takes (spec 2026-12-03, {@link CallChecks}): each
-     * that cannot is an error at its line, printed as javac's are and told as {@code Diagnostics}, and the compile is
-     * refused. A check that cannot read the bots passes, the call itself saying why at its run; never asks the network.
-     */
-    private boolean checkCalls() {
-        Path project = config.projectPath();
-        List<CallChecks.Problem> problems;
-        try {
-            problems = CallChecks.check(state.level(), project, StudioProjectSettings.devModeIn(project));
-        } catch (IOException | RuntimeException e) {
-            warn("WARN the calls of other bots could not be checked: " + e.getMessage());
-            return true;
-        }
-        Path root = config.sourceRoot().toAbsolutePath().normalize();
-        Map<String, List<CoreEvent.Diagnostics.Problem>> byFile = new LinkedHashMap<>();
-        for (CallChecks.Problem problem : problems) {
-            print(project.relativize(problem.file()) + ":" + problem.line() + ": error: " + problem.why() + "\n");
-            byFile.computeIfAbsent(root.relativize(problem.file().toAbsolutePath().normalize()).toString(),
-                    file -> new ArrayList<>()).add(new CoreEvent.Diagnostics.Problem(
-                    "", CoreEvent.Diagnostics.Severity.ERROR, problem.line(), problem.why()));
-        }
-        // A file marked by the last check and fixed since is told an empty list, which clears its marks.
-        for (String fixed : callMarked) byFile.putIfAbsent(fixed, List.of());
-        byFile.forEach((file, each) -> events.accept(new CoreEvent.Diagnostics(file, each)));
-        callMarked = byFile.entrySet().stream().filter(entry -> !entry.getValue().isEmpty()).map(Map.Entry::getKey)
-                .collect(Collectors.toUnmodifiableSet());
-        return problems.isEmpty();
     }
 
     /**
