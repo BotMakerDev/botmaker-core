@@ -28,8 +28,7 @@ final class ProjectTools {
     private static final String OLD_TYPE = "the old type, as list names it";
     private static final String ELEMENT = "the element, as list names it: GameScreen#marker(ImageTemplate)";
     private static final String PARAM = "the parameter: Class.name, or its name alone when only one has it";
-    private static final String LINKED = "the called bot's parameter, Bot:Class.name as params list names it: "
-            + "GoogleSignOut:Google.account";
+    private static final String LINKED = "called bot's, as list names it: Bot:Class.name";
 
     /** {@code versions}: the bot's saved versions. */
     sealed interface Versions {
@@ -152,22 +151,20 @@ final class ProjectTools {
         record Reset(String param, @Describe(value = CONFIRM, optional = true) Boolean confirm) implements Params {
         }
 
-        @Describe("declare a parameter of the bot's own in its group of params/bot/, made when it has none: its "
-                + "value the type's blank, changed outside a run, in the bot's private copy and its starting copy")
-        record Add(@Describe("the group's class name: Google") String group,
-                   @Describe("the parameter's name: account") String name,
-                   @Describe("its type, as add_method names one: String, int, GoogleAccount…") String type)
+        @Describe("declare a parameter of the bot's own in params/bot/, its value blank")
+        record Add(@Describe("group class: Google") String group,
+                   @Describe("name: account") String name,
+                   @Describe("type, as add_method names one") String type)
                 implements Params {
         }
 
-        @Describe("make a called bot's parameter take the value of one of the bot's own: both change outside a run "
-                + "and are of one type; the called one then has no card of its own")
-        record Link(@Describe("the bot's own parameter, Class.name") String param,
+        @Describe("a called bot's parameter takes the value of one of the bot's own, same type")
+        record Link(@Describe("own, Class.name") String param,
                     @Describe(LINKED) String to) implements Params {
         }
 
-        @Describe("undo a link: the called bot's parameter keeps the caller's copy of its own value again")
-        record Unlink(@Describe("the bot's own parameter, Class.name") String param,
+        @Describe("undo a link")
+        record Unlink(@Describe("own, Class.name") String param,
                       @Describe(LINKED) String to) implements Params {
         }
     }
@@ -232,8 +229,7 @@ final class ProjectTools {
                                     yes(left.confirm()));
                             case Migration.RemoveFinished done -> driver.removeFinished(yes(done.confirm()));
                         }),
-                saidOneOf("params", "The bot's parameters, the values its user sets: list, set_default, reset, add, "
-                                + "and link or unlink a called bot's to one of the bot's own.",
+                saidOneOf("params", "The bot's parameters, the values its user sets.",
                         Params.class, action -> switch (action) {
                             case Params.List list -> driver.listParams();
                             case Params.SetDefault set -> driver.setParamDefault(set.param(), set.value());
