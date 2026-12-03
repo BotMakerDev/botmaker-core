@@ -133,7 +133,7 @@ public final class RunTelemetry {
             // A question is a client's to answer (it draws the dialog), so it is read here and never relayed.
             TelemetryEvent.Ask question = ask.get();
             if (CallAsk.KIND.equals(question.kind())) {
-                relay.call(question, events);
+                relay.call(question, events, listener);
                 return;
             }
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
@@ -173,13 +173,14 @@ public final class RunTelemetry {
 
         /**
          * Runs the call {@code ask} carries on a thread of its own, the server's going on with the run's frames, and
-         * answers the run with its end. The call's card is this run's own status, kept and told like a plugin's.
+         * answers the run with its end. The call's card is this run's own status, kept and told like a plugin's; the
+         * called run's lines go to this run's {@code trace} (2026-12-03).
          */
-        void call(TelemetryEvent.Ask ask, Consumer<CoreEvent> events) {
+        void call(TelemetryEvent.Ask ask, Consumer<CoreEvent> events, Listener trace) {
             Thread.ofVirtual().name("call-" + ask.id()).start(() -> {
                 CallAsk.Answer answer;
                 try {
-                    answer = calls.call(ask.prompt(), held, status -> events.accept(told(status)), events);
+                    answer = calls.call(ask.prompt(), held, status -> events.accept(told(status)), events, trace);
                 } catch (RuntimeException e) {
                     answer = new CallAsk.Answer("failed", "BotMaker could not run the call: " + e.getMessage());
                 }

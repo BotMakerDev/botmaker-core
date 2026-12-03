@@ -31,4 +31,13 @@ public interface CallHost {
      */
     CallAsk.Answer call(String ask, Optional<HeldRun> caller, Consumer<TelemetryEvent.Status> card,
                         Consumer<CoreEvent> events);
+
+    /**
+     * {@link #call(String, Optional, Consumer, Consumer)} whose called run's lines go to {@code trace}, the caller's
+     * own console (2026-12-03); a host that shows none drops them.
+     */
+    default CallAsk.Answer call(String ask, Optional<HeldRun> caller, Consumer<TelemetryEvent.Status> card,
+                                Consumer<CoreEvent> events, RunTelemetry.Listener trace) {
+        return call(ask, caller, card, events);
+    }
 }

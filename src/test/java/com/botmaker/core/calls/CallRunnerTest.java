@@ -8,6 +8,7 @@ import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
 import com.botmaker.bot.secrets.Secret;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.run.CallAsk;
@@ -25,10 +26,12 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -313,5 +316,29 @@ class CallRunnerTest {
             Thread.sleep(50);
         }
         throw new AssertionError("the call is not live under its caller: " + registry.live());
+    }
+
+    @Test
+    void aCalledRunsLinesReachItsCallersConsoleNamedByTheCalledBot() {
+        List<TraceLine> heard = new CopyOnWriteArrayList<>();
+        RunTelemetry.Listener console = new RunTelemetry.Listener() {
+            @Override
+            public void trace(TraceLine line) {
+                heard.add(line);
+            }
+
+            @Override
+            public void frame(byte[] payload) {
+            }
+        };
+        TraceLine said = new TraceLine(Instant.EPOCH, TraceLine.Level.INFO, "Emulator", "click {1, 2}", 1, "", "", "",
+                OptionalInt.empty(), Optional.empty());
+
+        CallRunner.tracedAs(CALLEE, console).trace(said);
+        CallRunner.tracedAs(CALLEE, CallRunner.tracedAs(CalledBot.from(GROUP + ":caller"), console)).trace(said);
+
+        assertEquals(List.of("callee · Emulator", "caller · callee · Emulator"),
+                heard.stream().map(TraceLine::source).toList());
+        assertEquals("click {1, 2}", heard.getFirst().text());
     }
 }

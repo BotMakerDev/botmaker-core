@@ -25,6 +25,7 @@ import com.botmaker.core.sharing.BmkOpen;
 import com.botmaker.core.sharing.CatalogIndex;
 import com.botmaker.core.sharing.UnpackedBots;
 import com.botmaker.java.parse.JavaLevel;
+import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.plugin.api.source.ManagedParam;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.shared.ipc.IpcEnv;
@@ -91,6 +92,12 @@ public final class CallRunner implements CallHost {
     @Override
     public CallAsk.Answer call(String ask, Optional<HeldRun> callerRun, Consumer<TelemetryEvent.Status> card,
                                Consumer<CoreEvent> events) {
+        return call(ask, callerRun, card, events, RunTelemetry.Listener.NONE);
+    }
+
+    @Override
+    public CallAsk.Answer call(String ask, Optional<HeldRun> callerRun, Consumer<TelemetryEvent.Status> card,
+                               Consumer<CoreEvent> events, RunTelemetry.Listener trace) {
         CallAsk read;
         CalledBot bot;
         try {
@@ -101,7 +108,8 @@ public final class CallRunner implements CallHost {
         }
         card.accept(waiting(bot));
         try {
-            return CallAsk.Answer.of(run(bot, read, callerRun.map(HeldRun::runId).orElse(""), events));
+            return CallAsk.Answer.of(run(bot, read, callerRun.map(HeldRun::runId).orElse(""), events,
+                    tracedAs(bot, trace)));
         } finally {
             card.accept(TelemetryEvent.Status.none(CARD));
         }
@@ -123,7 +131,27 @@ public final class CallRunner implements CallHost {
         return new TelemetryEvent.Status(CARD, "waiting on " + bot.artifactId(), 0, 0, List.of(), List.of(), false);
     }
 
-    private CallResult run(CalledBot bot, CallAsk ask, String parent, Consumer<CoreEvent> events) {
+    /**
+     * {@code to}, each line of {@code bot}'s run its source named by the bot's artifact id first, so its caller's
+     * console says whose it is: {@code GoogleSignOut · Emulator}. Its frames are its own run's, never shown there.
+     */
+    static RunTelemetry.Listener tracedAs(CalledBot bot, RunTelemetry.Listener to) {
+        return new RunTelemetry.Listener() {
+            @Override
+            public void trace(TraceLine line) {
+                to.trace(new TraceLine(line.at(), line.level(), bot.artifactId() + " · " + line.source(), line.text(),
+                        line.count(), line.writerClass(), line.writerMethod(), line.className(), line.line(),
+                        line.where(), line.values()));
+            }
+
+            @Override
+            public void frame(byte[] payload) {
+            }
+        };
+    }
+
+    private CallResult run(CalledBot bot, CallAsk ask, String parent, Consumer<CoreEvent> events,
+                           RunTelemetry.Listener trace) {
         Path dir;
         try {
             Optional<Path> found = folderOf(bot);
@@ -157,7 +185,7 @@ public final class CallRunner implements CallHost {
         Optional<HeldRun> opened = HeldRun.open(registry, SeveralRuns.bot(dir), parent);
         if (opened.isEmpty()) return new CallResult.Failed(bot.artifactId() + " could not be held with the runs");
         try (HeldRun held = opened.get()) {
-            return started(bot, dir, build, held, pooled, parent, events, new AtomicReference<>(),
+            return started(bot, dir, build, held, pooled, parent, events, trace, new AtomicReference<>(),
                     new AtomicBoolean());
         }
     }
@@ -165,15 +193,16 @@ public final class CallRunner implements CallHost {
     /**
      * Runs {@code bot}'s {@code build} as {@code held} until it ends: its process in {@code live} while it lives, and
      * {@code stopped} set by whoever stops it (its caller's end, a plugin's stop), which then ends it {@code Stopped}.
+     * Its lines go to {@code trace}, its calls' lines too.
      */
     CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held,
                        List<RunPlan.Pooled> pooled, String parent, Consumer<CoreEvent> events,
-                       AtomicReference<Process> live, AtomicBoolean stopped) {
+                       RunTelemetry.Listener trace, AtomicReference<Process> live, AtomicBoolean stopped) {
         Path endWords = held.forgetsAtEnd(build.classes().resolveSibling("end-" + held.runId() + ".txt"));
         CallRunner itsCalls = new CallRunner(dir, devMode, places, libraries, registry);
         ProcessBuilder channel = new ProcessBuilder();
         TelemetryServer server = RunTelemetry.start(event -> forwarded(event, parent).ifPresent(events),
-                RunTelemetry.Listener.NONE, channel, Optional.of(held), itsCalls);
+                trace, channel, Optional.of(held), itsCalls);
         Map<String, String> environment = new HashMap<>();
         for (String name : List.of(IpcEnv.PORT, IpcEnv.TOKEN)) {
             String value = channel.environment().get(name);

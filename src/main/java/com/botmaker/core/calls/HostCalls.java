@@ -6,6 +6,7 @@ package com.botmaker.core.calls;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.run.CallAsk;
@@ -111,7 +112,8 @@ public final class HostCalls implements BotCalls {
             CallRunner itsCalls = new CallRunner(dir, () -> true, places, libraries, registry);
             Thread.ofPlatform().daemon().name("botmaker-call-" + bot.artifactId()).start(() -> {
                 try (held) {
-                    ended.complete(itsCalls.started(bot, dir, build, held, pooled, "", event -> { }, live, stopped));
+                    ended.complete(itsCalls.started(bot, dir, build, held, pooled, "", event -> { },
+                            RunTelemetry.Listener.NONE, live, stopped));
                 } catch (RuntimeException e) {
                     ended.complete(new CallResult.Failed(bot.artifactId() + " could not run: " + e));
                 }
