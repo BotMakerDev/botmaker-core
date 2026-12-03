@@ -4,7 +4,6 @@
 package com.botmaker.core.server;
 
 import com.botmaker.core.CoreJson;
-import com.botmaker.core.calls.ChainUpdate;
 import com.botmaker.java.edit.LinksFile;
 import com.botmaker.core.dashboard.DashboardAccess;
 import com.botmaker.core.edit.Edit;
@@ -196,10 +195,9 @@ public final class CoreClient implements AutoCloseable {
         return ask(new Request.UnlinkParam(ids.incrementAndGet(), mine, theirs), OPEN_TIMEOUT);
     }
 
-    /** Updates {@code bot} to {@code version} with {@code choices}; see {@link Request.ApplyUpdate}. */
-    public EditResult applyUpdate(String bot, String version, Map<String, ChainUpdate.Choice> choices)
-            throws IOException {
-        return ask(new Request.ApplyUpdate(ids.incrementAndGet(), bot, version, choices), OPEN_TIMEOUT);
+    /** Updates {@code bot} to {@code version}; see {@link Request.ApplyUpdate}. */
+    public EditResult applyUpdate(String bot, String version) throws IOException {
+        return ask(new Request.ApplyUpdate(ids.incrementAndGet(), bot, version), OPEN_TIMEOUT);
     }
 
     public EditResult compile() throws IOException {

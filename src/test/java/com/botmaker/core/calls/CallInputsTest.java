@@ -123,6 +123,17 @@ class CallInputsTest {
         assertTrue(why.contains("Google.work") && why.contains("Google.home"), why);
     }
 
+    @Test
+    void aTypeOfAnOnDemandImportIsNamedByItsPackage() throws IOException {
+        Path called = called("@Param.FromCaller public Duration wait() { return null; }");
+        Path file = called.resolve("starting-params/bot/Google.java");
+        Files.writeString(file, Files.readString(file).replace("import com.x.signin.GoogleAccount;",
+                "import java.time.*;"));
+
+        assertTrue(CallInputs.taken(LEVEL, called).getFirst().typeNames().contains("java.time.Duration"),
+                CallInputs.taken(LEVEL, called).getFirst().typeNames().toString());
+    }
+
     private Map<String, String> matched(Path called, Path caller, List<String> with) throws IOException {
         CallInputs.Match match = CallInputs.match(CallInputs.taken(LEVEL, called), CallInputs.own(LEVEL, caller), with);
         return assertInstanceOf(CallInputs.Matched.class, match, match.toString()).theirsToMine().entrySet().stream()

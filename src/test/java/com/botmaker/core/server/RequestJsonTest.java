@@ -4,7 +4,6 @@
 package com.botmaker.core.server;
 
 import com.botmaker.core.CoreJson;
-import com.botmaker.core.calls.ChainUpdate;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
 import com.botmaker.core.edit.EditResult;
@@ -55,10 +54,7 @@ class RequestJsonTest {
                         new LinksFile.Ref("com.a.params.com_github_x.b.Google", "account")),
                 new Request.UnlinkParam(37, new LinksFile.Ref("com.a.params.bot.Google", "account"),
                         new LinksFile.Ref("com.a.params.com_github_x.b.Google", "account")),
-                new Request.ApplyUpdate(36, "com.github.me:GoogleChooseAccount", "0.3.0",
-                        Map.of("Choose.timeout", new ChainUpdate.Choice.Becomes("Choose.waitSeconds"),
-                                "Choose.old", new ChainUpdate.Choice.Drop())),
-                new Request.ApplyUpdate(37, "com.github.me:GoogleChooseAccount", "0.3.0", Map.of()),
+                new Request.ApplyUpdate(36, "com.github.me:GoogleChooseAccount", "0.3.0"),
                 new Request.Compile(11),
                 new Request.Run(12),
                 new Request.RunEntry(13, "Explore map", "com.example.ExploreMap"),

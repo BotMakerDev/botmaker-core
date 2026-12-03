@@ -16,6 +16,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   what its run set, else was dealt, else its `params/`, else its `starting-params/`. Nothing else of the caller reaches
   the called bot: the copy's values and `calls/Links.java` are no longer read at a call. `CallAsk` carries `with`, and
   its values are the caller's own parameters, by their group's qualified name.
+- **Linking a bot adds what the caller lacks** (2026-12-03, same spec): for each type the called bot marks
+  `@Param.FromCaller` that the caller has no parameter of, `CallLinks.link` adds one to the caller's own group of the
+  called bot's group's name, both copies, its value the type's blank; `Outcome.Linked` names them (`added`). Refused,
+  nothing written, when two marked parameters take one type ("give them distinct types"), when one changes during a run
+  or is a run-written group's, or when no bound plugin writes the type. `ChainUpdate` keeps only the version update and
+  that step: `Change`, `Choice` and the copy's decisions are gone, `Update.adds` names what the caller gains, and
+  `Request.ApplyUpdate` carries no choices.
 
 ### Fixed
 

@@ -668,7 +668,7 @@ public final class OpenProject implements AutoCloseable {
             case Request.LinkBot asked -> linked(() -> CallLinks.link(directory(), CalledBot.from(asked.bot()),
                     asked.version(), devMode()));
             case Request.UnlinkBot asked -> linked(() -> CallLinks.unlink(directory(), CalledBot.from(asked.bot()))
-                    ? new CallLinks.Outcome.Linked(true)
+                    ? CallLinks.Outcome.Linked.of(true)
                     : new CallLinks.Outcome.Refused(asked.bot() + " is not a bot this one calls."));
             case Request.LinkParam asked ->
                     paramLinked(() -> ParamLinks.link(directory(), asked.mine(), asked.theirs(), PluginHost.classLoader()));
@@ -676,7 +676,7 @@ public final class OpenProject implements AutoCloseable {
             case Request.ApplyUpdate asked -> linked(() -> {
                 CalledBot bot = CalledBot.from(asked.bot());
                 ChainUpdate.Update update = ChainUpdate.plan(directory(), bot, asked.version(), devMode());
-                return ChainUpdate.apply(directory(), update, asked.choices(), devMode());
+                return ChainUpdate.apply(directory(), update, devMode());
             });
             case Request.Apply apply -> editor.apply(apply.request());
             case Request.UserEdit edit -> editor.userEdit(edit.edit());

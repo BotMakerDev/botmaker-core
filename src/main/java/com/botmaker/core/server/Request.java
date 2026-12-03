@@ -324,16 +324,14 @@ public sealed interface Request {
     }
 
     /**
-     * Updates the bot {@code bot} ({@code groupId:artifactId}) to {@code version} with the caller's {@code choices} by
-     * gone parameter ({@code ChainUpdate.apply}, spec §5.6). The core plans the update again from the files as they
-     * are, so a choice about no parameter the update removes is refused. Then reloads as {@link Reload} does.
+     * Updates the bot {@code bot} ({@code groupId:artifactId}) to {@code version} ({@code ChainUpdate.apply}, spec
+     * {@code 2026-12-03-called-bot-inputs-design.md}): the pin moves, and this bot gains a parameter of each type the
+     * new version takes from its caller that it lacks. Then reloads as {@link Reload} does.
      */
-    record ApplyUpdate(long id, String bot, String version, Map<String, ChainUpdate.Choice> choices)
-            implements Request {
+    record ApplyUpdate(long id, String bot, String version) implements Request {
         public ApplyUpdate {
             requireBot(bot);
             if (version == null || version.isBlank()) throw new IllegalArgumentException("an update names its version");
-            choices = choices == null ? Map.of() : Map.copyOf(choices);
         }
     }
 
