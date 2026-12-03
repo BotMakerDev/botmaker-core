@@ -43,8 +43,16 @@ final class RunCalls implements Calls.Service {
     }
 
     @Override
-    public CallResult run(CalledBot bot, List<Method> with) {
-        CallAsk ask = new CallAsk(bot.coordinate(), with.stream().map(CallAsk::key).toList(), values(bot));
+    public CallResult run(CalledBot bot, List<Method> with, Map<String, Object> sets) {
+        List<CallAsk.Value> given = new ArrayList<>();
+        for (Map.Entry<String, Object> set : sets.entrySet()) {
+            try {
+                given.add(CallAsk.Value.ofSet(set.getKey(), set.getValue()));
+            } catch (IllegalArgumentException e) {
+                return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
+            }
+        }
+        CallAsk ask = new CallAsk(bot.coordinate(), with.stream().map(CallAsk::key).toList(), values(bot), given);
         try {
             String answer = client.ask(CallAsk.KIND, ask.json(), List.of(), -1).get();
             return answer == null ? new CallResult.Stopped() : CallAsk.Answer.read(answer).result();

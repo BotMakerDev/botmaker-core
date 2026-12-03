@@ -97,8 +97,7 @@ final class CallValues {
         List<RunPlan.Pooled> out = new ArrayList<>();
         List<CallInputs.Input> theirs = CallInputs.taken(level, called);
         Map<String, String> mine = null;
-        if (!theirs.isEmpty() || !ask.with().isEmpty()) {
-            CallInputs.Match match = CallInputs.match(theirs, CallInputs.own(level, caller), ask.with());
+        if (!theirs.isEmpty() || !ask.with().isEmpty()) {            CallInputs.Match match = CallInputs.match(theirs, CallInputs.own(level, caller), ask.with());
             if (match instanceof CallInputs.Refused(String why)) throw new Refusal(why);
             mine = handed(level, caller, ask.values(), run.dealt());
             for (Map.Entry<CallInputs.Input, CallInputs.Input> pair
@@ -128,7 +127,49 @@ final class CallValues {
                         value, "", List.of()));
             }
         }
+        for (CallAsk.Value set : ask.sets()) setOne(bot, build, set, out);
         return out;
+    }
+
+    /**
+     * One value the call {@code set} for a parameter of the called bot, which wins over any other value for it.
+     * Fails closed (2026-12-03): no such parameter in the build, a type it does not take or a value that cannot be
+     * written is a {@link Refusal}, never the parameter's starting value.
+     */
+    private static void setOne(CalledBot bot, CallBuild build, CallAsk.Value set, List<RunPlan.Pooled> out)
+            throws Refusal {
+        String key = set.group() + "#" + set.method();
+        String descriptor = descriptor(build.classes(), set.group(), set.method()).orElseThrow(
+                () -> new Refusal(bot.artifactId() + " has no parameter " + key));
+        CallAsk.Type type = CallAsk.Type.fromId(set.type());
+        String expected = descriptorOf(type, set.value());
+        if (expected == null || !descriptor.equals(expected)) {
+            throw new Refusal(key + " of " + bot.artifactId() + " is " + descriptor + ", not a " + set.type());
+        }
+        String java = java(set).orElseThrow(() -> new Refusal(key + " is set to a value that cannot be written: "
+                + set.value()));
+        out.removeIf(pooled -> pooled.owner().equals(set.group()) && pooled.method().equals(set.method()));
+        out.add(new RunPlan.Pooled(set.group(), set.method(), descriptor, java, "", List.of()));
+    }
+
+    /** The descriptor of a no-argument method returning a value of {@code type}; null for a type that has none. */
+    private static String descriptorOf(CallAsk.Type type, String words) {
+        return switch (type) {
+            case STRING -> "()Ljava/lang/String;";
+            case BOOLEAN -> "()Z";
+            case CHAR -> "()C";
+            case INT -> "()I";
+            case LONG -> "()J";
+            case DOUBLE -> "()D";
+            case FLOAT -> "()F";
+            case DURATION -> "()Ljava/time/Duration;";
+            case SECRET -> "()Lcom/botmaker/bot/secrets/Secret;";
+            case ENUM -> {
+                int hash = words.indexOf('#');
+                yield hash <= 0 ? null : "()L" + words.substring(0, hash).replace('.', '/') + ";";
+            }
+            case STARTING, UNKNOWN -> null;
+        };
     }
 
     /**

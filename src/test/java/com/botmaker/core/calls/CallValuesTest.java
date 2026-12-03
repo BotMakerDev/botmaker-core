@@ -111,6 +111,41 @@ class CallValuesTest {
     }
 
     @Test
+    void aValueTheCallSetsReachesTheCalledBotAndWinsOverTheCallers() throws IOException {
+        write(caller, "src/main/java/com/a/params/bot/Google.java", own("String", "\"mine\""));
+        CallAsk ask = new CallAsk(B.coordinate(), List.of(), List.of(), List.of(CallAsk.Value.ofSet(CALLED + "#other",
+                "given"), CallAsk.Value.ofSet(CALLED + "#account", "wins")));
+
+        List<RunPlan.Pooled> values = pooled(ask, CallValues.CallerRun.NONE);
+        assertEquals(Optional.of("\"given\""), value(values, CALLED, "other"));
+        assertEquals(Optional.of("\"wins\""), value(values, CALLED, "account"));
+    }
+
+    @Test
+    void aSetOfAParameterTheBotLacksIsRefused() {
+        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
+                setting(CallAsk.Value.ofSet(CALLED + "#nothing", "x")), CallValues.CallerRun.NONE));
+        assertTrue(refused.getMessage().contains("has no parameter " + CALLED + "#nothing"), refused.getMessage());
+    }
+
+    @Test
+    void aSetOfTheWrongTypeIsRefused() {
+        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
+                setting(CallAsk.Value.ofSet(CALLED + "#other", 3)), CallValues.CallerRun.NONE));
+        assertTrue(refused.getMessage().contains("not a int"), refused.getMessage());
+    }
+
+    @Test
+    void aSetValueThatCannotBeWrittenIsRefused() {
+        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
+                setting(new CallAsk.Value("com.b.params.bot.Google", "other", "string", null),
+                        new CallAsk.Value("com.b.params.bot.Google", "account", "duration", "soon")),
+                CallValues.CallerRun.NONE));
+        assertTrue(refused.getMessage().contains("not a duration") || refused.getMessage().contains("cannot be written"),
+                refused.getMessage());
+    }
+
+    @Test
     void aCallerWithNoneOfTheTypeIsRefused() throws IOException {
         write(caller, "starting-params/bot/Google.java", own("int", "3"));
 
@@ -204,6 +239,10 @@ class CallValuesTest {
 
     private List<RunPlan.Pooled> pooled(CallAsk ask, CallValues.CallerRun run) throws IOException {
         return CallValues.pooled(LEVEL, caller, called, B, build, ask, run);
+    }
+
+    private static CallAsk setting(CallAsk.Value... sets) {
+        return new CallAsk(B.coordinate(), List.of(), List.of(), List.of(sets));
     }
 
     private static CallAsk ask(CallAsk.Value... set) {

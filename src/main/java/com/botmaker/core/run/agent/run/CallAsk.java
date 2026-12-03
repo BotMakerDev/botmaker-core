@@ -24,8 +24,10 @@ import java.util.Optional;
  * @param bot    the called bot, {@code groupId:artifactId}
  * @param with   the caller's parameters the call names, each {@code pkg.Group#method}
  * @param values what this run set (or forgot) of the caller's own parameters
+ * @param sets   the called bot's parameters the call sets ({@code Call.set}), each by its group's qualified name and
+ *               its method; the core checks each and ends the call failed on one it cannot hand over
  */
-public record CallAsk(String bot, List<String> with, List<Value> values) {
+public record CallAsk(String bot, List<String> with, List<Value> values, List<Value> sets) {
 
     /** The ask kind a call goes as on the run's channel. */
     public static final String KIND = "call";
@@ -36,6 +38,12 @@ public record CallAsk(String bot, List<String> with, List<Value> values) {
         Objects.requireNonNull(bot, "bot");
         with = with == null ? List.of() : List.copyOf(with);
         values = values == null ? List.of() : List.copyOf(values);
+        sets = sets == null ? List.of() : List.copyOf(sets);
+    }
+
+    /** A call that sets nothing of the called bot. */
+    public CallAsk(String bot, List<String> with, List<Value> values) {
+        this(bot, with, values, List.of());
     }
 
     /** {@code parameter} as a call's {@code with} names it: {@code pkg.Group#method}. */
@@ -64,6 +72,22 @@ public record CallAsk(String bot, List<String> with, List<Value> values) {
             String group = parameter.getDeclaringClass().getName();
             String method = parameter.getName();
             return Type.of(set).map(type -> new Value(group, method, type.id(), type.words(set)));
+        }
+
+        /**
+         * {@code set} for the parameter {@code key} ({@code pkg.Group#method}), in its words.
+         *
+         * @throws IllegalArgumentException for a key that is not {@code pkg.Group#method} or a value of a type that
+         *                                  does not cross a call
+         */
+        public static Value ofSet(String key, Object set) {
+            int hash = key.indexOf('#');
+            if (hash <= 0 || hash == key.length() - 1) {
+                throw new IllegalArgumentException("a parameter's key is pkg.Group#method, not " + key);
+            }
+            Type type = Type.of(set).orElseThrow(() -> new IllegalArgumentException(key + " is set to a "
+                    + set.getClass().getName() + ", which does not cross a call"));
+            return new Value(key.substring(0, hash), key.substring(hash + 1), type.id(), type.words(set));
         }
 
         /** {@code parameter} back at its starting value. */
