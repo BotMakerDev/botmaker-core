@@ -43,7 +43,7 @@ final class RunCalls implements Calls.Service {
     }
 
     @Override
-    public CallResult run(CalledBot bot) {
+    public CallResult run(CalledBot bot, List<Method> with) {
         CallAsk ask = new CallAsk(bot.coordinate(), values(bot));
         try {
             String answer = client.ask(CallAsk.KIND, ask.json(), List.of(), -1).get();
