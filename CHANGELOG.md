@@ -44,6 +44,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Open removes the old copies** (2026-12-03, same spec): `project.CalledCopies.clean`, an open-time step, backs up
   to `.botmaker/values-removed/called-copies-<ms>/` and deletes each called bot's copy (a `starting-params/` folder
   marked `.called-bot` and its `params/` twin) and `calls/Links.java`, saying one line per removal.
+- **`calls.CallTakes`** (2026-12-03, same spec): what a called bot takes from its caller, as a client shows it — each
+  marked parameter's name and type with the caller's parameters of that type, read off both bots' `starting-params/`.
 - **`params add`** (2026-12-03): the MCP's `params` tool declares a bot's own parameter (its type read as
   `add_method` reads one, `SignatureNames.valueType`), through `StudioDriver.addParam`, which Studio serves.
 - A plugin parameter declared `followsCaller()` that both bots bind takes the caller's value at a call.
