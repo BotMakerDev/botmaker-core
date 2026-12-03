@@ -10,7 +10,6 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.RunWritten;
 import com.botmaker.core.project.UserLibrary;
-import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.java.grammar.ParamValues;
 import com.botmaker.java.grammar.TypeNodes;
@@ -119,22 +118,10 @@ public final class CallLinks {
                         + ", directly or through a bot it calls: a call cannot go round.");
             }
         }
-        Adding adding = adding(caller, bot, source, grammar);
-        if (adding instanceof Adding.Refused(String why)) return new Outcome.Refused(why);
-        // The parameters first, the pom last: a parameter that could not be written leaves the bot unlinked.
-        List<String> added = new ArrayList<>();
-        for (Wanted each : ((Adding.Adds) adding).wanted()) {
-            if (JavaParameters.add(config, null, each.group(), each.method(), each.type(), null, "",
-                    Param.Changes.OUTSIDE_RUN, grammar).isEmpty()) {
-                return new Outcome.Refused("Cannot link " + bot.artifactId() + ": " + each.words()
-                        + " could not be added" + (added.isEmpty() ? "" : " (" + String.join(", ", added)
-                        + " was)") + ". Add a parameter of type " + each.type().getSimpleName()
-                        + " by hand, then link again.");
-            }
-            added.add(each.words());
-        }
+        // Linking adds nothing to the caller (spec 2026-12-03-called-bot-takes-design.md): the called bot's Takes is
+        // written into Bots.java as a builder before each compile.
         boolean changed = MavenService.linkBot(caller, new UserLibrary(bot.groupId(), bot.artifactId(), version));
-        return new Outcome.Linked(changed || !added.isEmpty(), added);
+        return new Outcome.Linked(changed, List.of());
     }
 
     /** Removes the link to {@code bot}; answers whether there was one. */

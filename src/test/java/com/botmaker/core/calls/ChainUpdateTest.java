@@ -67,10 +67,9 @@ class ChainUpdateTest {
         assertEquals("1.0.0-SNAPSHOT", update.fromVersion());
         assertEquals(List.of("Choosing.account"), update.adds());
 
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of("Choosing.account")), apply(update));
+        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), apply(update));
         assertTrue(Files.readString(caller.resolve("pom.xml")).contains("<version>2.0.0</version>"));
-        String starting = Files.readString(caller.resolve("starting-params/bot/Choosing.java"));
-        assertTrue(starting.contains("public String account()"), starting);
+        assertFalse(Files.exists(caller.resolve("starting-params/bot/Choosing.java")));
     }
 
     @Test

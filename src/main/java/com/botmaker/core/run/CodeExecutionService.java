@@ -4,7 +4,6 @@
 package com.botmaker.core.run;
 
 import com.botmaker.core.calls.CallRunner;
-import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.calls.TakesFile;
 import com.botmaker.core.calls.CallChecks;
 import com.botmaker.core.event.CoreEvent;
@@ -547,8 +546,8 @@ public class CodeExecutionService {
     private void fitBots() {
         Path file = config.mainPackageDir().resolve(BotsWriter.PACKAGE).resolve(BotsWriter.CLASS + ".java");
         try {
-            List<BotsWriter.Pinned> links = CalledBots.links(config.projectPath()).stream()
-                    .map(link -> new BotsWriter.Pinned(link.bot(), link.version())).toList();
+            List<BotsWriter.Pinned> links = TakesFile.linked(state.level(), config.projectPath(),
+                    StudioProjectSettings.devModeIn(config.projectPath()));
             if (links.isEmpty() && !Files.exists(file)) return;
             String source = BotsWriter.source(state.level(), config.mainPackage(), links);
             if (Files.isRegularFile(file) && Files.readString(file).equals(source)) return;

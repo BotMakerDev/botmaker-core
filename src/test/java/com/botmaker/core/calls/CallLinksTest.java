@@ -83,12 +83,10 @@ class CallLinksTest {
         Path a = BotFolders.folder(root, "com.github.x", "A", "a");
         called(root, "@Param.FromCaller public String account() { return \"theirs\"; }");
 
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of("Google.account")), link(a, root));
+        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
 
         for (String copy : List.of("starting-params/bot/Google.java", "src/main/java/com/a/params/bot/Google.java")) {
-            String text = Files.readString(a.resolve(copy));
-            assertTrue(text.contains("public String account()") && text.contains("return \"\";"), copy + ":\n" + text);
-            assertFalse(text.contains("FromCaller"), "the caller's own parameter carries no mark: " + text);
+            assertFalse(Files.exists(a.resolve(copy)), "linking adds nothing to the caller: " + copy);
         }
     }
 
@@ -99,10 +97,10 @@ class CallLinksTest {
         group(a, "src/main/java/com/a/params/bot/Google.java", "public int tries() { return 5; }");
         called(root, "@Param.FromCaller public String account() { return \"theirs\"; }");
 
-        assertEquals(new CallLinks.Outcome.Linked(true, List.of("Google.account")), link(a, root));
+        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
 
         String mine = Files.readString(a.resolve("src/main/java/com/a/params/bot/Google.java"));
-        assertTrue(mine.contains("return 5;") && mine.contains("public String account()"), mine);
+        assertTrue(mine.contains("return 5;") && !mine.contains("account"), mine);
     }
 
     @Test
@@ -116,33 +114,12 @@ class CallLinksTest {
     }
 
     @Test
-    void twoMarkedOfOneTypeAreRefused(@TempDir Path root) throws Exception {
+    void twoParametersOfOneTypeAreLinked(@TempDir Path root) throws Exception {
         Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        called(root, "@Param.FromCaller public String account() { return \"\"; }",
-                "@Param.FromCaller public String other() { return \"\"; }");
+        called(root, "public String account() { return \"\"; }", "public String other() { return \"\"; }");
 
-        assertRefused("give them distinct types", link(a, root));
-        assertEquals(List.of(), MavenService.readBotLinks(a), "a refusal writes nothing");
-    }
-
-    @Test
-    void aMarkedDuringRunParameterIsRefused(@TempDir Path root) throws Exception {
-        Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        called(root, "@Param.FromCaller @Param.Shown(changes = Param.Changes.DURING_RUN)"
-                + " public String account() { return \"\"; }");
-
-        assertRefused("Google.account", link(a, root));
-        assertEquals(List.of(), MavenService.readBotLinks(a));
-    }
-
-    @Test
-    void aNameTakenOnlyInTheCallersPrivateCopyRefusesBeforeTheLink(@TempDir Path root) throws Exception {
-        Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        group(a, "src/main/java/com/a/params/bot/Google.java", "public int account() { return 5; }");
-        called(root, "@Param.FromCaller public String account() { return \"theirs\"; }");
-
-        assertRefused("Google.account", link(a, root));
-        assertEquals(List.of(), MavenService.readBotLinks(a), "a refusal writes nothing");
+        assertEquals(new CallLinks.Outcome.Linked(true, List.of()), link(a, root));
+        assertEquals(1, MavenService.readBotLinks(a).size());
     }
 
     private static CallLinks.Outcome link(Path caller, Path root) throws IOException {

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.calls;
 
+import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.java.edit.TakesWriter;
 import com.botmaker.java.edit.TakesWriter.Parameter;
 import com.botmaker.java.grammar.ParamsFitter;
@@ -51,6 +52,25 @@ public final class TakesFile {
         Files.createDirectories(file.getParent());
         Files.writeString(file, source);
         return true;
+    }
+
+    /**
+     * Each bot {@code project}'s pom links, with what its {@code Takes.java} lets a caller set, for the builders of
+     * {@code Bots.java}. Looks on this PC only, never the network; a bot not found, or with no Takes, has no setters.
+     */
+    public static List<BotsWriter.Pinned> linked(JavaLevel level, Path project, boolean devMode) {
+        List<BotsWriter.Pinned> out = new ArrayList<>();
+        for (CalledBots.Link link : CalledBots.links(project)) {
+            List<TakesWriter.Setter> setters;
+            try {
+                setters = TakesRead.of(level, CalledBots.find(project, link.bot(), link.version(), devMode,
+                        CalledBots.Places.ofThisPcOffline()));
+            } catch (IOException | RuntimeException e) {
+                setters = List.of();
+            }
+            out.add(new BotsWriter.Pinned(link.bot(), link.version(), setters));
+        }
+        return out;
     }
 
     static boolean crosses(String type) {
