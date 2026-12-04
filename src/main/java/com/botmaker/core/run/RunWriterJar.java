@@ -3,8 +3,8 @@
 
 package com.botmaker.core.run;
 
-import com.botmaker.bot.params.ParamsWriter;
-import com.botmaker.plugin.host.RunParams;
+import com.botmaker.bot.params.ValueSpeller;
+import com.botmaker.plugin.host.RunSpeller;
 
 import java.io.File;
 import java.io.IOException;
@@ -27,15 +27,15 @@ import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
 /**
- * The value writer of a run whose bot brings none (2026-12-03): bot-api's {@link ParamsWriter} as plugin-host
+ * The value speller of a run whose bot brings none (2026-12-03): bot-api's {@link ValueSpeller} as plugin-host
  * implements it, with the value grammar, JDT and the contract, in one jar written from the host's own classpath.
  *
  * <p>It goes <b>last</b> on a run's classpath, so a bot's own versions of anything in it win, and only on a classpath
- * with no writer: an SDK bot already has one. Nothing is compiled against it.
+ * with no speller: an SDK bot already has one. Nothing is compiled against it.
  */
 public final class RunWriterJar {
 
-    private static final String SERVICE = "META-INF/services/" + ParamsWriter.class.getName();
+    private static final String SERVICE = "META-INF/services/" + ValueSpeller.class.getName();
 
     /** What the writer is made of; a package tree, resources included (JDT reads its parser tables). */
     private static final List<String> TREES = List.of(
@@ -93,7 +93,7 @@ public final class RunWriterJar {
                 }
             }
             out.putNextEntry(new JarEntry(SERVICE));
-            out.write((RunParams.class.getName() + "\n").getBytes());
+            out.write((RunSpeller.class.getName() + "\n").getBytes());
             out.closeEntry();
         }
         written = jar;

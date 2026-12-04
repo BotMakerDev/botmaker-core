@@ -21,7 +21,7 @@ import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.core.plugin.DuplicatePlugins;
 import com.botmaker.java.grammar.JavaValue;
-import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.ParamDeclarations;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.core.project.ProjectConfig;
@@ -229,8 +229,7 @@ public final class ManagedHolders {
         type.setName(ast.newSimpleName(holder));
         type.setJavadoc(javadoc(ast, List.of("Parameters of " + plugin + " for this bot, each one method, whole: its"
                         + " name, its type and,",
-                "as what it returns, its value on this computer. This file is never versioned; its starting copy",
-                "is, and <i>Make this the starting value</i> is what changes that.")));
+                "as what it returns, the value it starts at. A user's own values are kept outside the bot.")));
         @SuppressWarnings("unchecked")
         List<IExtendedModifier> modifiers = type.modifiers();
         MarkerAnnotation param = ast.newMarkerAnnotation();
@@ -810,7 +809,7 @@ public final class ManagedHolders {
         Path group = artifact == null ? null : artifact.getParent();
         Path params = group == null ? null : group.getParent();
         return params != null && params.getFileName() != null
-                && params.getFileName().toString().equals(ParamsFitter.PARAMS)
+                && params.getFileName().toString().equals(ParamDeclarations.PARAMS)
                 ? group.getFileName() + "." + artifact.getFileName() : null;
     }
 

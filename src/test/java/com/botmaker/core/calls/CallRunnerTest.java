@@ -256,7 +256,7 @@ class CallRunnerTest {
 
     /**
      * A caller linking the callee, its own group {@code Account} of the types the callee takes: {@code user()} gives
-     * {@code name} in its {@code params/} and {@code caller-start} in its {@code starting-params/}.
+     * {@code name} in its {@code params/}.
      */
     private Path caller(String name) throws IOException {
         Path dir = BotFolders.folder(root, GROUP, "caller", "caller", GROUP + ":callee:1.0.0-SNAPSHOT");

@@ -184,9 +184,8 @@ public final class SideRunner implements SideRuns {
     private static final Map<Path, Integer> CALL_BUILDS_IN_USE = new ConcurrentHashMap<>();
 
     /**
-     * {@code bot} compiled for a call: its sources without its {@code params} package, with its whole
-     * {@code starting-params/} (the caller's values reach it by the agent, never by a file). Two calls of one folder
-     * compile once, one at a time.
+     * {@code bot} compiled for a call: its sources, its {@code params} package's declarations with them. Two calls of
+     * one folder compile once, one at a time.
      *
      * @throws IOException with {@code "The bot does not compile: <first error>"} when javac refuses it
      */

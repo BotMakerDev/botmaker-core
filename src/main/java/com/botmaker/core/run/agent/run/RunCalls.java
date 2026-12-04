@@ -7,7 +7,7 @@ import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
 import com.botmaker.bot.params.ParamsMemory;
-import com.botmaker.bot.params.ParamsWriter;
+import com.botmaker.bot.params.ValueSpeller;
 import com.botmaker.shared.ipc.TelemetryClient;
 
 import java.lang.reflect.Method;
@@ -71,15 +71,15 @@ final class RunCalls implements Calls.Service {
         }
     }
 
-    /** {@code value} as Java, by the bot's own writer; empty when none writes it. */
+    /** {@code value} as Java, by the run's speller; empty when none spells it. */
     private static Optional<String> written(Object value) {
         try {
-            for (ParamsWriter writer : ServiceLoader.load(ParamsWriter.class)) {
-                Optional<String> java = writer.java(value);
+            for (ValueSpeller speller : ServiceLoader.load(ValueSpeller.class)) {
+                Optional<String> java = speller.java(value);
                 if (java.isPresent()) return java;
             }
-        } catch (ServiceConfigurationError | LinkageError older) {
-            // A runtime older than the member, or one that does not load: nothing writes it.
+        } catch (ServiceConfigurationError | LinkageError unloaded) {
+            // A speller that does not load: nothing spells it.
         }
         return Optional.empty();
     }

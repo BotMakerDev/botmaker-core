@@ -50,7 +50,7 @@ class CalledInputsTest {
 
     @Test
     void aFoldersDeclarationsAreRead() throws IOException {
-        Path file = project.resolve("starting-params/bot/Run.java");
+        Path file = project.resolve("src/main/java/com/demo/params/bot/Run.java");
         Files.createDirectories(file.getParent());
         Files.writeString(file, GROUP);
         check(CalledInputs.ofFolder(JavaLevel.LATEST, project, ValueGrammar.empty()));
@@ -60,7 +60,7 @@ class CalledInputsTest {
     void aBmksDeclarationsAreRead() throws IOException {
         Path bmk = project.resolve("bot.bmk");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(bmk))) {
-            zip.putNextEntry(new ZipEntry("starting-params/bot/Run.java"));
+            zip.putNextEntry(new ZipEntry("src/main/java/com/demo/params/bot/Run.java"));
             zip.write(GROUP.getBytes());
             zip.closeEntry();
         }

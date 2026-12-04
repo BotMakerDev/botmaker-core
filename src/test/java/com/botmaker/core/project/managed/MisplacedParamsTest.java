@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A plugin's parameter written in another group than its holder's moves there whole on bind (2026-11-05): its
- * method, comments and value included, in {@code params/} and in {@code starting-params/}.
+ * method, comments and value included.
  */
 class MisplacedParamsTest {
 

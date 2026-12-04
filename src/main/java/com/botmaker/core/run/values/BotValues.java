@@ -1,0 +1,522 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.run.values;
+
+import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.plugin.HostFolderHistory;
+import com.botmaker.core.plugin.ValueProject;
+import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.ParamDeclaration;
+import com.botmaker.core.project.params.ParamIds;
+import com.botmaker.core.project.vcs.VersionOrigin;
+import com.botmaker.java.grammar.SourceFormatter;
+import com.botmaker.java.grammar.SourceNames;
+import com.botmaker.java.grammar.SourceParser;
+import com.botmaker.java.grammar.TypeNodes;
+import com.botmaker.java.parse.BotParser;
+import com.botmaker.java.parse.JavaLevel;
+import com.botmaker.plugin.api.History;
+import org.apache.maven.model.Model;
+import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
+import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.Annotation;
+import org.eclipse.jdt.core.dom.Block;
+import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.Expression;
+import org.eclipse.jdt.core.dom.ImportDeclaration;
+import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.PackageDeclaration;
+import org.eclipse.jdt.core.dom.ReturnStatement;
+import org.eclipse.jdt.core.dom.TypeDeclaration;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/**
+ * A bot's values on this PC (spec {@code 2026-12-04-params-variants-design.md} § The private project): a project the
+ * host alone keeps under {@code <config>/bots/<groupId>/<artifactId>/}, holding only the parameters the user changed,
+ * each a method of a class of its group's package and name, carrying its group's mark, so it is found by its
+ * {@link ParamKey}, never by its name. An untouched parameter follows the author's default. Each change is a commit,
+ * undone by {@link #history}. Never opened in Studio, published, or put in a version or a {@code .bmk}.
+ *
+ * <p><b>A refit never deletes an edit</b> ({@link #refit}): one whose parameter moved follows it; one whose id is gone,
+ * or whose type changed shape, becomes an {@link Orphan}, kept under {@code src/orphans/<reason>/} until the user
+ * matches it to a parameter or discards it.
+ *
+ * <p>Which owner each marker is ({@value #OWNERS}) is written beside the sources, so a mark is read back as the same
+ * key whatever plugins are bound.
+ */
+public final class BotValues {
+
+    /** Each marker a stored mark names, to the coordinate that owns its ids. */
+    static final String OWNERS = "owners.properties";
+
+    private static final String LOCK_FILE = ".lock";
+    private static final List<String> IGNORED = List.of("/" + LOCK_FILE, "target/");
+    private static final Map<Path, Object> LOCKS = new ConcurrentHashMap<>();
+
+    /** Why an edit is an orphan. */
+    public enum Reason {
+        /** No parameter has its id any more. */
+        NO_KEY,
+        /** Its parameter's type is no longer the one it was written for. */
+        SHAPE
+    }
+
+    /** What a refit did: the edits that followed their parameter elsewhere, and those that became orphans. */
+    public record Refit(List<ParamKey> moved, List<ParamKey> orphaned) {
+
+        public Refit {
+            moved = List.copyOf(moved);
+            orphaned = List.copyOf(orphaned);
+        }
+
+        public boolean changed() {
+            return !moved.isEmpty() || !orphaned.isEmpty();
+        }
+    }
+
+    /** An edit no parameter takes: its id, where it was, its value's Java, and why. */
+    public record Orphan(ParamKey key, String group, String method, String java, Reason reason) {}
+
+    private final ValueProject project;
+    private final String bot;
+    private final Object lock;
+    private final HostFolderHistory history;
+
+    private BotValues(Path folder, String groupId, String artifactId) {
+        this.project = new ValueProject(folder, "this PC's values of " + artifactId);
+        this.bot = groupId + ":" + artifactId;
+        this.lock = LOCKS.computeIfAbsent(folder.toAbsolutePath().normalize(), key -> new Object());
+        this.history = new HostFolderHistory(folder, project, this::locked, () -> {
+        }, Optional::empty, message -> {
+        });
+    }
+
+    /** The values of the bot {@code groupId:artifactId} under {@code configRoot}; nothing is made on disk yet. */
+    public static BotValues of(Path configRoot, String groupId, String artifactId) {
+        return new BotValues(folder(configRoot, groupId, artifactId), groupId, artifactId);
+    }
+
+    /** {@code <configRoot>/bots/<groupId>/<artifactId>}. */
+    public static Path folder(Path configRoot, String groupId, String artifactId) {
+        return configRoot.resolve("bots").resolve(groupId).resolve(artifactId);
+    }
+
+    public Path folder() {
+        return project.folder();
+    }
+
+    /** The undo of these values: ↶ and ↷ over the folder's commits. */
+    public History history() {
+        return history;
+    }
+
+    // ── reading ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** The Java of the value the user gave {@code key}; empty when it follows the author's default. */
+    public Optional<String> body(ParamKey key) {
+        synchronized (lock) {
+            return load().live().stream().filter(entry -> entry.key().equals(key)).findFirst().map(Entry::java);
+        }
+    }
+
+    /** Every edit no parameter takes, by the reason of the last refit. */
+    public List<Orphan> orphans() {
+        synchronized (lock) {
+            return load().orphans().stream().map(Entry::orphan).toList();
+        }
+    }
+
+    // ── writing ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Gives {@code parameter} the value {@code java}, one commit labelled {@code label}. Empty when written, else why
+     * not: Java that is not one expression, or a folder that cannot be written.
+     */
+    public Optional<String> write(ParamDeclaration parameter, String java, String label) {
+        Expression value = SourceParser.expression(JavaLevel.LATEST, java);
+        if (value == null) return Optional.of("“" + java + "” is not a value Java reads.");
+        return change(label, model -> {
+            model.live().removeIf(entry -> entry.key().equals(parameter.key()));
+            model.live().add(Entry.of(parameter, value));
+            model.owners().put(parameter.marker(), parameter.key().owner());
+        });
+    }
+
+    /** Lets {@code key} follow the author's default again, one commit; empty when done or it had no edit. */
+    public Optional<String> forget(ParamKey key, String label) {
+        return change(label, model -> model.live().removeIf(entry -> entry.key().equals(key)));
+    }
+
+    /** Gives {@code orphan}'s value to {@code to} and drops the orphan, one commit. */
+    public Optional<String> match(Orphan orphan, ParamDeclaration to, String label) {
+        Expression value = SourceParser.expression(JavaLevel.LATEST, orphan.java());
+        if (value == null) return Optional.of("The orphan of " + orphan.key().text() + " holds no value Java reads.");
+        return change(label, model -> {
+            model.orphans().removeIf(entry -> entry.orphan().equals(orphan));
+            model.live().removeIf(entry -> entry.key().equals(to.key()));
+            model.live().add(Entry.of(to, value));
+            model.owners().put(to.marker(), to.key().owner());
+        });
+    }
+
+    /** Deletes {@code orphan}, one commit. */
+    public Optional<String> discard(Orphan orphan, String label) {
+        return change(label, model -> model.orphans().removeIf(entry -> entry.orphan().equals(orphan)));
+    }
+
+    /**
+     * Fits the edits to the bot's parameters as {@code declared} says they are now, one commit when anything moved: an
+     * edit follows its id through the bot's rename rules and to the group and method that carry it now; one whose id
+     * no parameter has, or whose type is not its parameter's any more, becomes an orphan; an orphan its parameter
+     * takes again, with no edit of its own since, comes back.
+     */
+    public Refit refit(BotMarks.Declared declared) {
+        Map<ParamKey, ParamDeclaration> byKey = new LinkedHashMap<>();
+        for (ParamDeclaration each : declared.parameters()) byKey.putIfAbsent(each.key(), each);
+        List<ParamKey> moved = new ArrayList<>();
+        List<ParamKey> orphaned = new ArrayList<>();
+        change("Fitted to the bot's parameters", model -> {
+            if (!model.exists()) return;
+            List<Entry> live = new ArrayList<>();
+            List<Entry> orphans = new ArrayList<>(model.orphans());
+            Set<ParamKey> taken = new HashSet<>();
+            // An edit already at its id goes first, so a renamed one that lands on it becomes the orphan.
+            List<Entry> ordered = new ArrayList<>(model.live());
+            ordered.sort(Comparator.comparing((Entry entry) -> !byKey.containsKey(entry.key())));
+            for (Entry entry : ordered) {
+                ParamDeclaration now = byKey.get(followed(entry.key(), declared.renamed()));
+                if (now == null || taken.contains(now.key())
+                        || !TypeNodes.same(entry.method().getReturnType2(), now.type())) {
+                    orphans.add(entry.asOrphan(now == null || taken.contains(now.key()) ? Reason.NO_KEY
+                            : Reason.SHAPE));
+                    orphaned.add(entry.key());
+                    continue;
+                }
+                taken.add(now.key());
+                if (entry.sits(now)) {
+                    live.add(entry);
+                } else {
+                    live.add(Entry.of(now, entry.value()));
+                    model.owners().put(now.marker(), now.key().owner());
+                    moved.add(entry.key());
+                }
+            }
+            for (Entry orphan : List.copyOf(orphans)) {
+                ParamDeclaration now = byKey.get(followed(orphan.key(), declared.renamed()));
+                if (now == null || taken.contains(now.key())
+                        || !TypeNodes.same(orphan.method().getReturnType2(), now.type())) {
+                    continue;
+                }
+                orphans.remove(orphan);
+                live.add(Entry.of(now, orphan.value()));
+                model.owners().put(now.marker(), now.key().owner());
+                taken.add(now.key());
+                moved.add(orphan.key());
+            }
+            model.live().clear();
+            model.live().addAll(live);
+            model.orphans().clear();
+            model.orphans().addAll(orphans);
+        }).ifPresent(why -> {
+            throw new UncheckedIOException(new IOException(why));
+        });
+        return new Refit(moved, orphaned);
+    }
+
+    /** {@code key} through each rename rule, to the id it is now. */
+    private static ParamKey followed(ParamKey key, Map<ParamKey, ParamKey> renamed) {
+        Set<ParamKey> seen = new HashSet<>();
+        while (renamed.containsKey(key) && seen.add(key)) key = renamed.get(key);
+        return key;
+    }
+
+    // ── the model ───────────────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * One stored method: its id, its group's canonical name, and the method in its parsed unit (or a detached one a
+     * change made), whose return is its value.
+     */
+    private record Entry(ParamKey key, String group, MethodDeclaration method, List<ImportDeclaration> imports,
+                         Reason reason) {
+
+        /** A method of {@code parameter} returning {@code value}, carrying its mark. */
+        @SuppressWarnings("unchecked")
+        static Entry of(ParamDeclaration parameter, Expression value) {
+            AST ast = JavaLevel.LATEST.newAst();
+            MethodDeclaration method = ast.newMethodDeclaration();
+            method.setName(ast.newSimpleName(parameter.name()));
+            method.setReturnType2(JavaLevel.copy(ast, parameter.type()));
+            for (Object modifier : parameter.method().modifiers()) {
+                if (modifier instanceof Annotation mark
+                        && SourceNames.refersTo(mark.getTypeName(), parameter.marker())) {
+                    method.modifiers().add(JavaLevel.copy(ast, mark));
+                }
+            }
+            method.modifiers().add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
+            Block body = ast.newBlock();
+            ReturnStatement returned = ast.newReturnStatement();
+            returned.setExpression(JavaLevel.copy(ast, value));
+            body.statements().add(returned);
+            method.setBody(body);
+            return new Entry(parameter.key(), parameter.group(), method, parameter.unit().imports(), Reason.NO_KEY);
+        }
+
+        Entry asOrphan(Reason why) {
+            return new Entry(key, group, method, imports, why);
+        }
+
+        /** Whether it sits where {@code now} is declared, by group and name. */
+        boolean sits(ParamDeclaration now) {
+            return key.equals(now.key()) && group.equals(now.group())
+                    && method.getName().getIdentifier().equals(now.name());
+        }
+
+        Expression value() {
+            Block body = method.getBody();
+            if (body != null && body.statements().size() == 1
+                    && body.statements().getFirst() instanceof ReturnStatement returned) {
+                return returned.getExpression();
+            }
+            return null;
+        }
+
+        String java() {
+            Expression value = value();
+            if (value == null) return "";
+            if (method.getRoot() instanceof CompilationUnit unit
+                    && unit.getProperty(SOURCE) instanceof String source) {
+                return source.substring(value.getStartPosition(), value.getStartPosition() + value.getLength());
+            }
+            return value.toString();
+        }
+
+        Orphan orphan() {
+            return new Orphan(key, group, method.getName().getIdentifier(), java(), reason);
+        }
+    }
+
+    private static final String SOURCE = "botmaker.botValues.source";
+
+    /** What the folder holds: its live edits, its orphans, and who owns each marker. */
+    private record Stored(boolean exists, List<Entry> live, List<Entry> orphans, Map<String, String> owners) {}
+
+    /** The folder read whole. */
+    private Stored load() {
+        Map<String, String> owners = readOwners();
+        if (!project.isProject()) return new Stored(false, new ArrayList<>(), new ArrayList<>(), owners);
+        Set<String> botMarkers = new LinkedHashSet<>();
+        Map<String, String> pluginMarkers = new LinkedHashMap<>();
+        owners.forEach((marker, owner) -> {
+            if (owner.equals(bot)) botMarkers.add(marker);
+            else pluginMarkers.put(marker, owner);
+        });
+        ParamIds.Owners known = new ParamIds.Owners(bot, botMarkers, pluginMarkers);
+        List<Entry> orphans = new ArrayList<>();
+        for (Reason reason : Reason.values()) orphans.addAll(read(orphansRoot(reason), known, reason));
+        return new Stored(true, read(project.sourceRoot(), known, Reason.NO_KEY), orphans, owners);
+    }
+
+    /** The methods under {@code root} that carry a known mark; {@code reason} is an orphan's, unused for a live edit. */
+    private List<Entry> read(Path root, ParamIds.Owners owners, Reason reason) {
+        List<Entry> out = new ArrayList<>();
+        for (Path file : javaFiles(root)) {
+            String source;
+            try {
+                source = Files.readString(file);
+            } catch (IOException unreadable) {
+                continue;
+            }
+            CompilationUnit unit = BotParser.syntax(source);
+            unit.setProperty(SOURCE, source);
+            for (Object each : unit.types()) {
+                if (!(each instanceof TypeDeclaration type)) continue;
+                String group = SourceNames.canonicalOf(type);
+                for (MethodDeclaration method : type.getMethods()) {
+                    ParamIds.keyOf(method, owners).ifPresent(key -> out.add(
+                            new Entry(key, group, method, unit.imports(), reason)));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Reads the folder, applies {@code change} under the lock, and writes back what it changed as one commit labelled
+     * {@code label}. The folder is made a project on its first change. Empty when done or nothing changed.
+     */
+    private Optional<String> change(String label, Consumer<Stored> change) {
+        return locked(() -> {
+            Stored model = load();
+            Map<Path, String> before = files(model);
+            change.accept(model);
+            Map<Path, String> after = files(model);
+            if (before.equals(after) && model.owners().equals(readOwners())) return Optional.empty();
+            Optional<String> made = project.ready(this::writePom, IGNORED);
+            if (made.isPresent()) return made;
+            try {
+                for (Path gone : before.keySet()) {
+                    if (!after.containsKey(gone)) Files.deleteIfExists(gone);
+                }
+                for (Map.Entry<Path, String> each : after.entrySet()) {
+                    if (each.getValue().equals(before.get(each.getKey()))) continue;
+                    Files.createDirectories(each.getKey().getParent());
+                    Files.writeString(each.getKey(), each.getValue());
+                }
+                writeOwners(model.owners());
+            } catch (IOException | UncheckedIOException e) {
+                return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
+            }
+            Optional<String> committed = history.batching() ? Optional.empty()
+                    : project.commit(VersionOrigin.SAVE, label);
+            history.changed();
+            return committed;
+        });
+    }
+
+    /** Each file the model is, by path: one class per group, its edits' imports and methods. */
+    private Map<Path, String> files(Stored model) {
+        Map<Path, String> out = new TreeMap<>();
+        layOut(project.sourceRoot(), model.live(), out);
+        for (Reason reason : Reason.values()) {
+            layOut(orphansRoot(reason), model.orphans().stream().filter(entry -> entry.reason() == reason).toList(),
+                    out);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void layOut(Path root, List<Entry> entries, Map<Path, String> out) {
+        Map<String, List<Entry>> byGroup = new TreeMap<>();
+        for (Entry entry : entries) byGroup.computeIfAbsent(entry.group(), key -> new ArrayList<>()).add(entry);
+        byGroup.forEach((group, members) -> {
+            int dot = group.lastIndexOf('.');
+            String pkg = dot < 0 ? "" : group.substring(0, dot);
+            String simple = group.substring(dot + 1);
+            AST ast = JavaLevel.LATEST.newAst();
+            CompilationUnit unit = ast.newCompilationUnit();
+            if (!pkg.isEmpty()) {
+                PackageDeclaration declaration = ast.newPackageDeclaration();
+                declaration.setName(ast.newName(pkg));
+                unit.setPackage(declaration);
+            }
+            Map<String, ImportDeclaration> imports = new TreeMap<>();
+            for (Entry member : members) {
+                for (ImportDeclaration each : member.imports()) {
+                    imports.putIfAbsent(each.toString(), JavaLevel.copy(ast, each));
+                }
+            }
+            unit.imports().addAll(imports.values());
+            TypeDeclaration type = ast.newTypeDeclaration();
+            type.setName(ast.newSimpleName(simple));
+            type.modifiers().add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
+            members.stream().sorted(Comparator.comparing(member -> member.key().text()))
+                    .forEach(member -> type.bodyDeclarations().add(JavaLevel.copy(ast, member.method())));
+            unit.types().add(type);
+            Path file = root;
+            for (String part : pkg.isEmpty() ? new String[0] : pkg.split("\\.")) file = file.resolve(part);
+            StringBuilder text = new StringBuilder();
+            SourceFormatter.format(JavaLevel.LATEST, unit.toString()).lines()
+                    .forEach(line -> text.append(line.stripTrailing()).append('\n'));
+            out.put(file.resolve(simple + ".java"), text.toString());
+        });
+    }
+
+    /** {@code src/orphans/<reason>/}: an orphan's folder says why it is one. */
+    private Path orphansRoot(Reason reason) {
+        return project.folder().resolve("src").resolve("orphans").resolve(reason.name().toLowerCase(Locale.ROOT));
+    }
+
+    private static List<Path> javaFiles(Path root) {
+        if (!Files.isDirectory(root)) return List.of();
+        try (Stream<Path> files = Files.walk(root)) {
+            return files.filter(file -> file.toString().endsWith(".java")).sorted().toList();
+        } catch (IOException | UncheckedIOException unreadable) {
+            return List.of();
+        }
+    }
+
+    private Map<String, String> readOwners() {
+        Map<String, String> out = new TreeMap<>();
+        Path file = project.folder().resolve(OWNERS);
+        if (!Files.isRegularFile(file)) return out;
+        Properties properties = new Properties();
+        try (Reader reader = Files.newBufferedReader(file)) {
+            properties.load(reader);
+        } catch (IOException | IllegalArgumentException unreadable) {
+            return out;
+        }
+        properties.forEach((marker, owner) -> out.put(marker.toString(), owner.toString()));
+        return out;
+    }
+
+    /** One line per marker, sorted, with no date: the file changes only when an owner does. */
+    private void writeOwners(Map<String, String> owners) throws IOException {
+        StringBuilder text = new StringBuilder();
+        new TreeMap<>(owners).forEach((marker, owner) -> text.append(marker).append('=').append(owner).append('\n'));
+        Path file = project.folder().resolve(OWNERS);
+        if (!Files.isRegularFile(file) || !Files.readString(file).contentEquals(text)) {
+            Files.writeString(file, text.toString());
+        }
+    }
+
+    private void writePom(Path pom) throws IOException {
+        int colon = bot.indexOf(':');
+        Model model = new Model();
+        model.setModelVersion("4.0.0");
+        model.setGroupId(bot.substring(0, colon));
+        model.setArtifactId(bot.substring(colon + 1) + "-this-pc");
+        model.setVersion("1");
+        model.setName(project.whose().substring(0, 1).toUpperCase() + project.whose().substring(1));
+        model.setDescription("Written and read by BotMaker only: the bot's parameters the user changed.");
+        try (Writer writer = Files.newBufferedWriter(pom)) {
+            new MavenXpp3Writer().write(writer, model);
+        }
+    }
+
+    /**
+     * {@code work} under the folder's locks: one per folder in this process, and, once the folder exists, a file lock
+     * on {@code .lock} for another process (two cores, or Studio's in-process one beside {@code botmaker core}).
+     */
+    private Optional<String> locked(Supplier<Optional<String>> work) {
+        synchronized (lock) {
+            Path folder = project.folder();
+            if (!Files.isDirectory(folder)) return Objects.requireNonNull(work.get());
+            try (FileChannel channel = FileChannel.open(folder.resolve(LOCK_FILE),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock ignored = channel.lock()) {
+                return Objects.requireNonNull(work.get());
+            } catch (IOException | OverlappingFileLockException e) {
+                return Optional.of("Could not lock " + folder + ": " + e.getMessage());
+            }
+        }
+    }
+}

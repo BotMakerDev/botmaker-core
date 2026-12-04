@@ -9,7 +9,7 @@ import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamValues;
-import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.ParamDeclarations;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
@@ -109,7 +109,7 @@ public final class JavaParameterSource {
                 String owner = pluginFolder(file).map(folder -> "A parameter of the " + folder + " plugin, in its"
                         + " folder of params/: only its value is yours to change.").orElse("");
                 for (MethodDeclaration method : type.getMethods()) {
-                    if (!ParamsFitter.isParameter(method)) continue;
+                    if (!ParamDeclarations.isParameter(method)) continue;
                     // A plugin's own parameter carries its mark, which names its declaration (2026-11-04).
                     String id = ManagedIds.idOf(ManagedIds.on(method, known), known);
                     String whose = !owner.isEmpty() || id.isEmpty() ? owner
@@ -210,11 +210,11 @@ public final class JavaParameterSource {
         Path dir = file.toAbsolutePath().normalize().getParent();
         for (Path at = dir; at != null && at.getParent() != null; at = at.getParent()) {
             // The nearest params/ decides: a file directly in it is the bot's, whatever folders sit above.
-            if (at.getFileName() != null && at.getFileName().toString().equals(ParamsFitter.PARAMS)) {
+            if (at.getFileName() != null && at.getFileName().toString().equals(ParamDeclarations.PARAMS)) {
                 return Optional.empty();
             }
             if (at.getParent().getFileName() != null
-                    && at.getParent().getFileName().toString().equals(ParamsFitter.PARAMS)) {
+                    && at.getParent().getFileName().toString().equals(ParamDeclarations.PARAMS)) {
                 String folder = at.getFileName().toString();
                 return folder.equals(BOT) ? Optional.empty() : Optional.of(folder);
             }

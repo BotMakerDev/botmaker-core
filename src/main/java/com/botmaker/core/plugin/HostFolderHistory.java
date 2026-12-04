@@ -33,10 +33,10 @@ import java.util.function.Supplier;
  * when the steps are read again, through what this process remembers it restored; a host that started since reads it
  * as a step.
  */
-final class HostFolderHistory implements History {
+public final class HostFolderHistory implements History {
 
-    /** {@link HostValues}'s folder lock: {@code work} under it, or why it could not be taken. */
-    interface Locked {
+    /** The folder's lock ({@link HostValues}'s, {@code BotValues}'): {@code work} under it, or why it could not be taken. */
+    public interface Locked {
         Optional<String> run(Supplier<Optional<String>> work);
     }
 
@@ -55,7 +55,7 @@ final class HostFolderHistory implements History {
 
     private static final Map<Path, State> STATES = new ConcurrentHashMap<>();
 
-    private final HostProject project;
+    private final ValueProject project;
     private final Locked locked;
     private final Runnable ready;
     private final Supplier<Optional<String>> refusal;
@@ -67,8 +67,8 @@ final class HostFolderHistory implements History {
      * @param ready   brings the folder up to this version before a step, as before a write
      * @param refusal under the lock, why this version may not change the folder, as a write is refused
      */
-    HostFolderHistory(Path folder, HostProject project, Locked locked, Runnable ready,
-                      Supplier<Optional<String>> refusal, Consumer<String> warn) {
+    public HostFolderHistory(Path folder, ValueProject project, Locked locked, Runnable ready,
+                             Supplier<Optional<String>> refusal, Consumer<String> warn) {
         this.project = project;
         this.locked = locked;
         this.ready = ready;
@@ -160,12 +160,12 @@ final class HostFolderHistory implements History {
     }
 
     /** Whether a write on this thread belongs to a {@link #batch}, which commits it. */
-    boolean batching() {
+    public boolean batching() {
         return batch.get() != null;
     }
 
     /** Tells each listener the history changed: a write was committed, or a step undone or redone. */
-    void changed() {
+    public void changed() {
         if (batching()) return;
         for (Runnable listener : state.listeners) {
             try {

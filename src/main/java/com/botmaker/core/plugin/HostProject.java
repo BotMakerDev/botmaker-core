@@ -21,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -45,7 +44,7 @@ import java.util.stream.Stream;
 final class HostProject {
 
     /** The pom naming the plugin at the version serving the folder. */
-    static final String POM = "pom.xml";
+    static final String POM = ValueProject.POM;
 
     /** The first commit of a moved folder. */
     static final String MOVED = "Moved from the folder of this PC";
@@ -57,12 +56,6 @@ final class HostProject {
     static final String LEGACY_HISTORY = ".history";
 
     /**
-     * The repository's own attributes, versioned by nothing, so no restore takes them away: the folder is the host's,
-     * and a restore puts back the bytes it wrote whatever this PC's {@code core.autocrlf} says.
-     */
-    private static final String ATTRIBUTES = ".git/info/attributes";
-
-    /**
      * What git keeps out: the writers' lock, the plugin's window state ({@code state/}, JSON a window keeps beside its
      * values), and what an older folder leaves behind until the move deletes it.
      */
@@ -72,10 +65,17 @@ final class HostProject {
 
     private final Path folder;
     private final PluginCoordinate plugin;
+    private final ValueProject project;
 
     HostProject(Path folder, PluginCoordinate plugin) {
         this.folder = folder;
         this.plugin = plugin;
+        this.project = new ValueProject(folder, "this PC's values of " + plugin.artifactId());
+    }
+
+    /** The folder as a project: its git, pom and commits. */
+    ValueProject project() {
+        return project;
     }
 
     /** The folder, the project's root. */
@@ -104,12 +104,12 @@ final class HostProject {
 
     /** The source root, {@code src/main/java}, which the package {@link HostValues#packageOf} lies under. */
     Path sourceRoot() {
-        return folder.resolve("src").resolve("main").resolve("java");
+        return project.sourceRoot();
     }
 
     /** The project's history. */
     ProjectVcs vcs() {
-        return new ProjectVcs(folder);
+        return project.vcs();
     }
 
     /**
@@ -117,19 +117,12 @@ final class HostProject {
      * changed, else why not. A folder that is not a project (its move failed) commits nothing.
      */
     Optional<String> commit(VersionOrigin origin, String label) {
-        if (!isProject()) return Optional.empty();
-        try {
-            vcs().checkpoint(origin, label);
-            return Optional.empty();
-        } catch (IOException | RuntimeException e) {
-            return Optional.of("Could not record \"" + label + "\" in the history of this PC's values of "
-                    + plugin.artifactId() + ": " + e.getMessage());
-        }
+        return project.commit(origin, label);
     }
 
     /** Whether the folder is a project already: a pom and a repository. */
     boolean isProject() {
-        return Files.isRegularFile(folder.resolve(POM)) && vcs().isRepo();
+        return project.isProject();
     }
 
     /** Whether the folder holds what an older host left: classes at its root, {@code .history/}, {@code host.properties}. */
@@ -199,22 +192,12 @@ final class HostProject {
      * half made finished. Empty when it is one, else why not, the folder then as it was.
      */
     Optional<String> ready(String version) {
-        if (isProject()) return keepBytes();
+        if (isProject()) return project.keepBytes();
         if (isLegacy()) return move(version);
-        Path git = folder.resolve(".git");
-        boolean hadGit = Files.exists(git);
-        try {
+        return project.ready(pom -> {
             Files.createDirectories(sources());
-            if (!Files.isRegularFile(folder.resolve(POM))) record(version);
-            writeIgnored();
-            vcs().init();
-            return keepBytes();
-        } catch (IOException | UncheckedIOException e) {
-            // A repository made without its first commit would pass for a project next time: taken back.
-            if (!hadGit) deleteTree(git);
-            return Optional.of("Could not make this PC's values of " + plugin.artifactId() + " a project in " + folder
-                    + ": " + e.getMessage());
-        }
+            record(version);
+        }, IGNORED);
     }
 
     /**
@@ -239,7 +222,7 @@ final class HostProject {
             record(version.isEmpty() ? fallback : version);
             Path ignore = folder.resolve(".gitignore");
             if (!Files.exists(ignore)) made.add(ignore);
-            writeIgnored();
+            project.writeIgnored(IGNORED);
             made.add(folder.resolve(".git"));
             vcs().init(VersionOrigin.CREATE, MOVED);
         } catch (IOException | RuntimeException e) {
@@ -247,7 +230,7 @@ final class HostProject {
             return Optional.of("Could not move this PC's values of " + plugin.artifactId() + " into a project, so "
                     + folder + " is left as it was: " + e.getMessage());
         }
-        Optional<String> bytes = keepBytes();
+        Optional<String> bytes = project.keepBytes();
         List<String> left = new ArrayList<>();
         for (Path each : rootClasses()) deleteOrSay(each, left);
         deleteOrSay(folder.resolve(LEGACY_HISTORY), left);
@@ -269,40 +252,14 @@ final class HostProject {
         }
     }
 
-    private void writeIgnored() throws IOException {
-        Path ignore = folder.resolve(".gitignore");
-        if (!Files.exists(ignore)) Files.writeString(ignore, String.join("\n", IGNORED) + "\n");
-    }
-
-    /** Writes {@link #ATTRIBUTES} into the repository when it lacks them: empty, else why not. */
-    private Optional<String> keepBytes() {
-        Path attributes = folder.resolve(ATTRIBUTES);
-        try {
-            if (Files.exists(attributes)) return Optional.empty();
-            Files.createDirectories(attributes.getParent());
-            Files.writeString(attributes, "* -text\n");
-            return Optional.empty();
-        } catch (IOException | UncheckedIOException e) {
-            return Optional.of("Could not write " + attributes + ", so an undo may change line endings: " + e.getMessage());
-        }
-    }
-
     private static void deleteOrSay(Path path, List<String> left) {
         if (!Files.exists(path)) return;
         deleteTree(path);
         if (Files.exists(path)) left.add(path.getFileName().toString());
     }
 
-    /** Deletes {@code path} and what is under it, read-only files included (git's packs on Windows); quietly. */
+    /** Deletes {@code path} and what is under it, quietly ({@link ValueProject#deleteTree}). */
     static void deleteTree(Path path) {
-        if (path == null || !Files.exists(path)) return;
-        try (Stream<Path> files = Files.walk(path)) {
-            files.sorted(Comparator.reverseOrder()).forEach(each -> {
-                each.toFile().setWritable(true);
-                each.toFile().delete();
-            });
-        } catch (IOException | UncheckedIOException ignored) {
-            // What is left is said by the caller, which looks again.
-        }
+        ValueProject.deleteTree(path);
     }
 }

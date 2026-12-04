@@ -5,8 +5,6 @@ package com.botmaker.core.project;
 
 import com.botmaker.core.plugin.PluginOwners;
 import com.botmaker.core.project.migration.ProjectSchema;
-import com.botmaker.core.project.params.BotMarks;
-
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -50,18 +48,8 @@ public final class ProjectOpenMigrations {
         report.addAll(ProjectSchema.migrate(config,
                 updated -> refreshCachedSource(state, activeFileRewritten, config.mainSourceFile(), updated)));
 
-        // 1b. The bot contract (2026-11-29): the pom names botmaker-bot-api and, for a bot on GitHub, its coordinate;
-        //     each import of a type that moved there names its new package. Idempotent, so not schema-numbered.
-        BotApiMigration.Result contract = BotApiMigration.run(config);
-        report.addAll(contract.report());
-        contract.rewritten().forEach((file, updated) -> refreshCachedSource(state, activeFileRewritten, file, updated));
-
-        // 1c. Called bots' inputs (2026-12-03): what the copies of their parameters and calls/Links.java left goes.
-        report.addAll(CalledCopies.clean(config));
-
-        // 1d. Parameter ids (2026-12-04): each of the bot's own parameters an older bot left unmarked gets a constant
-        //     of the bot's marker, the marker written when it has none. Idempotent.
-        report.addAll(BotMarks.markUnmarked(config, state));
+        // The bot-api move, the called bots' copies and the parameter ids had passes here until 2026-12-04: an older
+        // bot is no longer repaired on open (the user's call); one that no longer opens is published again.
 
         // 2. Restore what was deleted outside the Studio.
         //

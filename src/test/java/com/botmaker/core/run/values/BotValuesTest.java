@@ -1,0 +1,235 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.run.values;
+
+import com.botmaker.bot.params.Param;
+import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.JavaParameter;
+import com.botmaker.core.project.params.JavaParameterSource;
+import com.botmaker.core.project.params.JavaParameters;
+import com.botmaker.core.project.params.ParamDeclaration;
+import com.botmaker.core.project.params.TestValues;
+import com.botmaker.core.project.vcs.ProjectVcs;
+import com.botmaker.java.grammar.JavaValue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** A bot's values on this PC: only what the user changed, by id, each change a commit, refitted without loss. */
+class BotValuesTest {
+
+    private static final ParamKey TRIES = new ParamKey("com.example:refbot", "TRIES");
+
+    @TempDir
+    Path root;
+
+    @Test
+    void untouchedHasNoBody() throws IOException {
+        project("tries");
+        BotValues values = values();
+
+        assertEquals(Optional.empty(), values.body(TRIES));
+        assertFalse(Files.exists(values.folder()), "reading makes nothing");
+    }
+
+    @Test
+    void writeIsOneCommit() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries").ifPresent(why -> {
+            throw new AssertionError(why);
+        });
+        int before = new ProjectVcs(values.folder()).history().size();
+
+        assertEquals(Optional.empty(), values.write(declared(config, TRIES), "9", "Set tries"));
+
+        assertEquals(Optional.of("9"), values.body(TRIES));
+        assertEquals(before + 1, new ProjectVcs(values.folder()).history().size());
+        assertTrue(Files.readString(values.folder().resolve("src/main/java/com/refbot/params/bot/RunChoices.java"))
+                .contains("@RefbotParam(RefbotParam.Id.TRIES)"));
+    }
+
+    @Test
+    void notAValueIsRefused() throws IOException {
+        ProjectConfig config = project("tries");
+
+        assertTrue(values().write(declared(config, TRIES), "1 +", "Set tries").isPresent());
+    }
+
+    @Test
+    void undoRestores() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        values.write(declared(config, TRIES), "9", "Set tries");
+
+        values.history().undo();
+
+        assertEquals(Optional.of("7"), values.body(TRIES));
+    }
+
+    @Test
+    void forgetFollowsTheDefault() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+
+        values.forget(TRIES, "Reset tries");
+
+        assertEquals(Optional.empty(), values.body(TRIES));
+    }
+
+    @Test
+    void refitKeepsGoneIdAsOrphan() throws IOException {
+        ProjectConfig config = project("tries", "rest");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        dropTries(config);
+
+        BotValues.Refit refit = values.refit(BotMarks.declared(config, null, List.of()));
+
+        assertEquals(List.of(TRIES), refit.orphaned());
+        assertEquals(Optional.empty(), values.body(TRIES));
+        assertEquals(List.of(new BotValues.Orphan(TRIES, "com.refbot.params.bot.RunChoices", "tries", "7",
+                BotValues.Reason.NO_KEY)), values.orphans());
+    }
+
+    @Test
+    void refitRetypedBecomesOrphan() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        Path group = own(config, "RunChoices");
+        Files.writeString(group, Files.readString(group).replace("public int tries()", "public String tries()")
+                .replace("return 5;", "return \"5\";"));
+
+        values.refit(BotMarks.declared(config, null, List.of()));
+
+        assertEquals(BotValues.Reason.SHAPE, values.orphans().getFirst().reason());
+        assertEquals(Optional.empty(), values.body(TRIES));
+    }
+
+    @Test
+    void methodMovedToOtherGroupFollows() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        Path group = own(config, "RunChoices");
+        String moved = Files.readString(group).replace("class RunChoices", "class Other")
+                .replace("int tries()", "int attempts()");
+        Files.delete(group);
+        Files.writeString(own(config, "Other"), moved);
+
+        BotValues.Refit refit = values.refit(BotMarks.declared(config, null, List.of()));
+
+        assertEquals(List.of(TRIES), refit.moved());
+        assertEquals(Optional.of("7"), values.body(TRIES));
+        Path stored = values.folder().resolve("src/main/java/com/refbot/params/bot");
+        assertTrue(Files.readString(stored.resolve("Other.java")).contains("int attempts()"));
+        assertFalse(Files.exists(stored.resolve("RunChoices.java")));
+    }
+
+    @Test
+    void renamedParameterKeepsEdit() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        JavaParameter tries = JavaParameters.scan(config, null, TestValues.GRAMMAR).getFirst();
+        assertEquals(Optional.empty(), BotMarks.renameId(config, null, tries, "ATTEMPTS"));
+
+        values.refit(BotMarks.declared(config, null, List.of()));
+
+        ParamKey attempts = new ParamKey(TRIES.owner(), "ATTEMPTS");
+        assertEquals(Optional.of("7"), values.body(attempts));
+        assertEquals(List.of(), values.orphans());
+    }
+
+    @Test
+    void matchOrphanWritesTarget() throws IOException {
+        ProjectConfig config = project("tries", "rest");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        dropTries(config);
+        values.refit(BotMarks.declared(config, null, List.of()));
+        ParamKey rest = new ParamKey(TRIES.owner(), "REST");
+
+        assertEquals(Optional.empty(), values.match(values.orphans().getFirst(), declared(config, rest), "Matched"));
+
+        assertEquals(Optional.of("7"), values.body(rest));
+        assertEquals(List.of(), values.orphans());
+    }
+
+    /** Two orphans of one id (retyped, then gone): discarding one keeps the other. */
+    @Test
+    void discardTakesOneOrphanOfAnId() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        values.write(declared(config, TRIES), "7", "Set tries");
+        Path group = own(config, "RunChoices");
+        Files.writeString(group, Files.readString(group).replace("public int tries()", "public String tries()")
+                .replace("return 5;", "return \"5\";"));
+        values.refit(BotMarks.declared(config, null, List.of()));
+        values.write(declared(config, TRIES), "\"x\"", "Set tries");
+        dropTries(config);
+        values.refit(BotMarks.declared(config, null, List.of()));
+        assertEquals(2, values.orphans().size(), values.orphans().toString());
+
+        BotValues.Orphan shape = values.orphans().stream()
+                .filter(each -> each.reason() == BotValues.Reason.SHAPE).findFirst().orElseThrow();
+        assertEquals(Optional.empty(), values.discard(shape, "Discarded"));
+
+        assertEquals(List.of(BotValues.Reason.NO_KEY), values.orphans().stream().map(BotValues.Orphan::reason).toList());
+    }
+
+    private BotValues values() {
+        return BotValues.of(root.resolve("config"), "com.example", "refbot");
+    }
+
+    private static ParamDeclaration declared(ProjectConfig config, ParamKey key) {
+        return BotMarks.declared(config, null, List.of()).parameters().stream()
+                .filter(each -> each.key().equals(key)).findFirst().orElseThrow();
+    }
+
+    /** The id TRIES gone from the bot: {@code tries} loses its mark. */
+    private static void dropTries(ProjectConfig config) throws IOException {
+        Path group = own(config, "RunChoices");
+        Files.writeString(group, Files.readString(group).replace("@RefbotParam(RefbotParam.Id.TRIES)", ""));
+    }
+
+    private static Path own(ProjectConfig config, String name) {
+        return config.parametersPackageDir().resolve(JavaParameterSource.BOT).resolve(name + ".java");
+    }
+
+    /** A bot {@code refbot} whose group {@code RunChoices} declares {@code methods}, each an int marked by the bot. */
+    private ProjectConfig project(String... methods) throws IOException {
+        Path bot = root.resolve("bot");
+        ProjectConfig config = ProjectConfig.forProject("refbot", bot);
+        Files.createDirectories(config.mainPackageDir());
+        Files.writeString(config.projectPath().resolve("pom.xml"), """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                    <modelVersion>4.0.0</modelVersion>
+                    <groupId>com.example</groupId>
+                    <artifactId>refbot</artifactId>
+                    <version>1.0.0</version>
+                </project>
+                """);
+        for (String method : methods) {
+            JavaParameters.add(config, null, "RunChoices", method, TestValues.WHOLE_NUMBER,
+                    JavaValue.parse("5").orElseThrow(), "", Param.Changes.OUTSIDE_RUN, TestValues.GRAMMAR)
+                    .orElseThrow();
+        }
+        return config;
+    }
+}

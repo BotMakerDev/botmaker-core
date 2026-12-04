@@ -286,24 +286,11 @@ public interface StudioDriver extends BotRuns {
     }
 
     /**
-     * A plugin's {@code @Param} field {@code param} as its plugin declares it now: its first value, or written anew
-     * when it is another type. Only says what it would do unless {@code confirm}.
-     */
-    default String resetParam(String param, boolean confirm) {
-        throw new IllegalArgumentException("Studio resets no parameters here.");
-    }
-
-    /**
      * Declares the bot's own parameter {@code name} of type {@code form} in its group {@code group} of
      * {@code params/bot/}, made when the bot has none, at the type's blank value.
      */
     default String addParam(String group, String name, Type form) {
         throw new IllegalArgumentException("Studio adds no parameters here.");
-    }
-
-    /** Deletes the field {@code field} of {@code file}, refused while anything uses it. */
-    default String deleteField(String file, String field) {
-        throw new IllegalArgumentException("Studio deletes no fields here.");
     }
 
     /** The project settings an assistant may read and set, each with its value and what it takes. */

@@ -199,7 +199,7 @@ per user.
   string with no block drawn; `TestSources` gives the classpath and source root a test parses against.
 
 - A call's values are Java (2026-12-03): `CallAsk.Value` is `group`, `method`, `java`. Write no per-type code in the
-  call path. `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ParamsWriter`.
+  call path. `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ValueSpeller`.
 - The agent answers no parameter (2026-12-04, plan `2026-12-04-params-variants.md`): the `class#method` value path
   (`RunValues`, `ParamAdvice`, `RunPlan.Pooled`, stored values and facts) is deleted; a run's values are compiled into
   it as a variant. Until phases 3–5 land, pools deal claims only, a call's sets and kept facts reach no run.
@@ -222,6 +222,5 @@ per user.
   one safety snapshot, and put back whole when one file fails. Never `Files.writeString` a bot's source by hand.
   What stays outside, and why: the edit pipeline (`OpenProject`'s three saves, guarded by `EditSession`), project
   creation (`ProjectCreator`), a plugin upgrade (`PluginUpgradeService`, its own rollback), `BotSources.write` (journals
-  itself), the generated `Bots.java`, a `params/` reset to its starting copy (backed up first) and the host's own
-  projects (`HostValues`).
+  itself), the generated `Bots.java` and the host's own projects (`HostValues`, `BotValues`).
 - `botmaker-studio-api` is a plain dependency here: the core is a host, like Studio.

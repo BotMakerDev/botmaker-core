@@ -145,7 +145,7 @@ public final class HostValues implements PluginValues {
         this.services = services;
         this.classpath = classpath == null ? List::of : classpath;
         // A step is refused as a write is: by an older copy, and while this version's repair has failed.
-        this.history = new HostFolderHistory(folder, project, this::locked, this::upToDate, this::readOnly,
+        this.history = new HostFolderHistory(folder, project.project(), this::locked, this::upToDate, this::readOnly,
                 this::warn);
     }
 

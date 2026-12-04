@@ -9,7 +9,6 @@ import com.botmaker.plugin.api.assist.Describe;
 import java.util.Arrays;
 import java.util.List;
 
-import static com.botmaker.core.assist.FileTools.FILE;
 import static com.botmaker.core.assist.McpTools.given;
 import static com.botmaker.core.assist.McpTools.said;
 import static com.botmaker.core.assist.McpTools.saidOneOf;
@@ -145,22 +144,12 @@ final class ProjectTools {
                           @Describe("a value of its type, as a slot takes it") String value) implements Params {
         }
 
-        @Describe("put a plugin's parameter back as the plugin declares it now: its first value, or written anew "
-                + "when its type differs; refused when the bot would stop compiling; a version is saved first")
-        record Reset(String param, @Describe(value = CONFIRM, optional = true) Boolean confirm) implements Params {
-        }
-
         @Describe("declare a parameter of the bot's own in params/bot/, its value blank")
         record Add(@Describe("group class: Google") String group,
                    @Describe("name: account") String name,
                    @Describe("type, as add_method names one") String type)
                 implements Params {
         }
-    }
-
-    record DeleteField(@Describe(value = FILE, optional = true) String file,
-                       @Describe("the field's name, or Class.name when two classes of the file have one")
-                       String field) {
     }
 
     record Setting(@Describe("the setting, from get_settings") AssistedSetting key,
@@ -222,15 +211,9 @@ final class ProjectTools {
                         Params.class, action -> switch (action) {
                             case Params.List list -> driver.listParams();
                             case Params.SetDefault set -> driver.setParamDefault(set.param(), set.value());
-                            case Params.Reset reset -> driver.resetParam(reset.param(), yes(reset.confirm()));
                             case Params.Add add -> driver.addParam(add.group(), add.name(),
                                     SignatureNames.valueType(add.type()));
                         }),
-                said("delete_field",
-                        "Delete a field of the bot's code nothing uses any more, a safety version saved first. "
-                                + "Refused while anything uses it, saying where, and for a parameter its plugin "
-                                + "declares (params reset).",
-                        DeleteField.class, call -> driver.deleteField(given(call.file()), call.field())),
                 said("get_settings", "List the project settings you may change, each with its value and what it "
                         + "takes.", driver::settings),
                 // dev_mode reloads the plugins, whose tools may differ after it: the driver serves them anew.

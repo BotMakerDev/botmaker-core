@@ -21,7 +21,6 @@ import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamValues;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectFile;
@@ -448,8 +447,8 @@ public final class JavaParameters {
         }
         if (parameter.group()) {
             return new Outcome.Refused(parameter.name() + " is a parameter of the group " + parameter.className()
-                    + ": it cannot be removed here yet. Remove it from both " + parameter.className()
-                    + ".java files, in params/ and starting-params/.");
+                    + ": it cannot be removed here yet. Remove its method from " + parameter.className()
+                    + ".java.");
         }
         BotIndex index = BotSources.index(config, state);
         int start = fieldStart(index, parameter);
@@ -811,11 +810,10 @@ public final class JavaParameters {
 
     // ---- a group's parameters (2026-11-04) -----------------------------------------------------------------
     //
-    // A group lives whole in params/, never versioned; its starting copy, the same path under starting-params/ at
-    // the bot's root, is committed. A value edit writes params/ only; what the parameter is (description,
-    // when it changes) and a new parameter go to both, so the fitter keeps them.
+    // A group is a class of params/, committed: each method's body is the author's default. The user's own value is
+    // kept off the bot, in its private project (BotValues, 2026-12-04).
 
-    /** {@link #apply} for a method of a group: its value in params/, what it is shown as in both copies. */
+    /** {@link #apply} for a method of a group: its value and what it is shown as. */
     private static Outcome applyToGroup(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                         ParameterRow wanted, Type wantedForm, ValueGrammar grammar) {
         ParameterRow before = parameter.row();
@@ -867,8 +865,8 @@ public final class JavaParameters {
     }
 
     /**
-     * Makes {@code parameter}'s value on this computer its starting value: the one value copied into its starting
-     * copy, with the imports it needs ({@link ParamsFitter#withStartingValue}). Answers whether the starting copy changed.
+     * Makes {@code parameter}'s value on this computer its starting value: the declaration's body. Answers whether it
+     * changed.
      */
     public static boolean makeStarting(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         if (config == null || parameter == null || !parameter.group()) return false;
@@ -881,7 +879,7 @@ public final class JavaParameters {
 
     /**
      * Sets {@code parameter} back to its starting value: what a during-a-run parameter the bot wrote is reset with.
-     * Answers the row as it now reads, or empty when there is no starting copy to read it from.
+     * Answers the row as it now reads, or empty when it is gone.
      */
     public static Optional<ParameterRow> forget(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         return forget(config, state, parameter, PluginHost.grammar());
@@ -1007,7 +1005,7 @@ public final class JavaParameters {
         group.setName(ast.newSimpleName(className));
         group.setJavadoc(ManagedHolders.javadoc(ast, List.of(
                 "Parameters of this bot. Each method is one, whole: its name, its type and, as what it returns, its",
-                "value on this computer. This file is never versioned; its starting copy is.")));
+                "starting value. A user's own values are kept outside the bot.")));
         MarkerAnnotation param = ast.newMarkerAnnotation();
         param.setTypeName(ast.newSimpleName(Param.class.getSimpleName()));
         @SuppressWarnings("unchecked")

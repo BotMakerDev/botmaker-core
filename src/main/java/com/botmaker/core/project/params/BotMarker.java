@@ -6,7 +6,6 @@ package com.botmaker.core.project.params;
 import com.botmaker.bot.params.Param;
 import com.botmaker.core.project.managed.ManagedHolders;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
-import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.parse.BotParser;
@@ -35,7 +34,6 @@ import org.eclipse.jdt.core.dom.NormalAnnotation;
 import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.SimpleName;
-import org.eclipse.jdt.core.dom.SimpleType;
 import org.eclipse.jdt.core.dom.SingleMemberAnnotation;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.TypeLiteral;
@@ -46,8 +44,10 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -157,45 +157,17 @@ public final class BotMarker {
         return out;
     }
 
-    /**
-     * {@code source} without the rename rules an older bot's {@code @Param} groups hold (until 2026-12-04:
-     * {@code @Migrate(Group.class) static T old(@Migrate.Self Group self)}), and its {@code Migrate} import when no
-     * other rule is left. A renamed parameter keeps its id, so they say nothing now.
-     */
-    public static String withoutGroupRules(String source) {
-        if (!source.contains(Migrate.class.getSimpleName())) return source;
-        CompilationUnit unit = BotParser.syntax(source);
-        ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-        int rules = 0;
-        int removed = 0;
-        for (Object each : unit.types()) {
-            if (!(each instanceof TypeDeclaration type)) continue;
-            boolean group = BotAnnotation.PARAM.on(type) != null;
-            ListRewrite members = rewrite.getListRewrite(type, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
-            for (MethodDeclaration method : type.getMethods()) {
-                Annotation mark = BotAnnotation.MIGRATE.on(method);
-                if (mark == null) continue;
-                rules++;
-                if (group && mark instanceof SingleMemberAnnotation single
-                        && single.getValue() instanceof TypeLiteral owner
-                        && owner.getType() instanceof SimpleType named && named.getName().isSimpleName()
-                        && ((SimpleName) named.getName()).getIdentifier().equals(type.getName().getIdentifier())
-                        && Modifier.isStatic(method.getModifiers()) && method.parameters().size() == 1) {
-                    members.remove(method, null);
-                    removed++;
-                }
+    /** The rename rules of the marker {@code name}: each renamed constant to the one it is now, in source order. */
+    public static Map<String, String> renames(String source, String name) {
+        Map<String, String> out = new LinkedHashMap<>();
+        EnumDeclaration id = idOf(BotParser.syntax(source), name);
+        if (id == null) return out;
+        for (Object each : id.bodyDeclarations()) {
+            if (each instanceof MethodDeclaration rule) {
+                ruleTarget(rule).ifPresent(to -> out.put(rule.getName().getIdentifier(), to));
             }
         }
-        if (removed == 0) return source;
-        if (removed == rules) {
-            for (Object each : unit.imports()) {
-                ImportDeclaration imported = (ImportDeclaration) each;
-                if (imported.getName().getFullyQualifiedName().equals(Migrate.class.getCanonicalName())) {
-                    rewrite.getListRewrite(unit, CompilationUnit.IMPORTS_PROPERTY).remove(imported, null);
-                }
-            }
-        }
-        return AstRewriteHelper.applyRewrite(rewrite, source);
+        return out;
     }
 
     /** {@code source} with {@code constants} added to the marker {@code name}'s {@code Id}, those it has kept. */

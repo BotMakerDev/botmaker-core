@@ -3,6 +3,7 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectFile;
@@ -10,7 +11,8 @@ import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.java.grammar.BotAnnotation;
-import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.ParamDeclarations;
+import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.plugin.host.LoadedPlugin;
 import org.eclipse.jdt.core.dom.Annotation;
@@ -35,8 +37,8 @@ import java.util.stream.Stream;
 /**
  * The bot's parameter ids on disk (spec {@code 2026-12-04-params-variants-design.md} §2): its marker in
  * {@code params/bot/}, written with its first parameter, each new parameter of the bot's own marked with a constant of
- * its own, the open-time pass that marks what an older bot left unmarked, and {@link ParamIds#check} over the bot's
- * {@code params/}. {@link BotMarker} is the pure half.
+ * its own, and {@link ParamIds#check} over the bot's {@code params/}: an older bot's unmarked parameter is refused,
+ * never marked for it. {@link BotMarker} is the pure half.
  */
 public final class BotMarks {
 
@@ -110,71 +112,6 @@ public final class BotMarks {
     }
 
     /**
-     * The pass an open and an upgrade run: the rename rules an older bot's groups hold are removed (a renamed parameter
-     * keeps its id now), and every parameter of the bot's own groups that carries no mark is marked with a constant of
-     * its own, the marker written when the bot has none. Buffer and disk, as an edit. Idempotent: a second run changes
-     * nothing. Answers what it did, a line each, or nothing.
-     */
-    public static List<String> markUnmarked(ProjectConfig config, ProjectState state) {
-        List<String> said = new ArrayList<>();
-        int cleaned = 0;
-        Map<Path, List<String[]>> unmarked = new LinkedHashMap<>();
-        for (Path file : files(config.parametersPackageDir())) {
-            if (JavaParameterSource.pluginFolder(file).isPresent()) continue;
-            if (JavaParameters.rewrite(config, state, file, BotMarker::withoutGroupRules)) cleaned++;
-            Optional<String> source = source(state, file);
-            if (source.isEmpty()) continue;
-            for (Object each : BotParser.syntax(source.get()).types()) {
-                if (!(each instanceof TypeDeclaration type) || BotAnnotation.PARAM.on(type) == null) continue;
-                for (MethodDeclaration method : type.getMethods()) {
-                    if (ParamsFitter.isParameter(method) && !ParamIds.carriesMark(method)) {
-                        unmarked.computeIfAbsent(file, key -> new ArrayList<>()).add(new String[]{
-                                type.getName().getIdentifier(), method.getName().getIdentifier()});
-                    }
-                }
-            }
-        }
-        if (cleaned > 0) {
-            said.add("Removed the parameter rename rules of " + cleaned + " group" + (cleaned == 1 ? "" : "s")
-                    + ": a renamed parameter keeps its id.");
-        }
-        if (unmarked.isEmpty()) return List.copyOf(said);
-        Optional<Marker> marker = find(config, state).or(() -> create(config, state));
-        Optional<String> markerSource = marker.flatMap(m -> source(state, m.file()));
-        if (markerSource.isEmpty()) {
-            said.add("The bot's parameter marker could not be written, so its parameters have no id.");
-            return List.copyOf(said);
-        }
-        Set<String> taken = BotMarker.taken(markerSource.get(), marker.get().name());
-        List<String> added = new ArrayList<>();
-        Map<Path, List<String[]>> constants = new LinkedHashMap<>();
-        unmarked.forEach((file, parameters) -> {
-            for (String[] parameter : parameters) {
-                String constant = BotMarker.constantFor(parameter[1], taken);
-                taken.add(constant);
-                added.add(constant);
-                constants.computeIfAbsent(file, key -> new ArrayList<>())
-                        .add(new String[]{parameter[0], parameter[1], constant});
-            }
-        });
-        // The constants first: a mark naming one the marker lacks does not compile.
-        if (!JavaParameters.rewrite(config, state, marker.get().file(),
-                text -> BotMarker.withConstants(text, marker.get().name(), added))) {
-            said.add("The bot's parameter marker could not take their ids, so its parameters have none.");
-            return List.copyOf(said);
-        }
-        constants.forEach((file, marks) -> JavaParameters.rewrite(config, state, file, text -> {
-            for (String[] mark : marks) {
-                text = BotMarker.marked(text, mark[0], mark[1], marker.get().canonical(), mark[2]);
-            }
-            return text;
-        }));
-        said.add("Gave " + added.size() + " parameter" + (added.size() == 1 ? "" : "s") + " an id of "
-                + marker.get().name() + ".");
-        return List.copyOf(said);
-    }
-
-    /**
      * What keeps the bot's parameters from running ({@link ParamIds#check}), read off {@code params/}, the plugins'
      * marks known from {@code plugins}.
      */
@@ -191,6 +128,52 @@ public final class BotMarks {
                     "The bot's pom names no groupId:artifactId, which owns its parameters' ids."));
         }
         return ParamIds.check(units, ParamIds.Owners.of(identity.get().toString(), units, plugins));
+    }
+
+    /**
+     * The bot's parameters by id, what a private edit is refitted to ({@code BotValues.refit}).
+     *
+     * @param parameters each parameter carrying exactly one mark, in file order
+     * @param renamed    each id a rename rule of the bot's marker moved, to the id it is now
+     */
+    public record Declared(List<ParamDeclaration> parameters, Map<ParamKey, ParamKey> renamed) {
+
+        public Declared {
+            parameters = List.copyOf(parameters);
+            renamed = Map.copyOf(renamed);
+        }
+    }
+
+    /**
+     * The parameters of the bot's {@code params/} with their ids, the plugins' marks known from {@code plugins}; empty
+     * when the pom names no coordinate. A parameter with no mark or two is left out: {@link #check} refuses it.
+     */
+    public static Declared declared(ProjectConfig config, ProjectState state, Collection<LoadedPlugin> plugins) {
+        Optional<BotIdentity> identity = MavenService.readIdentity(config.projectPath());
+        if (identity.isEmpty()) return new Declared(List.of(), Map.of());
+        List<CompilationUnit> units = new ArrayList<>();
+        for (Path file : files(config.parametersPackageDir())) {
+            source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
+        }
+        ParamIds.Owners owners = ParamIds.Owners.of(identity.get().toString(), units, plugins);
+        List<ParamDeclaration> out = new ArrayList<>();
+        for (CompilationUnit unit : units) {
+            for (Object each : unit.types()) {
+                if (!(each instanceof TypeDeclaration type) || BotAnnotation.PARAM.on(type) == null) continue;
+                String group = SourceNames.canonicalOf(type);
+                for (MethodDeclaration method : type.getMethods()) {
+                    if (!ParamDeclarations.isParameter(method)) continue;
+                    List<ParamIds.Mark> marks = ParamIds.marks(method, owners);
+                    if (marks.size() != 1) continue;
+                    out.add(new ParamDeclaration(marks.getFirst().key(), marks.getFirst().marker(), group, method));
+                }
+            }
+        }
+        Map<ParamKey, ParamKey> renamed = new LinkedHashMap<>();
+        find(config, state).ifPresent(marker -> source(state, marker.file()).ifPresent(text ->
+                BotMarker.renames(text, marker.name()).forEach((from, to) -> renamed.put(
+                        new ParamKey(owners.bot(), from), new ParamKey(owners.bot(), to)))));
+        return new Declared(out, renamed);
     }
 
     /** What a run or an open says of {@code refusals}: the first, and how many more; empty when there is none. */
@@ -248,7 +231,7 @@ public final class BotMarks {
         for (Object each : unit.types()) {
             if (!(each instanceof TypeDeclaration type) || !type.getName().getIdentifier().equals(group)) continue;
             for (MethodDeclaration declared : type.getMethods()) {
-                if (declared.getName().getIdentifier().equals(method) && ParamsFitter.isParameter(declared)) {
+                if (declared.getName().getIdentifier().equals(method) && ParamDeclarations.isParameter(declared)) {
                     return declared;
                 }
             }

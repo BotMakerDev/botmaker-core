@@ -240,8 +240,8 @@ class ProjectVcsTest {
     }
 
     /**
-     * A parameter's declaration (2026-12-04) is the bot's own Java and is versioned; the runner's values are data in
-     * {@code .botmaker/values.lines}, in no version.
+     * A parameter's declaration (2026-12-04) is the bot's own Java and is versioned; the bot's private state under
+     * {@code .botmaker/} is in no version.
      */
     @Test
     void declarationsAreVersionedAndValuesAreNot(@TempDir Path dir) throws IOException {
@@ -251,7 +251,7 @@ class ProjectVcsTest {
         vcs.init();
         Path params = Files.createDirectories(bot.resolve("params/bot")).resolve("RunChoices.java");
         Files.writeString(params, "declared");
-        Path values = Files.createDirectories(dir.resolve(".botmaker")).resolve("values.lines");
+        Path values = Files.createDirectories(dir.resolve(".botmaker")).resolve("state.json");
         Files.writeString(values, "private");
         Files.writeString(bot.resolve("Bot.java"), "v2");
         vcs.checkpoint(VersionOrigin.SAVE, "v2");

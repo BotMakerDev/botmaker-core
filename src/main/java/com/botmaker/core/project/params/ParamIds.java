@@ -7,7 +7,7 @@ import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.managed.ManagedIds;
 import com.botmaker.java.grammar.BotAnnotation;
-import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.ParamDeclarations;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.host.LoadedPlugin;
@@ -154,7 +154,7 @@ public final class ParamIds {
 
     /**
      * What keeps the parameters of {@code units} from running: each parameter method of a {@code @Param} group
-     * ({@link ParamsFitter#isParameter}) needs exactly one mark, no two one id, and the bot's coordinate is no plugin's.
+     * ({@link ParamDeclarations#isParameter}) needs exactly one mark, no two one id, and the bot's coordinate is no plugin's.
      * Empty when they all can run.
      */
     public static List<Refusal> check(Collection<CompilationUnit> units, Owners owners) {
@@ -170,7 +170,7 @@ public final class ParamIds {
                 if (BotAnnotation.PARAM.on(type) == null) continue;
                 String group = type.getName().getIdentifier();
                 for (MethodDeclaration method : type.getMethods()) {
-                    if (!ParamsFitter.isParameter(method)) continue;
+                    if (!ParamDeclarations.isParameter(method)) continue;
                     String name = method.getName().getIdentifier();
                     String said = group + "." + name + "()";
                     List<Mark> marks = marks(method, owners);

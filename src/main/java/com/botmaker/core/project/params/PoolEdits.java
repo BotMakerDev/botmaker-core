@@ -144,8 +144,7 @@ public final class PoolEdits {
         TypeDeclaration group = ast.newTypeDeclaration();
         group.setName(ast.newSimpleName(className));
         group.setJavadoc(ManagedHolders.javadoc(ast, List.of(
-                "Pools of this bot: what several runs at once are dealt from, each filling one parameter. This file",
-                "is never versioned; its starting copy is.")));
+                "Pools of this bot: what several runs at once are dealt from, each filling one parameter.")));
         MarkerAnnotation pools = ast.newMarkerAnnotation();
         pools.setTypeName(ast.newSimpleName(Pools.class.getSimpleName()));
         @SuppressWarnings("unchecked")

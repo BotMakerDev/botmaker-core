@@ -70,7 +70,7 @@ public final class HolderMove {
         for (Moved each : moved) {
             if (!index.sources().containsKey(each.to()) && !Files.exists(each.to())) continue;
             // A committed copy of a parameter group the bot has in params/ already (2026-11-12: SwordXStaff's Game
-            // and Running in plugins/): params/ is the bot's own, fitted from starting-params/, so the copy goes.
+            // and Running in plugins/): params/ is the bot's own, so the copy goes.
             if (ManagedHolders.groupSegmentOf(each.to()) != null && index.sources().containsKey(each.to())) {
                 stale.add(each);
                 continue;

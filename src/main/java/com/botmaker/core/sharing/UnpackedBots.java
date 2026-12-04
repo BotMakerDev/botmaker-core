@@ -8,7 +8,7 @@ import com.botmaker.cli.bmk.BotJson;
 import com.botmaker.plugin.api.PluginState;
 import com.botmaker.shared.github.SemVer;
 import com.botmaker.shared.tools.UserDirs;
-import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.ParamDeclarations;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
@@ -193,7 +193,7 @@ public final class UnpackedBots {
         List<Path> found;
         try (Stream<Path> walk = Files.walk(sources)) {
             found = walk.filter(Files::isDirectory)
-                    .filter(dir -> dir.getFileName().toString().equals(ParamsFitter.PARAMS)).toList();
+                    .filter(dir -> dir.getFileName().toString().equals(ParamDeclarations.PARAMS)).toList();
         } catch (IOException e) {
             System.err.println("Could not look for values in " + older + ": " + e.getMessage());
             return false;
@@ -221,7 +221,7 @@ public final class UnpackedBots {
     /** Whether {@code file} is a {@code @Param} group's source; false when it cannot be read. */
     private static boolean isGroupFile(Path file) {
         try {
-            return ParamsFitter.isGroup(BotParser.syntax(Files.readString(file)));
+            return ParamDeclarations.isGroup(BotParser.syntax(Files.readString(file)));
         } catch (IOException | RuntimeException e) {
             return false;
         }

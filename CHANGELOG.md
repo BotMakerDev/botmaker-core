@@ -14,10 +14,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`<Entry>BotParam` when that name is taken), and each new parameter of the bot's own, or one a plugin adds unmarked,
   gets a constant of it (`BotMarker`, `BotMarks`). A method rename keeps the id and writes no rule
   (`JavaParameterEdits.renamedInGroup` is gone); `BotMarks.renameId` renames a constant, moves its marks and writes a
-  `@Migrate(kind = FIELD)` rule in the marker's `Id`, which upgrade rules skip. On open, `BotMarks.markUnmarked`
-  marks every unmarked parameter of the bot's own groups, in one write; once the plugins are bound, the open says
+  `@Migrate(kind = FIELD)` rule in the marker's `Id`, which upgrade rules skip. Once the plugins are bound, the open says
   what `ParamIds.check` refuses (or a pom with no coordinate, `NO_COORDINATE`), and the core's run check refuses a
   run for it.
+- No compatibility with older parameter storage or older bots (2026-12-04, the user's call; plan phase 8 done early,
+  with no migration): `BotApiMigration`, `CalledCopies`, `FieldParameters`, `FieldAudience`, `LeftoverFields` and
+  `BotMarks.markUnmarked` are gone, so an older bot is no longer repaired on open and an unmarked parameter is
+  refused, not marked. The assistant's `params` reset and `delete_field` tools went with the leftover `@Param` fields.
+  `CalledInputs` reads a called bot's `params/` package only. `RunWriterJar` brings bot-api's `ValueSpeller`.
+- A bot's values on this PC (phase 1): `run.values.BotValues` keeps the parameters the user changed in a private
+  project under `<config>/bots/<groupId>/<artifactId>/` (pom, git, a commit per change, undo by `history()`), each a
+  method of its group's class carrying its mark, found by `ParamKey`. `refit` follows an edit through a moved method
+  and the marker's rename rules; one whose id is gone or whose type changed shape becomes an orphan
+  (`src/orphans/no_key|shape/`), which `match` gives to another parameter and `discard` drops. On open and on each
+  plugin reload (`BotValuesFit`) the values are refitted. An older bot's `.botmaker/values.lines` is not read (no
+  compatibility with the older storage, the user's call). `plugin.ValueProject` is the pom, git and commit half that `HostProject` and `BotValues` share;
+  `HostFolderHistory` serves both. Nothing reads the values yet: the Parameters window and runs follow in phases 2–3.
 - Removed, before release, the per-run value path (`ParamAdvice`, `ParamServe`, `PooledMethods`, `PooledValues`,
   `WrittenValues`, `RunPlan.Pooled`, `StoredValues`, `StoredParameters`, `ValueLayers`, `FactStore`, `FactKeeper`,
   `FactWriter`, `RunRow`, `CallValues`, `DealtValues`, `ParamsMigration`): until the variants plan's phases 3–5, a

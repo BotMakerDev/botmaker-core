@@ -3,7 +3,7 @@
 
 package com.botmaker.core.run;
 
-import com.botmaker.bot.params.ParamsWriter;
+import com.botmaker.bot.params.ValueSpeller;
 import org.junit.jupiter.api.Test;
 
 import java.net.URL;
@@ -24,7 +24,7 @@ class RunWriterJarTest {
         Path jar = RunWriterJar.jar();
         try (URLClassLoader alone = new URLClassLoader(new URL[]{jar.toUri().toURL()},
                 ClassLoader.getPlatformClassLoader())) {
-            Class<?> service = alone.loadClass(ParamsWriter.class.getName());
+            Class<?> service = alone.loadClass(ValueSpeller.class.getName());
             Object writer = ServiceLoader.load(service, alone).findFirst().orElseThrow();
             Object java = service.getMethod("java", Object.class)
                     .invoke(writer, List.of("a", 1));

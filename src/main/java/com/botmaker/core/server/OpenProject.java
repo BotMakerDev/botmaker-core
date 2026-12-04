@@ -53,6 +53,7 @@ import com.botmaker.core.run.CodeExecutionService;
 import com.botmaker.core.run.DebuggingService;
 import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.run.RunCheck;
+import com.botmaker.core.run.values.BotValuesFit;
 import com.botmaker.core.pilot.RunViews;
 import com.botmaker.core.pilot.SideViews;
 import com.botmaker.core.run.RunEntries;
@@ -367,6 +368,9 @@ public final class OpenProject implements AutoCloseable {
             BotMarks.refusal(PluginHost.in(plugins, () -> BotMarks.check(config, state, PluginHost.plugins())))
                     .ifPresent(words -> state.setOpenReport(Stream.concat(state.openReport().stream(),
                             Stream.of(words)).toList()));
+            List<String> fitted = PluginHost.in(plugins,
+                    () -> BotValuesFit.fit(config, state, PluginHost.plugins()));
+            state.setOpenReport(Stream.concat(state.openReport().stream(), fitted.stream()).toList());
             // Built in its set: the services, views and companions it makes answer for this project's plugins.
             MavenService.Resolution resolved = resolution;
             return PluginHost.in(plugins, () -> new OpenProject(config, state, lock, libraries, plugins,
@@ -397,7 +401,7 @@ public final class OpenProject implements AutoCloseable {
         return config;
     }
 
-    /** On open, {@code params/} is fitted to {@code starting-params/}: a fresh copy gets its starting values (2026-11-04). */
+    /** On open, the generated {@code Bots.java} follows the pom's bot links. */
     void fitParams() {
         execution.fitParams();
     }
@@ -895,6 +899,8 @@ public final class OpenProject implements AutoCloseable {
         state.setLevel(JavacRelease.level(config.projectPath()));
         state.setResolvedClasspath(classpath);
         PluginHost.in(plugins, () -> libraries.bind(config, classpath));
+        PluginHost.in(plugins, () -> BotValuesFit.fit(config, state, PluginHost.plugins()))
+                .forEach(words -> tell(new CoreEvent.Status(words)));
         libraries.reindex(analyzer, classpath);
         ProjectFile active = state.getActiveFile();
         if (active != null) state.setCompilationUnit(parse(active.getPath(), active.getContent()));

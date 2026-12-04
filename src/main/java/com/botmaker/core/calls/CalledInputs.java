@@ -6,7 +6,6 @@ package com.botmaker.core.calls;
 import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.java.edit.DeclaredInputs;
 import com.botmaker.java.edit.DeclaredInputs.Input;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.JavaLevel;
 
@@ -25,8 +24,8 @@ import java.util.zip.ZipFile;
 
 /**
  * What a called bot lets a caller give, read straight off its declarations (spec
- * {@code 2026-12-04-per-run-values-design.md}): the {@code @Param} groups of its {@code starting-params/}, in its
- * folder or in its {@code .bmk}. Nothing is written into the called bot; a caller's {@code Bots.java} writes a builder
+ * {@code 2026-12-04-params-variants-design.md}): the {@code @Param} groups of its params package, in its folder or in
+ * its {@code .bmk}. Nothing is written into the called bot; a caller's {@code Bots.java} writes a builder
  * from them.
  */
 public final class CalledInputs {
@@ -45,7 +44,7 @@ public final class CalledInputs {
         return DeclaredInputs.read(level, texts, known);
     }
 
-    /** Every parameter of the groups under {@code project}'s own {@code starting-params/}. */
+    /** Every parameter of the groups in {@code project}'s own params package. */
     public static List<Input> ofFolder(JavaLevel level, Path project, ValueGrammar grammar) throws IOException {
         return of(level, new CalledBots.Source.Folder(project), grammar);
     }
@@ -70,15 +69,12 @@ public final class CalledInputs {
     }
 
     private static List<String> inFolder(Path dir) throws IOException {
-        // A bot not yet moved keeps its declarations in starting-params/; a moved one, in its params package.
-        Path root = dir.resolve(ParamsFitter.STARTING);
         Path src = dir.resolve("src").resolve("main").resolve("java");
-        boolean moved = !Files.isDirectory(root);
-        if (moved && !Files.isDirectory(src)) return List.of();
+        if (!Files.isDirectory(src)) return List.of();
         List<Path> files;
-        try (Stream<Path> each = Files.walk(moved ? src : root)) {
+        try (Stream<Path> each = Files.walk(src)) {
             files = each.filter(path -> path.toString().endsWith(".java"))
-                    .filter(path -> !moved || inParamsPackage(src.relativize(path).toString()))
+                    .filter(path -> inParamsPackage(src.relativize(path).toString()))
                     .sorted().toList();
         }
         List<String> out = new ArrayList<>();
@@ -89,12 +85,10 @@ public final class CalledInputs {
     private static List<String> inZip(Path bmk) throws IOException {
         List<String> out = new ArrayList<>();
         try (ZipFile zip = new ZipFile(bmk.toFile())) {
-            boolean moved = zip.stream().noneMatch(e -> e.getName().startsWith(ParamsFitter.STARTING + "/"));
             String prefix = "src/main/java/";
             List<? extends ZipEntry> entries = zip.stream()
-                    .filter(e -> e.getName().endsWith(".java") && (moved
-                            ? e.getName().startsWith(prefix) && inParamsPackage(e.getName().substring(prefix.length()))
-                            : e.getName().startsWith(ParamsFitter.STARTING + "/")))
+                    .filter(e -> e.getName().endsWith(".java") && e.getName().startsWith(prefix)
+                            && inParamsPackage(e.getName().substring(prefix.length())))
                     .sorted(Comparator.comparing(ZipEntry::getName)).toList();
             for (ZipEntry entry : entries) {
                 try (InputStream in = zip.getInputStream(entry)) {

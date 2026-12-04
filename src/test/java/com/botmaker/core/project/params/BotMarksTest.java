@@ -18,7 +18,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Parameter ids on disk: written with a new parameter, given at open to what is unmarked, checked before a run. */
+/** Parameter ids on disk: written with a new parameter, checked before a run. */
 class BotMarksTest {
 
     @TempDir
@@ -75,7 +75,7 @@ class BotMarksTest {
     }
 
     @Test
-    void marksEveryParameterOnce() throws IOException {
+    void anUnmarkedParameterIsFound() throws IOException {
         ProjectConfig config = project();
         Path group = own(config, "RunChoices");
         Files.createDirectories(group.getParent());
@@ -91,42 +91,6 @@ class BotMarksTest {
                 }
                 """);
         assertEquals(ParamIds.Kind.UNMARKED, BotMarks.check(config, null, List.of()).getFirst().kind());
-
-        assertEquals(List.of("Gave 2 parameters an id of RefbotParam."), BotMarks.markUnmarked(config, null));
-        String once = Files.readString(group);
-        assertTrue(once.contains("@RefbotParam(RefbotParam.Id.TRIES)") && once.contains("RefbotParam.Id.NAME"), once);
-        assertEquals(List.of(), BotMarks.check(config, null, List.of()));
-
-        assertEquals(List.of(), BotMarks.markUnmarked(config, null), "a second open changes nothing");
-        assertEquals(once, Files.readString(group));
-    }
-
-    /** An older bot's rename rule in its group goes: a renamed parameter keeps its id. */
-    @Test
-    void anOlderGroupsRenameRuleIsRemoved() throws IOException {
-        ProjectConfig config = project();
-        Path group = own(config, "RunChoices");
-        Files.createDirectories(group.getParent());
-        Files.writeString(group, """
-                package com.refbot.params.bot;
-
-                import com.botmaker.bot.params.Param;
-                import com.botmaker.plugin.api.meta.Migrate;
-
-                @Param
-                public class RunChoices {
-                    public int attempts() { return 5; }
-
-                    @Migrate(RunChoices.class)
-                    static int tries(@Migrate.Self RunChoices self) { return self.attempts(); }
-                }
-                """);
-
-        assertEquals(List.of("Removed the parameter rename rules of 1 group: a renamed parameter keeps its id.",
-                "Gave 1 parameter an id of RefbotParam."), BotMarks.markUnmarked(config, null));
-
-        String now = Files.readString(group);
-        assertTrue(!now.contains("Migrate") && now.contains("RefbotParam.Id.ATTEMPTS"), now);
     }
 
     /** A rule's name is taken: a value stored under it follows the rule, so a new parameter gets another. */

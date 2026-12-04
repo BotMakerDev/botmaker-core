@@ -19,7 +19,6 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,15 +79,14 @@ class CallLinksTest {
     @Test
     void linkingAddsNothingToTheCaller(@TempDir Path root) throws Exception {
         Path a = BotFolders.folder(root, "com.github.x", "A", "a");
-        group(a, "starting-params/bot/Google.java", "public int tries() { return 3; }");
+        group(a, "src/main/java/com/a/params/bot/Google.java", "public int tries() { return 3; }");
         called(root, "public String account() { return \"theirs\"; }", "public String other() { return \"\"; }");
 
         assertEquals(new CallLinks.Outcome.Linked(true), link(a, root));
 
         assertEquals(1, MavenService.readBotLinks(a).size());
-        String mine = Files.readString(a.resolve("starting-params/bot/Google.java"));
+        String mine = Files.readString(a.resolve("src/main/java/com/a/params/bot/Google.java"));
         assertTrue(mine.contains("tries") && !mine.contains("account"), mine);
-        assertFalse(Files.exists(a.resolve("src/main/java/com/a/params/bot/Google.java")));
     }
 
     private static CallLinks.Outcome link(Path caller, Path root) throws IOException {
@@ -98,7 +96,7 @@ class CallLinksTest {
     /** The called bot B, its group {@code Google} holding {@code methods}. */
     private static void called(Path root, String... methods) throws IOException {
         Path b = BotFolders.folder(root, "com.github.x", "B", "b");
-        Path file = b.resolve("starting-params/bot/Google.java");
+        Path file = b.resolve("src/main/java/com/b/params/bot/Google.java");
         Files.createDirectories(file.getParent());
         Files.writeString(file, source("b", "Google", methods));
     }
