@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- `ParamsMigration` moves a bot from `params/` + `starting-params/` to a declaration and stored data: the starting copy
+  becomes the committed declaration, each changed value a private line of `.botmaker/values.lines`, both old folders
+  copied to `.botmaker/old-params/` first, and `/src/main/java/**/params/` leaves the bot's git exclude. A value
+  `Canonical` cannot write keeps its group's file as the declaration. Not run on open yet.
+
 - A plugin parameter that follows its caller reaches the called run as the first layer of its values (`CallValues.followed`,
   the call's sets over it), read by the run's own grammar, not as a class rewrite; the called run's own calls still read
   it as handed. Plugin slices applied by `ManagedParam.appliedBy` are not done: the SDK still reads its parameters by mark.
