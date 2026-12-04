@@ -45,15 +45,17 @@ class SideRunnerLockTest {
     }
 
     @Test
-    void aCallNeverTouchesTheFoldersOwnCompileOrItsValues() throws Exception {
+    void aCallNeverTouchesTheFoldersOwnCompileOrItsDeclarations() throws Exception {
         bot("one");
         Path params = dir.resolve("src/main/java/com/bot/params/bot/Login.java");
         Files.createDirectories(params.getParent());
-        // The runner's private values, which a call must neither compile nor change.
-        Files.writeString(params, "this does not compile, and stays as it is\n");
+        // A declaration is the bot's own Java: compiled with it, and left as it is.
+        String declaration = "package com.bot.params.bot;\nclass Login { }\n";
+        Files.writeString(params, declaration);
         SideRunner.CallBuild build = SideRunner.buildForCall(dir, folder -> List.of());
         assertFalse(Files.exists(dir.resolve("target/classes")), "target/classes is the folder's own");
-        assertEquals("this does not compile, and stays as it is\n", Files.readString(params));
+        assertEquals(declaration, Files.readString(params));
+        assertTrue(Files.isRegularFile(build.classes().resolve("com/bot/params/bot/Login.class")));
         assertTrue(build.classes().startsWith(dir.resolve("target").resolve(SideRunner.CALL_BUILDS)));
     }
 

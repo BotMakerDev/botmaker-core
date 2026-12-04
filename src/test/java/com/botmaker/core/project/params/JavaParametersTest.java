@@ -944,6 +944,8 @@ class JavaParametersTest {
     private static ProjectConfig project(Path root) throws IOException {
         ProjectConfig config = ProjectConfig.forProject("refbot", root);
         Files.createDirectories(config.mainPackageDir());
+        // A bot not yet moved to stored values: the two-copy layout these tests pin (ParamsMigration retires it).
+        Files.createDirectories(config.projectPath().resolve(ParamsFitter.STARTING));
         return config;
     }
 }

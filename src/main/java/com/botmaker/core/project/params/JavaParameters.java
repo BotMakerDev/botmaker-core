@@ -1097,11 +1097,15 @@ public final class JavaParameters {
         return Optional.of(file);
     }
 
-    /** The starting copy of the params file {@code file}: the same path under {@code starting-params/}. */
+    /**
+     * The starting copy of the params file {@code file}: the same path under {@code starting-params/}. A bot moved to
+     * stored values (2026-12-04) has none: its params file is its declaration, so that file answers.
+     */
     public static Optional<Path> startingFile(ProjectConfig config, Path file) {
         Path params = config.parametersPackageDir().toAbsolutePath().normalize();
         Path at = file.toAbsolutePath().normalize();
         if (!at.startsWith(params)) return Optional.empty();
+        if (StoredParameters.in(config)) return Optional.of(at);
         return Optional.of(config.projectPath().resolve(ParamsFitter.STARTING).resolve(params.relativize(at)));
     }
 
@@ -1110,6 +1114,8 @@ public final class JavaParameters {
      * holds it), and answers whether it changed. Nothing is done when there is no starting copy.
      */
     public static boolean rewriteStarting(ProjectConfig config, Path file, UnaryOperator<String> edit) {
+        // The declaration of a moved bot is the params file itself, which the caller edits: nothing more to take it.
+        if (StoredParameters.in(config)) return true;
         Optional<Path> starting = startingFile(config, file).filter(Files::isRegularFile);
         if (starting.isEmpty()) return false;
         Optional<String> was = currentSource(null, starting.get());

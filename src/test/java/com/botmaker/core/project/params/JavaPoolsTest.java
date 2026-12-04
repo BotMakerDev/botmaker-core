@@ -24,6 +24,8 @@ class JavaPoolsTest {
     void aPoolsElementsStayOutOfTheStartingCopyAndARemoveClearsBoth(@TempDir Path root) throws IOException {
         ProjectConfig config = ProjectConfig.forProject("refbot", root);
         Files.createDirectories(config.mainPackageDir());
+        // A bot not yet moved to stored values: the two-copy layout this test pins.
+        Files.createDirectories(config.projectPath().resolve(ParamsFitter.STARTING));
         PoolEdits.Shape guilds = new PoolEdits.Shape(JavaPools.groupFor("Farm"), "guild", "Farm", "guild",
                 String.class, String.class, false, List.of("\"Night Owls\"", "\"Dawn Riders\""), List.of(), 0, 3,
                 false);
