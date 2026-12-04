@@ -66,7 +66,12 @@ public final class FactWriter implements ParamsWriter {
     }
 
     private void tell(Method parameter, String java, long atMillis) {
-        client.ask(KIND, prompt(parameter, java, atMillis), List.of(), -1);
+        client.ask(KIND, prompt(parameter, java, atMillis), List.of(), -1).whenComplete((answer, lost) -> {
+            if (lost != null || !"ok".equals(answer)) {
+                System.err.println("[BotMaker] " + parameter.getName() + " stays in memory for this run: BotMaker did not"
+                        + " remember it (" + (lost != null ? lost.getMessage() : answer) + ")");
+            }
+        });
     }
 
     private static Optional<String> written(Object value) {
