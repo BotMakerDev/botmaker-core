@@ -282,29 +282,16 @@ public final class JavaParameters {
                            Type wantedForm, ValueGrammar grammar, boolean guarded) {
         if (parameter == null || wanted == null) return gone(parameter);
         BotIndex was = BotSources.index(config, state);
-        // A group's starting copy is outside the sources, so putBack does not hold it: kept here to put back too.
-        Optional<Path> starting = parameter.group()
-                ? startingFile(config, parameter.file()).filter(Files::isRegularFile) : Optional.empty();
-        Optional<String> startingWas = starting.flatMap(file -> currentSource(null, file));
         Outcome outcome = apply(config, state, parameter, wanted, wantedForm, grammar);
         if (outcome instanceof Outcome.Refused) {
             putBack(config, state, was.sources());
-            putBackStarting(config, starting, startingWas);
             return outcome;
         }
         if (!guarded) return outcome;
         Optional<String> broke = was.firstNewError(BotSources.index(config, state));
         if (broke.isEmpty()) return outcome;
         putBack(config, state, was.sources());
-        putBackStarting(config, starting, startingWas);
         return new Outcome.Refused("That would stop the bot compiling, so nothing was changed: " + broke.get());
-    }
-
-    /** Writes {@code was} back to the starting copy {@code file} when it changed. */
-    private static void putBackStarting(ProjectConfig config, Optional<Path> file, Optional<String> was) {
-        if (file.isEmpty() || was.isEmpty()) return;
-        if (currentSource(null, file.get()).filter(was.get()::equals).isPresent()) return;
-        ProjectWrites.replace(config, file.get(), was.get(), "Put back the starting copy of " + file.get().getFileName());
     }
 
     /** {@link #declare}'s edits, one after the other, each re-reading the field the one before it moved. */
@@ -418,9 +405,6 @@ public final class JavaParameters {
             Function<JavaValue, UnaryOperator<String>> adding = start -> source -> JavaParameterEdits.addMethod(
                     source, grammar, className, name, form, start, description,
                     changes == null ? Param.Changes.OUTSIDE_RUN : changes);
-            // The starting copy first: a parameter it lacks, or already holds under that name, the fit would drop or
-            // reset, so the private copy is written only once the starting one took the declaration.
-            if (!rewriteStarting(config, group.get(), adding.apply(blank.get()))) return Optional.empty();
             if (!rewrite(config, state, group.get(), adding.apply(value != null ? value : blank.get()))) {
                 return Optional.empty();
             }
@@ -854,7 +838,6 @@ public final class JavaParameters {
             if (!rewrite(config, state, parameter.file(), shown)) {
                 return new Outcome.Refused("How " + parameter.name() + " is shown could not be written.");
             }
-            rewriteStarting(config, parameter.file(), shown);
         }
         if (!wanted.sameValue(before)) {
             if (!parameter.editable()) {
@@ -881,19 +864,12 @@ public final class JavaParameters {
                                                   String newName) {
         String group = parameter.className();
         String oldName = parameter.name();
-        Optional<String> starting = startingFile(config, parameter.file()).filter(Files::isRegularFile)
-                .flatMap(file -> currentSource(null, file));
-        if (starting.isPresent() && JavaParameterEdits.hasParameter(starting.get(), group, newName)) {
-            return Optional.of("The starting copy of " + group + " already has " + newName + ". Nothing was renamed.");
-        }
         Path file = parameter.file().toAbsolutePath().normalize();
         Optional<String> refused = renameAt(config, state, parameter, newName,
                 units -> JavaParameterEdits.parameterStart(units.get(file), group, oldName));
         if (refused.isPresent()) return refused;
         UnaryOperator<String> ruled = source -> JavaParameterEdits.renamedInGroup(source, group, oldName, newName);
-        // A refusal puts every file back (declare): a starting copy left at the old name would drop the value.
-        if (!rewrite(config, state, parameter.file(), ruled)
-                || starting.isPresent() && !rewriteStarting(config, parameter.file(), ruled)) {
+        if (!rewrite(config, state, parameter.file(), ruled)) {
             return Optional.of("The rename rule for " + oldName + " could not be written, so nothing was renamed.");
         }
         return Optional.empty();
@@ -905,18 +881,12 @@ public final class JavaParameters {
      */
     public static boolean makeStarting(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         if (config == null || parameter == null || !parameter.group()) return false;
-        if (StoredParameters.in(config)) {
-            // The default is the declaration's body: the value shown goes there, and its stored line is spent.
-            Optional<JavaValue> shown = parameter.row().value();
-            boolean written = shown.isPresent() && rewrite(config, state, parameter.file(),
-                    source -> ParamValues.withReturned(JavaLevel.LATEST, source, parameter.className(),
-                            parameter.name(), shown.get()).orElse(source));
-            return StoredParameters.forget(config, parameter) || written;
-        }
-        Optional<String> mine = currentSource(state, parameter.file());
-        return mine.isPresent() && rewriteStarting(config, parameter.file(),
-                starting -> ParamsFitter.withStartingValue(JavacRelease.level(config.projectPath()), starting,
-                        mine.get(), parameter.name()));
+        // The default is the declaration's body: the value shown goes there, and its stored line is spent.
+        Optional<JavaValue> shown = parameter.row().value();
+        boolean written = shown.isPresent() && rewrite(config, state, parameter.file(),
+                source -> ParamValues.withReturned(JavaLevel.LATEST, source, parameter.className(),
+                        parameter.name(), shown.get()).orElse(source));
+        return StoredParameters.forget(config, parameter) || written;
     }
 
     /**
@@ -931,15 +901,7 @@ public final class JavaParameters {
     public static Optional<ParameterRow> forget(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                                 ValueGrammar grammar) {
         if (config == null || parameter == null || !parameter.group()) return Optional.empty();
-        if (StoredParameters.in(config)) {
-            StoredParameters.forget(config, parameter);
-            return reread(config, state, parameter.className(), parameter.name(), grammar);
-        }
-        Optional<String> starting = startingFile(config, parameter.file()).flatMap(file -> currentSource(null, file));
-        if (starting.isEmpty()) return Optional.empty();
-        rewrite(config, state, parameter.file(),
-                source -> ParamsFitter.withValue(JavacRelease.level(config.projectPath()), source, starting.get(),
-                        parameter.name()));
+        StoredParameters.forget(config, parameter);
         return reread(config, state, parameter.className(), parameter.name(), grammar);
     }
 
@@ -1009,23 +971,14 @@ public final class JavaParameters {
         Optional<Path> file = groupFile(config, state, group, grammar);
         if (file.isEmpty() && !classes(config, state).contains(group)) file = createGroup(config, state, group);
         if (file.isEmpty()) return Optional.of(group + " is no group of parameters in this bot.");
-        Optional<String> starting = startingFile(config, file.get()).flatMap(path -> currentSource(null, path));
-        if (starting.isEmpty()) {
-            return Optional.of(group + " has no starting copy, so a new parameter would not last.");
-        }
         UnaryOperator<String> added = source -> {
             String declared = JavaParameterEdits.addMethod(source, grammar, group, name, form, start.get(), "",
                     Param.Changes.DURING_RUN);
             return declared.equals(source) ? source : JavaParameterEdits.withMarks(declared, group, name,
                     write.marks(), write.groupMarks(), classes).orElse(source);
         };
-        // Asked of the starting copy first: the two files take the parameter together or not at all.
-        if (added.apply(starting.get()).equals(starting.get())
-                || !rewrite(config, state, file.get(), added)) {
-            return Optional.of(name + " could not be written in " + group + ".");
-        }
-        return rewriteStarting(config, file.get(), added) ? Optional.empty()
-                : Optional.of(name + " is in " + group + ", but its starting copy could not be written.");
+        return rewrite(config, state, file.get(), added) ? Optional.empty()
+                : Optional.of(name + " could not be written in " + group + ".");
     }
 
     /** {@link #forget} for a plugin, by name: answers the sentence to show when nothing was set back. */
@@ -1034,10 +987,8 @@ public final class JavaParameters {
         Optional<JavaParameter> parameter = find(config, state, group, name, grammar)
                 .filter(found -> found.group() && found.row().duringRun());
         if (parameter.isEmpty()) return Optional.of(group + " has no during-a-run parameter " + name + ".");
-        boolean inStarting = startingFile(config, parameter.get().file()).flatMap(path -> currentSource(null, path))
-                .filter(source -> JavaParameterEdits.hasParameter(source, group, name)).isPresent();
-        return inStarting && forget(config, state, parameter.get(), grammar).isPresent() ? Optional.empty()
-                : Optional.of(group + " has no starting copy to read " + name + " from.");
+        return forget(config, state, parameter.get(), grammar).isPresent() ? Optional.empty()
+                : Optional.of(name + " of " + group + " could not be set back.");
     }
 
     /** Whether {@code className} is a group: a {@code @Param} class in params/, by any parameter read from it. */
@@ -1082,11 +1033,7 @@ public final class JavaParameters {
         if (!isClassName(className)) return Optional.empty();
         Path file = ownGroupFile(config, className);
         String source = emptyGroup(config, className);
-        Optional<Path> starting = startingFile(config, file);
-        if (starting.isEmpty() || !ProjectWrites.create(config, file, source, "Create " + className)) {
-            return Optional.empty();
-        }
-        ProjectWrites.create(config, starting.get(), source, "Create " + className);
+        if (!ProjectWrites.create(config, file, source, "Create " + className)) return Optional.empty();
         if (state != null && state.getFile(file).isEmpty()) {
             try {
                 state.addFile(new ProjectFile(file, Files.readString(file)));
@@ -1107,22 +1054,6 @@ public final class JavaParameters {
         if (!at.startsWith(params)) return Optional.empty();
         if (StoredParameters.in(config)) return Optional.of(at);
         return Optional.of(config.projectPath().resolve(ParamsFitter.STARTING).resolve(params.relativize(at)));
-    }
-
-    /**
-     * Applies {@code edit} to the starting copy of {@code file}, on disk (it is outside the sources, so no editor
-     * holds it), and answers whether it changed. Nothing is done when there is no starting copy.
-     */
-    public static boolean rewriteStarting(ProjectConfig config, Path file, UnaryOperator<String> edit) {
-        // The declaration of a moved bot is the params file itself, which the caller edits: nothing more to take it.
-        if (StoredParameters.in(config)) return true;
-        Optional<Path> starting = startingFile(config, file).filter(Files::isRegularFile);
-        if (starting.isEmpty()) return false;
-        Optional<String> was = currentSource(null, starting.get());
-        if (was.isEmpty()) return false;
-        String now = edit.apply(was.get());
-        return !now.equals(was.get()) && ProjectWrites.replace(config, starting.get(), now,
-                "Change the starting copy of " + starting.get().getFileName());
     }
 
     /** {@code file} as the editor holds it, else as the disk does; empty when unreadable. */

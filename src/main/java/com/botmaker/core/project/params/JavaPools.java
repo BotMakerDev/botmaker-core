@@ -52,14 +52,6 @@ public final class JavaPools {
     public static boolean put(ProjectConfig config, ProjectState state, PoolEdits.Shape shape) {
         Optional<Path> file = groupFile(config, state, shape.group());
         if (file.isEmpty()) return false;
-        Optional<Path> starting = JavaParameters.startingFile(config, file.get());
-        if (starting.isPresent() && !Files.isRegularFile(starting.get())) {
-            ProjectWrites.create(config, starting.get(), PoolEdits.emptyGroup(ownPackage(config), shape.group()),
-                    "Create " + shape.group());
-        }
-        // The starting copy follows every setting but keeps what its author listed; a pool it lacks lists nothing.
-        JavaParameters.rewriteStarting(config, file.get(), source -> PoolEdits.putKeepingListed(source,
-                shape.blank()));
         return JavaParameters.rewrite(config, state, file.get(), source -> PoolEdits.put(source, shape));
     }
 
@@ -67,7 +59,6 @@ public final class JavaPools {
     public static boolean remove(ProjectConfig config, ProjectState state, String group, String name) {
         Path file = JavaParameters.ownGroupFile(config, group);
         if (!Files.isRegularFile(file)) return false;
-        JavaParameters.rewriteStarting(config, file, source -> PoolEdits.remove(source, group, name));
         return JavaParameters.rewrite(config, state, file, source -> PoolEdits.remove(source, group, name));
     }
 

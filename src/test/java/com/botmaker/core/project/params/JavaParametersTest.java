@@ -18,7 +18,6 @@ import com.botmaker.plugin.api.source.RunParameter;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.core.project.managed.TestScreen;
 import com.botmaker.core.project.managed.TestValue;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.core.project.ProjectConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,7 +32,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static com.botmaker.java.parse.JavaLevel.LATEST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -137,19 +135,14 @@ class JavaParametersTest {
         assertTrue(rounds.declaredByPlugin() && rounds.editable(), rounds.note());
     }
 
-    /** A fresh copy of the bot has no params/: the fit fills it from starting-params/, values and all. */
+    /** A fresh copy of the bot holds the author's declarations, default values and all. */
     @Test
-    void aFreshCopyGetsItsStartingParams(@TempDir Path root) throws IOException {
+    void aFreshCopyHoldsTheDeclarations(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
-        Path starting = startingOf(config, "bot", "RunChoices");
-        Files.createDirectories(starting.getParent());
-        Files.writeString(starting, group("bot", "RunChoices", """
+        writeGroup(config, "bot", "RunChoices", """
                     @Param.Shown(description = "How many tries")
                     public int tries() { return 10; }
-                """));
-
-        ParamsFitter.onDisk(LATEST, config.parametersPackageDir(), config.projectPath().resolve(ParamsFitter.STARTING),
-                config.projectPath().resolve(".botmaker/values-removed"));
+                """);
 
         JavaParameter tries = only(config);
         assertTrue(tries.group() && tries.editable(), tries.note());
@@ -159,30 +152,29 @@ class JavaParametersTest {
     }
 
     /**
-     * A value edit is this computer's and stays in params/; what the parameter is shown as is written to both, and
-     * only Make this the starting value copies a value into the starting copy.
+     * A value edit is this computer's and stays in the stored values: the declaration keeps its default, and only
+     * Make this the starting value writes a value into it.
      */
     @Test
-    void anEditNeverReachesTheStartingCopy(@TempDir Path root) throws IOException {
+    void anEditNeverReachesTheDeclaration(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
         writeGroup(config, "bot", "RunChoices", "    public int tries() { return 10; }\n");
-        Path starting = startingOf(config, "bot", "RunChoices");
+        Path declaration = groupOf(config, "bot", "RunChoices");
         JavaParameter tries = only(config);
 
         assertEquals("3", JavaParameters.setValue(config, null, tries, java("3"), TestValues.GRAMMAR)
                 .orElseThrow().valueText());
-        assertTrue(Files.readString(groupOf(config, "bot", "RunChoices")).contains("return 3;"));
-        assertTrue(Files.readString(starting).contains("return 10;"), "the starting copy keeps its value");
+        assertTrue(Files.readString(declaration).contains("return 10;"), "the declaration keeps its default");
 
         JavaParameter now = only(config);
         assertInstanceOf(JavaParameters.Outcome.Stored.class, JavaParameters.declare(config, null, now,
                 now.row().toBuilder().description("Run tries").build(), now.form(), TestValues.GRAMMAR));
-        assertTrue(Files.readString(starting).contains("description = \"Run tries\""), Files.readString(starting));
-        assertTrue(Files.readString(starting).contains("return 10;"));
+        assertTrue(Files.readString(declaration).contains("description = \"Run tries\""), Files.readString(declaration));
+        assertTrue(Files.readString(declaration).contains("return 10;"));
         assertEquals("3", only(config).row().valueText());
 
         assertTrue(JavaParameters.makeStarting(config, null, only(config)));
-        assertTrue(Files.readString(starting).contains("return 3;"), Files.readString(starting));
+        assertTrue(Files.readString(declaration).contains("return 3;"), Files.readString(declaration));
     }
 
     /** One the bot writes during a run is set here like any other; Forget sets it back to its starting value. */
@@ -193,8 +185,6 @@ class JavaParametersTest {
                     @Param.Shown(changes = Param.Changes.DURING_RUN)
                     public int level() { return 1; }
                 """);
-        Path mine = groupOf(config, "bot", "Progress");
-        Files.writeString(mine, Files.readString(mine).replace("return 1;", "return 7;"));
         JavaParameter level = only(config);
 
         assertTrue(level.row().duringRun());
@@ -206,33 +196,19 @@ class JavaParametersTest {
                 .valueText());
     }
 
-    /**
-     * A new parameter of a group the bot has none of yet is a method in params/ and in its starting copy. Only the
-     * declaration passes: the committed copy holds the type's blank value, and the fit keeps this computer's.
-     */
+    /** A new parameter of a group the bot has none of yet is a method of params/, its value the default. */
     @Test
-    void aNewParametersValueStaysOutOfTheStartingCopy(@TempDir Path root) throws IOException {
+    void aNewParameterIsAMethodOfItsGroup(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
 
         assertEquals("5", JavaParameters.add(config, null, "RunChoices", "tries", TestValues.WHOLE_NUMBER,
                 java("5"), "", Param.Changes.OUTSIDE_RUN, TestValues.GRAMMAR).orElseThrow().valueText());
 
-        Path mine = groupOf(config, "bot", "RunChoices");
-        Path starting = startingOf(config, "bot", "RunChoices");
-        for (Path file : List.of(mine, starting)) {
-            String source = Files.readString(file);
-            assertTrue(source.startsWith("package com.refbot.params.bot;"), source);
-            assertTrue(source.contains("@Param\npublic class RunChoices"), source);
-            assertTrue(source.contains("public int tries()"), source);
-            assertFalse(source.contains("changes"), "outside a run is the default, not written: " + source);
-        }
-        assertTrue(Files.readString(mine).contains("return 5;"), Files.readString(mine));
-        assertTrue(Files.readString(starting).contains("return 0;"), Files.readString(starting));
-        assertFalse(Files.readString(starting).contains("return 5;"), Files.readString(starting));
-
-        ParamsFitter.onDisk(LATEST, config.parametersPackageDir(), config.projectPath().resolve(ParamsFitter.STARTING),
-                config.projectPath().resolve(".botmaker/values-removed"));
-        assertEquals("5", only(config).row().valueText(), "a blank starting value takes nothing from this computer");
+        String source = Files.readString(groupOf(config, "bot", "RunChoices"));
+        assertTrue(source.startsWith("package com.refbot.params.bot;"), source);
+        assertTrue(source.contains("@Param\npublic class RunChoices"), source);
+        assertTrue(source.contains("public int tries()") && source.contains("return 5;"), source);
+        assertFalse(source.contains("changes"), "outside a run is the default, not written: " + source);
     }
 
     /**
@@ -260,39 +236,13 @@ class JavaParametersTest {
                 tries.form(), TestValues.GRAMMAR);
 
         assertEquals("5", outcome.stored().orElseThrow().valueText(), outcome.toString());
-        Path starting = startingOf(config, "bot", "RunChoices");
-        for (Path file : List.of(mine, starting)) {
-            String source = Files.readString(file).replaceAll("\\s+", " ");
-            assertTrue(source.contains("public int attempts()") && !source.contains("public int tries()"), source);
-            assertTrue(source.contains("import com.botmaker.plugin.api.meta.Migrate;"), source);
-            assertTrue(source.contains("@Migrate(RunChoices.class) static int tries(@Migrate.Self RunChoices self)"),
-                    source);
-            assertTrue(source.contains("return self.attempts();"), source);
-        }
+        String source = Files.readString(mine).replaceAll("\\s+", " ");
+        assertTrue(source.contains("public int attempts()") && !source.contains("public int tries()"), source);
+        assertTrue(source.contains("import com.botmaker.plugin.api.meta.Migrate;"), source);
+        assertTrue(source.contains("@Migrate(RunChoices.class) static int tries(@Migrate.Self RunChoices self)"),
+                source);
+        assertTrue(source.contains("return self.attempts();"), source);
         assertTrue(Files.readString(config.mainPackageDir().resolve("Use.java")).contains(".attempts()"));
-
-        // Another copy of the bot, still at the old name, fits to the committed starting copy.
-        Files.writeString(mine, group("bot", "RunChoices", "    public int tries() { return 7; }\n"));
-        ParamsFitter.onDisk(LATEST, config.parametersPackageDir(), config.projectPath().resolve(ParamsFitter.STARTING),
-                config.projectPath().resolve(".botmaker/values-removed"));
-        assertTrue(Files.readString(mine).replaceAll("\\s+", " ").contains("public int attempts() { return 7; }"),
-                Files.readString(mine));
-    }
-
-    /** A name the starting copy already holds would be reset by the fit, so the add is refused and params/ untouched. */
-    @Test
-    void aNameTheStartingCopyHoldsIsRefused(@TempDir Path root) throws IOException {
-        ProjectConfig config = project(root);
-        writeGroup(config, "bot", "RunChoices", "    public int rounds() { return 1; }\n");
-        Path starting = startingOf(config, "bot", "RunChoices");
-        Files.writeString(starting, group("bot", "RunChoices", """
-                    public int rounds() { return 1; }
-                    public String tries() { return ""; }
-                """));
-
-        assertTrue(JavaParameters.add(config, null, "RunChoices", "tries", TestValues.WHOLE_NUMBER, java("5"), "", null,
-                TestValues.GRAMMAR).isEmpty());
-        assertFalse(Files.readString(groupOf(config, "bot", "RunChoices")).contains("tries"));
     }
 
     /** A type with no blank value has nothing the committed copy may hold, so nothing is written, not even a group. */
@@ -304,7 +254,6 @@ class JavaParametersTest {
                 TestValues.GRAMMAR).isEmpty());
 
         assertFalse(Files.exists(groupOf(config, "bot", "RunChoices")));
-        assertFalse(Files.exists(startingOf(config, "bot", "RunChoices")));
     }
 
     /** A plugin adds a list of a record of the bot's own, the rows a screen shows, starting empty (2026-12-01). */
@@ -317,12 +266,9 @@ class JavaParametersTest {
 
         assertTrue(JavaParameters.addDuringRun(config, null, visits, nothing -> Optional.empty(),
                 rows -> Optional.of("com.mybot.Shapes." + rows.record()), TestValues.GRAMMAR).isEmpty());
-        for (Path file : List.of(groupOf(config, "bot", "Progress"), startingOf(config, "bot", "Progress"))) {
-            String source = Files.readString(file);
-            assertTrue(source.contains("public List<Shapes.Visit> visits()") && source.contains("return List.of();")
-                    && source.contains("import com.mybot.Shapes;") && source.contains("import java.util.List;"),
-                    source);
-        }
+        String source = Files.readString(groupOf(config, "bot", "Progress"));
+        assertTrue(source.contains("public List<Shapes.Visit> visits()") && source.contains("return List.of();")
+                && source.contains("import com.mybot.Shapes;") && source.contains("import java.util.List;"), source);
         assertTrue(JavaParameters.addDuringRun(config, null, ParameterWrite.rows("Progress", "trips", shapes, "Trip"),
                 nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR).orElseThrow()
                 .contains("no record Trip"), "a record the bot lacks");
@@ -339,12 +285,10 @@ class JavaParametersTest {
         assertTrue(JavaParameters.addDuringRun(config, null, gold, nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR)
                 .isEmpty());
 
-        for (Path file : List.of(groupOf(config, "bot", "Progress"), startingOf(config, "bot", "Progress"))) {
-            String source = Files.readString(file);
-            assertTrue(source.contains("@Deprecated") && source.contains("@SuppressWarnings(value = \"gold\")"), source);
-            assertTrue(source.contains("changes = Param.Changes.DURING_RUN") && source.contains("public int gold()")
-                    && source.contains("return 0;"), source);
-        }
+        String source = Files.readString(groupOf(config, "bot", "Progress"));
+        assertTrue(source.contains("@Deprecated") && source.contains("@SuppressWarnings(value = \"gold\")"), source);
+        assertTrue(source.contains("changes = Param.Changes.DURING_RUN") && source.contains("public int gold()")
+                && source.contains("return 0;"), source);
         assertTrue(JavaParameters.addDuringRun(config, null, gold, nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR)
                 .orElseThrow().contains("already has"), "a name is taken once");
         assertEquals(1, Files.readString(groupOf(config, "bot", "Progress")).split("@Deprecated", -1).length - 1,
@@ -376,13 +320,12 @@ class JavaParametersTest {
                 classOf -> Optional.empty()), "a class that cannot be named writes nothing");
     }
 
-    /** A parameter reaches both files with its marks, or neither. */
+    /** A parameter is written with its marks, or not at all. */
     @Test
     void aParameterThatCannotBeWholeIsNotWritten(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
         writeGroup(config, "bot", "Progress", "    public int tries() { return 1; }\n");
         Path file = groupOf(config, "bot", "Progress");
-        Path starting = JavaParameters.startingFile(config, file).orElseThrow();
         String params = Files.readString(file);
         ManagedClasses<TestScreen> set = ManagedValue.openSet(TestValue.Id.SCREENS)
                 .ofClasses(TestScreen.class)
@@ -396,19 +339,11 @@ class JavaParametersTest {
         assertTrue(JavaParameters.addDuringRun(config, null, unnamed, nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR)
                 .isPresent(), "a class that cannot be named");
         assertEquals(params, Files.readString(file));
-
-        Files.writeString(starting, Files.readString(starting).replace("public int tries() { return 1; }",
-                "public int tries() { return 1; } public int gold() { return 0; }"));
-        String startingBefore = Files.readString(starting);
-        assertTrue(JavaParameters.addDuringRun(config, null, ParameterWrite.of("Progress", "gold", 0),
-                nothing -> Optional.empty(), none -> Optional.empty(), TestValues.GRAMMAR).isPresent(), "a starting copy that cannot take it");
-        assertEquals(params, Files.readString(file));
-        assertEquals(startingBefore, Files.readString(starting));
     }
 
-    /** A value with nothing to go back to is not said to have gone back. */
+    /** What a plugin reads of a run's values is their types, which a condition's test is checked against. */
     @Test
-    void aValueTheStartingCopyLacksIsNotForgotten(@TempDir Path root) throws IOException {
+    void theTypesOfTheDuringARunValuesAreListed(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
         writeGroup(config, "bot", "Progress", """
                     @Param.Shown(changes = Param.Changes.DURING_RUN)
@@ -417,11 +352,7 @@ class JavaParametersTest {
                     @Param.Shown(changes = Param.Changes.DURING_RUN)
                     public String title() { return "x"; }
                 """);
-        Path file = groupOf(config, "bot", "Progress");
-        Path starting = JavaParameters.startingFile(config, file).orElseThrow();
-        Files.writeString(starting, Files.readString(starting).replace("public int gold() { return 7; }", ""));
 
-        assertTrue(JavaParameters.forgetDuringRun(config, null, "Progress", "gold", TestValues.GRAMMAR).isPresent());
         assertEquals(List.of("int", "String"), JavaParameters.duringRun(config, null, TestValues.GRAMMAR).stream()
                 .map(RunParameter::type).toList(), "the names a condition's test is checked against");
     }
@@ -469,7 +400,6 @@ class JavaParametersTest {
         assertTrue(JavaParameters.forgetDuringRun(config, null, "Progress", "password", TestValues.GRAMMAR).isPresent(),
                 "the person's value is not a plugin's to reset");
         assertTrue(JavaParameters.forgetDuringRun(config, null, "Progress", "gold", TestValues.GRAMMAR).isEmpty());
-        assertFalse(Files.readString(file).contains("Kept"));
     }
 
     // ---- adding -----------------------------------------------------------------------------------------
@@ -519,7 +449,6 @@ class JavaParametersTest {
 
         assertTrue(stored.isPresent(), "the copy's account is the called bot's, not a name the bot took");
         assertTrue(Files.readString(groupOf(config, "bot", "Google")).contains("public String account()"));
-        assertTrue(Files.readString(startingOf(config, "bot", "Google")).contains("public String account()"));
         assertEquals(group("signout", "Google", "    public String account() { return \"\"; }\n"),
                 Files.readString(groupOf(config, "signout", "Google")), "the copy is left as it was");
     }
@@ -661,15 +590,15 @@ class JavaParametersTest {
         assertEquals(was, Files.readString(groupOf(config, "bot", "RunChoices")));
     }
 
-    /** + New group… (2026-11-05): an empty @Param class in params/bot/ and its starting copy, the same text. */
+    /** + New group… (2026-11-05): an empty @Param class in params/bot/; no starting copy is made (2026-12-04). */
     @Test
-    void aNewGroupWritesBothCopies(@TempDir Path root) throws IOException {
+    void aNewGroupIsOneEmptyClass(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
 
         assertEquals(Optional.empty(), JavaParameters.newGroup(config, null, "Progress"));
         String params = Files.readString(groupOf(config, "bot", "Progress"));
         assertTrue(params.contains("@Param") && params.contains("class Progress"), params);
-        assertEquals(params, Files.readString(startingOf(config, "bot", "Progress")));
+        assertFalse(Files.exists(config.projectPath().resolve("starting-params")));
         assertEquals(List.of("Progress"), JavaParameters.ownGroups(config));
     }
 
@@ -918,21 +847,16 @@ class JavaParametersTest {
                 """.formatted(folder, name, methods);
     }
 
-    /** Writes the group in params/ and the same as its starting copy. */
+    /** Writes the group in params/: a bot's declaration, its only copy. */
     private static void writeGroup(ProjectConfig config, String folder, String name, String methods)
             throws IOException {
-        for (Path file : List.of(groupOf(config, folder, name), startingOf(config, folder, name))) {
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, group(folder, name, methods));
-        }
+        Path file = groupOf(config, folder, name);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, group(folder, name, methods));
     }
 
     private static Path groupOf(ProjectConfig config, String folder, String name) {
         return config.parametersPackageDir().resolve(folder).resolve(name + ".java");
-    }
-
-    private static Path startingOf(ProjectConfig config, String folder, String name) {
-        return config.projectPath().resolve(ParamsFitter.STARTING).resolve(folder).resolve(name + ".java");
     }
 
     private static void write(ProjectConfig config, String name, String source) throws IOException {
@@ -944,8 +868,6 @@ class JavaParametersTest {
     private static ProjectConfig project(Path root) throws IOException {
         ProjectConfig config = ProjectConfig.forProject("refbot", root);
         Files.createDirectories(config.mainPackageDir());
-        // A bot not yet moved to stored values: the two-copy layout these tests pin (ParamsMigration retires it).
-        Files.createDirectories(config.projectPath().resolve(ParamsFitter.STARTING));
         return config;
     }
 }

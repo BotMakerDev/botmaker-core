@@ -103,9 +103,6 @@ final class BotWrites {
     /** A new class's file written; inside a batch, the next write reads the bot's types again (WriteSteps.Step#types). */
     void create(Path file, String source, String label) {
         ProjectWrites.create(config, file, source, label);
-        // A plugin's group in params/ is written with its starting copy, which the fitter keeps params/ to.
-        JavaParameters.startingFile(config, file).ifPresent(starting ->
-                ProjectWrites.create(config, starting, source, label));
         WriteSteps.Step open = WriteSteps.open();
         if (open != null) open.typesChanged();
     }

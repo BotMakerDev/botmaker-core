@@ -290,9 +290,6 @@ final class HolderWrites {
             changed.add(file);
             return after;
         }));
-        // A parameter added to a group is added to its starting copy too, or the next open's fit drops it.
-        kept.forEach((file, values) -> JavaParameters.rewriteStarting(config, file,
-                source -> ManagedHolders.keptValues(source, values, PluginHost.grammar())));
         if (!changed.isEmpty()) writes.redraw(changed);
         return changed;
     }
