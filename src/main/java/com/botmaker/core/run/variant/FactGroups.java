@@ -113,7 +113,7 @@ final class FactGroups {
     }
 
     /** A group is a top-level class, so its canonical name is its binary name. */
-    private static Optional<Class<?>> load(GroupName group, ClassLoader loader) {
+    static Optional<Class<?>> load(GroupName group, ClassLoader loader) {
         try {
             return Optional.of(Class.forName(group.canonical(), false, loader));
         } catch (ClassNotFoundException | LinkageError gone) {
@@ -121,7 +121,7 @@ final class FactGroups {
         }
     }
 
-    private static URL[] urls(List<String> classpath) throws MalformedURLException {
+    static URL[] urls(List<String> classpath) throws MalformedURLException {
         URL[] urls = new URL[classpath.size()];
         for (int i = 0; i < urls.length; i++) urls[i] = Path.of(classpath.get(i)).toUri().toURL();
         return urls;

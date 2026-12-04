@@ -86,6 +86,7 @@ public final class HomeRuns {
             for (String said : HostFolders.readyForRun()) System.err.println("[BotMaker] " + said);
         }
         PooledRuns.Outcome outcome = PooledRuns.start(SeveralRuns.bot(dir), dir, read, ask, registry,
+                row -> RunVariants.keys(build, values, List.of(RunVariants.row(row, read, values.declared()))),
                 (runId, row) -> SideRunner.startHome(RunVariants.forRun(build, values,
                                 List.of(RunVariants.row(row, read, values.declared()))), runId, registry.folder(),
                         () -> {

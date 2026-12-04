@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A run's keys (2026-12-05, plan `2026-12-04-params-variants.md` phase 5d): every parameter whose type implements
+  bot-api's `Key` gives the run a key, its value the last layer's body (or the author's default) hashed with its type
+  (`run.locks.RunKeys`, `run.variant.KeyTypes`); the first of a `Key.Identity` type keys it under `Key.Identity`'s
+  name too, and a value written `Type.none()` keys nothing. A plugin's lock with a key part (`ScopeKey.Part.key`) is filled from
+  them before the hold, and the run's keys join its scope; a lock naming a key the run lacks is not taken. A lone run
+  now asks the plugins' start step too, and is refused with a status line when a lock it needs is full
+  (`HeldRun.Busy`).
 - Typed locks (2026-12-04, plan `2026-12-04-params-variants.md` phase 5c): `run.locks.LockRegistry` counts the
   plugins' `Lock`s of every live run of this PC, every bot's, value by value and up to each lock's capacity, kept in
   the run registry's entries (`LiveRun.locks`, `LiveRun.scope`), so they go with the run's process. A pool's

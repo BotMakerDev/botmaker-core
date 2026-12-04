@@ -4,6 +4,7 @@
 package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.locks.ContractLocks;
+import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.locks.ScopeKey;
 import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.java.grammar.JavaValue;
@@ -104,6 +105,19 @@ public final class PoolSources {
             Objects.requireNonNull(scope, "scope");
             locks = List.copyOf(locks);
         }
+
+        /**
+         * This start for a run of {@code keys}: its scope with every key of the run, each lock's key parts filled from
+         * them, and a lock naming a key the run has none of left out (spec § Worlds: a run lacking a key does not take
+         * that session).
+         */
+        public Start filled(RunKeys keys) {
+            List<TakenLock> taken = new ArrayList<>();
+            for (TakenLock lock : locks) {
+                lock.scope().filled(keys).ifPresent(scope -> taken.add(new TakenLock(scope, lock.capacity())));
+            }
+            return new Start(scope.with(keys), taken);
+        }
     }
 
     /** What a plugin says of a run about to start, given what it was dealt: {@code StudioPlugin.runStarts}. */
@@ -194,6 +208,16 @@ public final class PoolSources {
         pools.addAll(own.pools());
         targets.putAll(own.targets());
         return new Read(pools, targets, own.warnings(), spread, picks -> start(plugins, picks, typed, services));
+    }
+
+    /**
+     * What the plugins say of a lone run, dealt nothing: each start step asked with no pick (its key parts filled from
+     * the run by {@link Start#filled}).
+     *
+     * @throws Dealer.Failed when a plugin throws, or two say two values on one axis
+     */
+    public static Start alone(List<Declared> plugins, StudioServices services) {
+        return start(plugins, Map.of(), Map.of(), services);
     }
 
     /** Each plugin's start step asked with the row's {@code picks}, their scopes' parts and locks together. */

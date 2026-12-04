@@ -16,9 +16,11 @@ public final class ContractLocks {
 
     private ContractLocks() {}
 
-    /** {@code part} as the host keeps it. */
+    /** {@code part} as the host keeps it: a key part still to be filled from the run. */
     public static ScopeKey.Part part(ScopePart part) {
-        return new ScopeKey.Part(part.axisType().getName(), part.axis().name(), part.value());
+        if (part.key().isPresent()) return ScopeKey.Part.key(part.key().get(), "");
+        return new ScopeKey.Part(part.axisType().orElseThrow().getName(), part.axis().orElseThrow().name(),
+                part.value());
     }
 
     /** {@code scope} as the host keeps it. */

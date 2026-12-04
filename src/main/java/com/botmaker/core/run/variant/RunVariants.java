@@ -14,10 +14,13 @@ import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.claims.Canonical;
 import com.botmaker.core.run.claims.Dealer;
 import com.botmaker.core.run.claims.PoolSources;
+import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.run.values.FactKey;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.java.grammar.JavaValue;
+import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 
 import java.io.IOException;
@@ -31,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -136,11 +140,13 @@ public final class RunVariants {
      * @param variant what it runs
      * @param facts   each facts group of the bot to the {@link FactKey} its facts are kept under for this run: what the
      *                run's keeper files a fact it reads under
+     * @param keys    the run's value of each key type ({@link #keys}): what fills its locks' key parts
      */
-    public record Start(Variants.Variant variant, Map<GroupName, FactKey> facts) {
+    public record Start(Variants.Variant variant, Map<GroupName, FactKey> facts, RunKeys keys) {
 
         public Start {
             facts = Map.copyOf(facts);
+            Objects.requireNonNull(keys, "keys");
         }
     }
 
@@ -172,13 +178,44 @@ public final class RunVariants {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
-        return new Start(Variants.variant(base, sources), keys);
+        return new Start(Variants.variant(base, sources), keys, keys(base, values, more));
     }
 
     /** {@link #start}'s variant: a run whose facts are not kept. */
     public static Variants.Variant forRun(Variants.Base base, Values values, List<VariantSource.Layer> more)
             throws IOException {
         return start(base, values, more).variant();
+    }
+
+    /**
+     * The keys of a run starting on {@code base} with {@code values} then {@code more}: each parameter whose type is a
+     * key ({@link KeyTypes}), its value the last layer's, else its author's default, written one way. A parameter with
+     * neither keys nothing, and nor does one whose value is its type's {@code none()} (bot-api's {@code Key}).
+     *
+     * @throws IOException when the base's classpath cannot be opened
+     */
+    public static RunKeys keys(Variants.Base base, Values values, List<VariantSource.Layer> more) throws IOException {
+        List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
+        layers.addAll(more);
+        Map<String, String> written = new LinkedHashMap<>();
+        for (Map.Entry<ParamKey, List<String>> each : KeyTypes.of(base.classpath(), values.declared()).entrySet()) {
+            String java = null;
+            for (VariantSource.Layer layer : layers) java = layer.bodies().getOrDefault(each.getKey(), java);
+            String value = java != null ? written(java)
+                    : values.declared().of(each.getKey()).map(RunVariants::defaultOf).orElse(null);
+            if (value == null || isNone(value)) continue;
+            for (String name : each.getValue()) written.put(name, value);
+        }
+        return RunKeys.of(written);
+    }
+
+    /** Whether {@code written} is a call {@code Type.none()}: a key's "no value", which keys nothing. */
+    private static boolean isNone(String written) {
+        return JavaValue.parse(written).map(JavaValue::node)
+                .filter(MethodInvocation.class::isInstance).map(MethodInvocation.class::cast)
+                .filter(call -> call.getName().getIdentifier().equals("none") && call.arguments().isEmpty()
+                        && call.getExpression() instanceof Name)
+                .isPresent();
     }
 
     /** {@link #forRun} with the values on this PC only: a lone run, a try, a side run. */

@@ -54,13 +54,39 @@ public final class HeldRun implements AutoCloseable {
 
     /** {@link #open(RunRegistry, String)} for a run the run {@code parent} called: its claims are lent to it. */
     public static Optional<HeldRun> open(RunRegistry registry, String bot, String parent) {
-        String runId = RunRegistry.newRunId();
         try {
-            registry.hold(LiveRun.calledBy(runId, bot, List.of(), List.of(), parent));
-            return Optional.of(new HeldRun(registry, runId, true));
+            return open(registry, bot, parent, PoolSources.Start.NONE);
+        } catch (Busy cannot) {
+            // Nothing locked, so nothing is busy.
+            throw new IllegalStateException(cannot);
+        }
+    }
+
+    /**
+     * {@link #open(RunRegistry, String, String)} of what its plugins said it starts as: its scope, and the locks it
+     * holds for its life, such as its world's session (spec {@code 2026-12-04-params-variants-design.md} § Worlds).
+     *
+     * @throws Busy when a lock is held by as many live runs as it allows: the run does not start
+     */
+    public static Optional<HeldRun> open(RunRegistry registry, String bot, String parent, PoolSources.Start start)
+            throws Busy {
+        String runId = RunRegistry.newRunId();
+        Optional<RunRegistry.Conflict> conflict;
+        try {
+            conflict = registry.hold(LiveRun.calledBy(runId, bot, List.of(), List.of(), parent)
+                    .starting(start.scope(), start.locks()));
         } catch (UncheckedIOException | IllegalStateException e) {
             System.err.println("This run's claims are not checked against other runs: " + e.getMessage());
             return Optional.empty();
+        }
+        if (conflict.isPresent()) throw new Busy(conflict.get().words());
+        return Optional.of(new HeldRun(registry, runId, true));
+    }
+
+    /** Why a run was not held: a lock it starts with is full. */
+    public static final class Busy extends Exception {
+        public Busy(String words) {
+            super(words);
         }
     }
 

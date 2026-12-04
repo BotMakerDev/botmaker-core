@@ -20,6 +20,7 @@ import com.botmaker.core.run.tryhost.TryHost;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.plugin.HostParamScope;
+import com.botmaker.core.plugin.HostServices;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.params.BotMarks;
@@ -314,8 +315,17 @@ public class CodeExecutionService {
 
                 // Run the compiled main class directly:
                 // java [bot options] [session hand-off] -cp <classes:deps> <mainClass> [args]
-                // Live in the registry like a pooled run, holding nothing: what it plays on it claims, against them.
-                held = HeldRun.open(RunRegistry.ofThisPc(), bot());
+                // Live in the registry like a pooled run, holding only what its plugins say it starts as (its world's
+                // session): what it plays on it claims, against them.
+                try {
+                    held = HeldRun.open(RunRegistry.ofThisPc(), bot(), "", aloneStart().filled(start.keys()));
+                } catch (HeldRun.Busy busy) {
+                    status("Run refused: " + busy.getMessage() + ".");
+                    return;
+                } catch (PooledRuns.Refused | Dealer.Failed unread) {
+                    status("Run refused: " + unread.getMessage());
+                    return;
+                }
                 List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
                 command.addAll(BotJvm.options(state.getSettings()));
                 command.addAll(BotJvm.keepingRunAgent(config, state.getSettings(), held));
@@ -744,6 +754,19 @@ public class CodeExecutionService {
     }
 
     /**
+     * What the loaded plugins say a lone run starts as, dealt nothing (2026-12-04, plan
+     * {@code 2026-12-04-params-variants.md} phase 5d): its scope and its world's session lock.
+     *
+     * @throws PooledRuns.Refused when the plugins cannot be read
+     * @throws Dealer.Failed      when a plugin's start step throws
+     */
+    private PoolSources.Start aloneStart() throws PooledRuns.Refused {
+        List<PoolSources.Declared> plugins = declaredPools();
+        if (plugins.isEmpty()) return PoolSources.Start.NONE;
+        return PoolSources.alone(plugins, HostServices.forProject(config));
+    }
+
+    /**
      * Each loaded plugin's pools and start step, a plugin after those it depends on as the host loaded them: one with
      * neither deals nothing, but its start step may still say a run's scope and session locks.
      */
@@ -786,6 +809,7 @@ public class CodeExecutionService {
         RunRegistry registry = RunRegistry.ofThisPc();
         readyHostValues();
         PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask, registry,
+                row -> RunVariants.keys(base, values, List.of(RunVariants.row(row, read, values.declared()))),
                 (runId, row) -> {
                     // Each run's row is its own variant: two runs dealt one row share it.
                     VariantSource.Layer dealt = RunVariants.row(row, read, values.declared());

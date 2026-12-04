@@ -10,6 +10,7 @@ import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
+import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.locks.ScopeKey;
 import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.core.run.pooled.PooledBot;
@@ -50,6 +51,9 @@ class PooledRunsTest {
 
     private static final String FIRST = "account-1@example.com";
     private static final String SECOND = "account-2@example.com";
+    /** A key type of a library-bot Farm and Quests both link. */
+    private static final String SERVER = "com.game.Shapes$Server";
+    private static final ScopeKey.Part WORLD_W1 = new ScopeKey.Part("sdk.GameAxis", "WORLD", "w1");
 
     @Test
     void twoRunsAreHeldWhileTheyRunAndFreedWhenTheyEnd(@TempDir Path dir) throws Exception {
@@ -90,6 +94,62 @@ class PooledRunsTest {
         assertEquals(scope, atLaunch.getFirst().scope());
         for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
         awaitEmpty(registry);
+    }
+
+    @Test
+    void sessionLockAcrossBots(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        RunKeys s12 = RunKeys.of(Map.of(SERVER, "s12"));
+        // Quests plays alice on s12: its session is the one Farm's rule names.
+        TakenLock quests = new TakenLock(new ScopeKey(List.of(WORLD_W1,
+                ScopeKey.Part.key(SERVER, s12.of(SERVER).orElseThrow()))), 1);
+        assertTrue(registry.hold(RunRegistry.LiveRun.ofThisProcess(RunRegistry.newRunId(), "quests", List.of(),
+                List.of(quests))).isEmpty());
+        List<Process> launched = new ArrayList<>();
+
+        PooledRuns.Outcome outcome = PooledRuns.start("farm", dir.resolve("farm"), perServer(read(FIRST)),
+                SeveralAsk.of(1), registry, row -> s12, quick(launched));
+
+        assertEquals(0, launched.size(), outcome.words());
+        assertTrue(outcome.words().contains("is held by a run of quests"), outcome.words());
+    }
+
+    @Test
+    void perServerRuleAdmitsTwoServers(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        List<Process> launched = new ArrayList<>();
+        PooledRuns.Keys servers = row -> RunKeys.of(Map.of(SERVER, row.index() == 0 ? "s12" : "s13"));
+
+        PooledRuns.Outcome outcome = PooledRuns.start("farm", dir.resolve("farm"), perServer(read(FIRST, SECOND)),
+                SeveralAsk.of(2), registry, servers, quick(launched));
+
+        assertEquals(2, launched.size(), outcome.words());
+        for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
+        awaitEmpty(registry);
+
+        List<Process> again = new ArrayList<>();
+        PooledRuns.Outcome oneServer = PooledRuns.start("farm", dir.resolve("farm"), perServer(read(FIRST, SECOND)),
+                SeveralAsk.of(2), registry, row -> RunKeys.of(Map.of(SERVER, "s12")), quick(again));
+        assertEquals(1, again.size(), "one server, one session: " + oneServer.words());
+        for (Process process : again) process.waitFor(30, TimeUnit.SECONDS);
+        awaitEmpty(registry);
+    }
+
+    /** {@code base} whose start step says world w1 and a session lock per server, {@code (WORLD, Server)}. */
+    private static PoolSources.Read perServer(PoolSources.Read base) {
+        TakenLock session = new TakenLock(new ScopeKey(List.of(WORLD_W1, ScopeKey.Part.key(SERVER, ""))), 1);
+        return new PoolSources.Read(base.pools(), base.targets(), base.warnings(), base.spread(),
+                picks -> new PoolSources.Start(new ScopeKey(List.of(WORLD_W1)), List.of(session)));
+    }
+
+    /** A launcher that starts {@code java -version} and keeps each process in {@code launched}. */
+    private static PooledRuns.Launcher quick(List<Process> launched) {
+        return (runId, row) -> {
+            Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-version").start();
+            launched.add(process);
+            return process;
+        };
     }
 
     @Test

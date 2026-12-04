@@ -4,6 +4,7 @@
 package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.run.locks.RunKeys;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -36,6 +37,16 @@ public final class PooledRuns {
     @FunctionalInterface
     public interface Launcher {
         Process launch(String runId, Dealer.Row row) throws IOException;
+    }
+
+    /** A row's keys: the run's value of each key type its parameters return, with the row's picks over its values. */
+    @FunctionalInterface
+    public interface Keys {
+
+        /** A bot of no key. */
+        Keys NONE = row -> RunKeys.NONE;
+
+        RunKeys of(Dealer.Row row) throws IOException;
     }
 
     /**
@@ -141,6 +152,12 @@ public final class PooledRuns {
      */
     public static Outcome start(String bot, Path project, PoolSources.Read read, SeveralAsk ask,
                                 RunRegistry registry, Launcher launcher) {
+        return start(bot, project, read, ask, registry, Keys.NONE, launcher);
+    }
+
+    /** {@link #start(String, Path, PoolSources.Read, SeveralAsk, RunRegistry, Launcher)} for a bot of {@code keys}. */
+    public static Outcome start(String bot, Path project, PoolSources.Read read, SeveralAsk ask,
+                                RunRegistry registry, Keys keys, Launcher launcher) {
         DealHistory history = DealHistory.of(project);
         boolean allOrNone = ask.how() == SeveralAsk.How.ALL_OR_NONE;
         List<String> failed = new ArrayList<>();
@@ -156,8 +173,8 @@ public final class PooledRuns {
                 // What the plugins say the run is (its scope, its world's session lock): taken with its row.
                 PoolSources.Start start;
                 try {
-                    start = read.start(row.picks());
-                } catch (Dealer.Failed e) {
+                    start = read.start(row.picks()).filled(keys.of(row));
+                } catch (Dealer.Failed | IOException e) {
                     failed.add("run " + (row.index() + 1) + ": " + e.getMessage());
                     continue;
                 }
