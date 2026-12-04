@@ -29,17 +29,15 @@ class SideRunnerTest {
     }
 
     @Test
-    void aParameterTheRunnerLacksIsCompiledFromItsStartingCopy() throws IOException {
+    void theSourcesAreEveryFileOfTheBotDeclarationsIncluded() throws IOException {
         Path main = write("src/main/java/com/demo/Demo.java", "package com.demo; public class Demo { public static void main(String[] args) {} }");
         Path kept = write("src/main/java/com/demo/params/bot/Kept.java", "package com.demo.params.bot; class Kept {}");
-        write("starting-params/bot/Kept.java", "package com.demo.params.bot; class Kept {}");
-        Path missing = write("starting-params/bot/Missing.java", "package com.demo.params.bot; class Missing {}");
         write("pom.xml", "<project/>");
 
         List<Path> sources = SideRunner.sources(ProjectConfig.forDirectory(dir)).stream()
                 .map(source -> Path.of(source).toAbsolutePath().normalize()).sorted().toList();
 
-        assertEquals(List.of(main, kept, missing).stream().map(path -> path.toAbsolutePath().normalize()).sorted()
+        assertEquals(List.of(main, kept).stream().map(path -> path.toAbsolutePath().normalize()).sorted()
                 .toList(), sources);
     }
 

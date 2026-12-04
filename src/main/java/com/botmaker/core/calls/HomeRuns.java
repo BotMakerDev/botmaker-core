@@ -18,7 +18,6 @@ import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.claims.SeveralRuns;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.util.ClassPathManager;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.JavaLevel;
 
@@ -141,10 +140,6 @@ public final class HomeRuns {
         ProjectConfig config = build.config();
         Map<Path, String> sources = new LinkedHashMap<>();
         List<String> files = new ArrayList<>(ClassPathManager.findJavaFiles(config.sourceRoot()));
-        Path starting = config.projectPath().resolve(ParamsFitter.STARTING);
-        if (!Files.isDirectory(config.parametersPackageDir()) && Files.isDirectory(starting)) {
-            files.addAll(ClassPathManager.findJavaFiles(starting));
-        }
         for (String file : files) {
             try {
                 sources.put(Path.of(file), Files.readString(Path.of(file)));

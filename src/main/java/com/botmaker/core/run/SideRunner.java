@@ -10,19 +10,18 @@ import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.values.ParamsMigration;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
 import com.botmaker.core.sharing.CatalogCopies;
 import com.botmaker.core.sharing.UnpackedBots;
 import com.botmaker.core.util.ClassPathManager;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.plugin.api.run.SideRun;
 import com.botmaker.plugin.api.run.SideRuns;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,7 +63,6 @@ public final class SideRunner implements SideRuns {
     static final String STAMP = "botmaker-side-run.stamp";
     private static final Duration STOP_GRACE = Duration.ofSeconds(5);
     /** Where a fit copies a parameter file before it changes it, as the open bot's run does. */
-    private static final String VALUES_BACKUPS = ".botmaker/values-removed";
 
     /** Told of each run started, once its process exists, so the Remote Pilot can show it. */
     public interface Told {
@@ -204,6 +202,7 @@ public final class SideRunner implements SideRuns {
         ReentrantLock lock = CALL_LOCKS.computeIfAbsent(dir, any -> new ReentrantLock());
         lock.lock();
         try {
+            moveParams(config);
             List<String> jars = libraries.jars(dir);
             List<String> sources = callSources(config);
             if (sources.isEmpty()) throw new IOException("The bot has no sources.");
@@ -318,16 +317,9 @@ public final class SideRunner implements SideRuns {
                 (path, count) -> count > 1 ? count - 1 : null));
     }
 
-    /** The bot's sources for a call: every source but its {@code params} package's, then its starting copies. */
+    /** The bot's sources for a call: all of them, its {@code params} package's declarations among them. */
     static List<String> callSources(ProjectConfig config) {
-        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-        List<String> out = new ArrayList<>();
-        for (String file : ClassPathManager.findJavaFiles(config.sourceRoot())) {
-            if (!Path.of(file).toAbsolutePath().normalize().startsWith(params)) out.add(file);
-        }
-        Path starting = config.projectPath().resolve(ParamsFitter.STARTING);
-        if (Files.isDirectory(starting)) out.addAll(ClassPathManager.findJavaFiles(starting));
-        return out;
+        return sources(config);
     }
 
     private static void javac(ProjectConfig config, List<String> classpath, Path classes, List<String> sources)
@@ -399,9 +391,16 @@ public final class SideRunner implements SideRuns {
         return out;
     }
 
+    /** A bot never opened since the move to stored values is moved first ({@link ParamsMigration}), once. */
+    private static void moveParams(ProjectConfig config) throws IOException {
+        if (ParamsMigration.pending(config.projectPath())) {
+            ParamsMigration.run(JavacRelease.level(config.projectPath()), config);
+        }
+    }
+
     /** Compiles the bot into its classes, unless its sources are those of the last compile. */
     private static void compile(ProjectConfig config, List<String> classpath) throws IOException, InterruptedException {
-        fitParams(config);
+        moveParams(config);
         List<String> sources = sources(config);
         if (sources.isEmpty()) throw new IOException("The bot has no sources.");
         Path stamp = config.compiledOutputPath().resolveSibling(STAMP);
@@ -418,23 +417,6 @@ public final class SideRunner implements SideRuns {
         Files.writeString(stamp, stamped);
     }
 
-    /**
-     * Fits the runner's {@code params/} to the bot's {@code starting-params/} ({@link ParamsFitter#onDisk}), as each of
-     * the open bot's compiles does: a parameter a newer tag added is filled, one it dropped is removed, the runner's
-     * values kept. A fit that fails leaves the files as they were, and javac says the rest.
-     */
-    private static void fitParams(ProjectConfig config) {
-        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-        Path starting = config.projectPath().resolve(ParamsFitter.STARTING);
-        if (!Files.isDirectory(params) || !Files.isDirectory(starting)) return;
-        try {
-            ParamsFitter.onDisk(JavacRelease.level(config.projectPath()), params, starting,
-                    config.projectPath().resolve(VALUES_BACKUPS));
-        } catch (IOException | UncheckedIOException e) {
-            // the files are as they were
-        }
-    }
-
     /** Deletes the classes of the last compile, which only this runner writes. */
     private static void clear(Path classes) throws IOException {
         if (!Files.isDirectory(classes)) return;
@@ -443,21 +425,9 @@ public final class SideRunner implements SideRuns {
         }
     }
 
-    /**
-     * The bot's sources: each private parameter file the runner has, else its starting copy ({@code starting-params/}),
-     * so a run copy never opened still compiles with its author's values.
-     */
+    /** The bot's sources: its declarations of parameters are among them, committed with the rest (2026-12-04). */
     static List<String> sources(ProjectConfig config) {
-        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-        Path starting = config.projectPath().resolve(ParamsFitter.STARTING).toAbsolutePath().normalize();
-        List<String> out = new ArrayList<>(ClassPathManager.findJavaFiles(config.sourceRoot()));
-        if (Files.isDirectory(starting)) {
-            for (String file : ClassPathManager.findJavaFiles(starting)) {
-                Path relative = starting.relativize(Path.of(file).toAbsolutePath().normalize());
-                if (!Files.isRegularFile(params.resolve(relative))) out.add(file);
-            }
-        }
-        return out;
+        return new ArrayList<>(ClassPathManager.findJavaFiles(config.sourceRoot()));
     }
 
     /** Each source's path, size and time, and the classpath: what a compile's classes follow from. */

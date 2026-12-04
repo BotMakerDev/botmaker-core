@@ -4,7 +4,6 @@
 package com.botmaker.core.run;
 
 import com.botmaker.core.runtime.JavacRelease;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
@@ -76,22 +75,9 @@ public final class TreeCompile {
         return javac.waitFor() == 0 ? null : output;
     }
 
-    /**
-     * The bot's sources with each private parameter file that has a starting copy swapped for that copy (2026-11-04):
-     * the bot compiles against the parameters it ships, and a params file an update no longer fits is fitted at the
-     * next build, never a reason to refuse the update. A starting copy with no params file yet is compiled too.
-     */
+    /** The bot's sources, its parameter declarations among them (2026-12-04). */
     private static List<String> sources(ProjectConfig config) {
-        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-        Path starting = config.projectPath().resolve(ParamsFitter.STARTING).toAbsolutePath().normalize();
-        List<String> starts = Files.isDirectory(starting) ? ClassPathManager.findJavaFiles(starting) : List.of();
-        List<String> out = new ArrayList<>(starts);
-        for (String file : ClassPathManager.findJavaFiles(config.sourceRoot())) {
-            Path at = Path.of(file).toAbsolutePath().normalize();
-            boolean swapped = at.startsWith(params) && Files.isRegularFile(starting.resolve(params.relativize(at)));
-            if (!swapped) out.add(file);
-        }
-        return out;
+        return new ArrayList<>(ClassPathManager.findJavaFiles(config.sourceRoot()));
     }
 
     /** Each file javac's {@code output} names an error in, as javac wrote its path. */

@@ -9,7 +9,6 @@ import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
 import com.botmaker.java.edit.BotsWriter;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.vcs.Checkpoints;
@@ -42,8 +41,6 @@ import com.botmaker.session.launch.BackgroundLauncher;
 import com.botmaker.core.util.ClassPathManager;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -476,57 +473,22 @@ public class CodeExecutionService {
         // changed one. Nothing generates a project's Java any more, so a project file has no locked parts:
         // every one of them is the user's, and what they typed is what gets written.
         snapshot.writeSources();
-        // A private parameter file never stops a build (2026-11-04): fitted to its starting copy first, reset from it
-        // when javac still refuses the file alone.
-        fitParams();
+        // A parameter's declaration is the bot's own committed Java now (2026-12-04): nothing is fitted or reset.
+        fitBots();
 
         Files.createDirectories(compiledOutputPath);
         StringBuilder output = new StringBuilder();
         boolean compiled = compileSources(snapshot, compiledOutputPath, output);
-        List<Path> refused = compiled ? List.of() : refusedParams(output.toString());
-        if (!refused.isEmpty()) {
-            Path pass = config.projectPath().resolve(VALUES_BACKUPS).resolve("refused-" + System.currentTimeMillis());
-            Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-            for (Path file : refused) {
-                Path relative = params.relativize(file);
-                Path starting = config.projectPath().resolve(ParamsFitter.STARTING).resolve(relative);
-                Files.createDirectories(pass.resolve(relative).getParent());
-                Files.copy(file, pass.resolve(relative), StandardCopyOption.REPLACE_EXISTING);
-                String reset = Files.readString(starting);
-                Files.writeString(file, reset);
-                warn("WARN " + config.projectPath().relativize(file) + " did not compile and was reset to its"
-                        + " starting copy. A copy is in " + config.projectPath().relativize(pass) + ".");
-            }
-            sourcesWritten.run();
-            compiled = compileSources(snapshot, compiledOutputPath, new StringBuilder());
-        }
         // Only if the disk still holds what javac read: a write since would make a state nobody compiled the good one.
         if (compiled && snapshot.onDisk()) Checkpoints.recordCompiled(config.projectPath());
         return compiled;
     }
 
-    /** Where a parameter file is copied before Studio fits or resets it: in no version, beside the plugins' state. */
-    private static final String VALUES_BACKUPS = ".botmaker/values-removed";
-
     /**
-     * Fits {@code params/} to {@code starting-params/} ({@link ParamsFitter#onDisk}), one WARN per file changed: run
-     * before each compile and on open, which fills a fresh copy. Never throws: a fit that fails leaves the files as
-     * they were.
+     * Writes the generated {@code Bots.java} the pom's links call for: run on open. Never throws.
      */
     public void fitParams() {
         fitBots();
-        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-        List<ParamsFitter.Fitted> fitted;
-        try {
-            fitted = ParamsFitter.onDisk(state.level(), params, config.projectPath().resolve(ParamsFitter.STARTING),
-                    config.projectPath().resolve(VALUES_BACKUPS));
-        } catch (IOException | UncheckedIOException e) {
-            warn("WARN parameters could not be fitted to their starting copy: " + e.getMessage());
-            return;
-        }
-        if (fitted.isEmpty()) return;
-        fitted.forEach(each -> warn("WARN params/" + each.sentence() + " A copy is in " + VALUES_BACKUPS + "."));
-        sourcesWritten.run();
     }
 
     /**
@@ -548,22 +510,6 @@ public class CodeExecutionService {
             return;
         }
         sourcesWritten.run();
-    }
-
-    /**
-     * The params files to reset when javac's {@code output} names errors in params files alone, each with a starting
-     * copy. An error anywhere else (a class mid-edit, a dependency that did not resolve) may be what the file trips
-     * on, so then none is reset.
-     */
-    private List<Path> refusedParams(String output) {
-        Path params = config.parametersPackageDir().toAbsolutePath().normalize();
-        Path starting = config.projectPath().resolve(ParamsFitter.STARTING);
-        List<Path> files = TreeCompile.errorFiles(output).stream()
-                .map(file -> (file.isAbsolute() ? file : config.projectPath().resolve(file)).toAbsolutePath().normalize())
-                .distinct().toList();
-        boolean all = !files.isEmpty() && files.stream().allMatch(file -> file.startsWith(params)
-                && Files.isRegularFile(starting.resolve(params.relativize(file))));
-        return all ? files : List.of();
     }
 
     private void warn(String line) {

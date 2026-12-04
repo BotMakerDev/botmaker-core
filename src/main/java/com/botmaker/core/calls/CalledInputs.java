@@ -70,11 +70,16 @@ public final class CalledInputs {
     }
 
     private static List<String> inFolder(Path dir) throws IOException {
+        // A bot not yet moved keeps its declarations in starting-params/; a moved one, in its params package.
         Path root = dir.resolve(ParamsFitter.STARTING);
-        if (!Files.isDirectory(root)) return List.of();
+        Path src = dir.resolve("src").resolve("main").resolve("java");
+        boolean moved = !Files.isDirectory(root);
+        if (moved && !Files.isDirectory(src)) return List.of();
         List<Path> files;
-        try (Stream<Path> each = Files.walk(root)) {
-            files = each.filter(path -> path.toString().endsWith(".java")).sorted().toList();
+        try (Stream<Path> each = Files.walk(moved ? src : root)) {
+            files = each.filter(path -> path.toString().endsWith(".java"))
+                    .filter(path -> !moved || inParamsPackage(src.relativize(path).toString()))
+                    .sorted().toList();
         }
         List<String> out = new ArrayList<>();
         for (Path file : files) out.add(Files.readString(file));
@@ -84,8 +89,12 @@ public final class CalledInputs {
     private static List<String> inZip(Path bmk) throws IOException {
         List<String> out = new ArrayList<>();
         try (ZipFile zip = new ZipFile(bmk.toFile())) {
+            boolean moved = zip.stream().noneMatch(e -> e.getName().startsWith(ParamsFitter.STARTING + "/"));
+            String prefix = "src/main/java/";
             List<? extends ZipEntry> entries = zip.stream()
-                    .filter(e -> e.getName().startsWith(ParamsFitter.STARTING + "/") && e.getName().endsWith(".java"))
+                    .filter(e -> e.getName().endsWith(".java") && (moved
+                            ? e.getName().startsWith(prefix) && inParamsPackage(e.getName().substring(prefix.length()))
+                            : e.getName().startsWith(ParamsFitter.STARTING + "/")))
                     .sorted(Comparator.comparing(ZipEntry::getName)).toList();
             for (ZipEntry entry : entries) {
                 try (InputStream in = zip.getInputStream(entry)) {
@@ -94,6 +103,11 @@ public final class CalledInputs {
             }
         }
         return out;
+    }
+
+    /** Whether a path under the source root, {@code com/pkg/params/bot/Farm.java}, is in a bot's params package. */
+    private static boolean inParamsPackage(String relative) {
+        return ("/" + relative.replace('\\', '/')).contains("/params/");
     }
 
     private static boolean ofThisProcess(String name) {
