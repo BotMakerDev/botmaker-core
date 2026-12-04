@@ -58,9 +58,19 @@ public final class FactStore {
 
     /** Remembers {@code java} as {@code key}'s fact for {@code row}, read at {@code atMillis}; the file is replaced whole. */
     public static void keep(Path bot, String row, ParamKey key, String java, long atMillis) {
+        write(bot, row, key, new RunValues.Entry(java, atMillis));
+    }
+
+    /** Forgets {@code key}'s fact for {@code row}: the next run of the row finds none. */
+    public static void forget(Path bot, String row, ParamKey key) {
+        write(bot, row, key, null);
+    }
+
+    private static void write(Path bot, String row, ParamKey key, RunValues.Entry entry) {
         Path file = file(bot, row);
         Map<ParamKey, RunValues.Entry> facts = new LinkedHashMap<>(read(bot, row, Long.MAX_VALUE).slice(RunValues.BOT));
-        facts.put(key, new RunValues.Entry(java, atMillis));
+        if (entry == null) facts.remove(key);
+        else facts.put(key, entry);
         try {
             Files.createDirectories(file.getParent());
             Path temp = Files.createTempFile(file.getParent(), "facts", ".tmp");

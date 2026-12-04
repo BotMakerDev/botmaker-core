@@ -742,7 +742,8 @@ public class CodeExecutionService {
                     // Its own channel, so it calls bots with what it was dealt and its cards are kept (2026-12-03);
                     // its trace stays in its log, out of the one run's view.
                     TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
-                            Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()));
+                            Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()),
+                            Optional.of(FactKeeper.of(config.projectPath(), pooled)));
                     Process process;
                     try {
                         process = builder.start();
@@ -835,7 +836,8 @@ public class CodeExecutionService {
      */
     private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held) {
         stopTelemetry();
-        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()));
+        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()),
+                Optional.of(FactKeeper.of(config.projectPath(), List.of())));
     }
 
     private void stopTelemetry() {

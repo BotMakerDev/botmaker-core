@@ -10,6 +10,7 @@ import com.botmaker.shared.ipc.TelemetryFrame;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.run.agent.run.CallAsk;
+import com.botmaker.core.run.agent.run.FactWriter;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.StoredStatus;
 
@@ -103,7 +104,17 @@ public final class RunTelemetry {
      */
     public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
                                         Optional<HeldRun> held, CallHost calls) {
+        return start(events, listener, pb, held, calls, Optional.empty());
+    }
+
+    /**
+     * {@link #start(Consumer, Listener, ProcessBuilder, Optional, CallHost)} whose run's kept values {@code facts}
+     * remembers for its row (2026-12-04): a {@code fact} ask is answered at once and never shown to a client.
+     */
+    public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
+                                        Optional<HeldRun> held, CallHost calls, Optional<FactKeeper> facts) {
         Relay relay = new Relay(held, calls);
+        relay.facts = facts;
         try {
             String token = UUID.randomUUID().toString();
             TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, relay, frame),
@@ -136,6 +147,10 @@ public final class RunTelemetry {
                 relay.call(question, events, listener);
                 return;
             }
+            if (FactWriter.KIND.equals(question.kind())) {
+                relay.fact(question);
+                return;
+            }
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
                     question.choices(), question.line(), relay.runId(), question.plugin(),
                     relay.card(question.plugin())));
@@ -161,6 +176,8 @@ public final class RunTelemetry {
         private final Map<String, StoredStatus> last = new ConcurrentHashMap<>();
         /** The run's server, to answer a call on; set once it is bound. */
         final AtomicReference<TelemetryServer> server = new AtomicReference<>();
+        /** Where this run's kept values go; none for a run that remembers nothing. Set before the run starts. */
+        Optional<FactKeeper> facts = Optional.empty();
 
         Relay(Optional<HeldRun> held) {
             this(held, CallHost.NONE);
@@ -189,6 +206,20 @@ public final class RunTelemetry {
                     System.err.println("A call ended after its caller: " + answer.ending());
                 }
             });
+        }
+
+        /** Remembers the value a {@code fact} ask carries and answers the run, which does not wait on it. */
+        void fact(TelemetryEvent.Ask ask) {
+            String answer = "ok";
+            try {
+                if (facts.isPresent()) facts.get().keep(ask.prompt());
+                else answer = "unkept";
+            } catch (RuntimeException e) {
+                System.err.println("A kept value was not remembered: " + e.getMessage());
+                answer = "failed";
+            }
+            TelemetryServer to = server.get();
+            if (to != null) to.reply(new TelemetryEvent.Answer(ask.id(), answer));
         }
 
         String runId() {

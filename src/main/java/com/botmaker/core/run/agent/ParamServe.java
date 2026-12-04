@@ -92,8 +92,23 @@ public final class ParamServe {
             String[] fields = line.split("\t", -1);
             if (fields.length != 4) throw new IllegalArgumentException("Torn value line: " + line);
             read.put(unescape(fields[1]), unescape(fields[3]));
+            remember(unescape(fields[1]), fields[2]);
         }
         install(read, with);
+    }
+
+    /** Tells bot-api's memory when an earlier run kept {@code key}, so a fact stays known (and goes stale) across runs. */
+    private static void remember(String key, String atMillis) {
+        try {
+            // By reflection on the bot's own loader: the agent's classes cannot see bot-api.
+            ClassLoader bot = ClassLoader.getSystemClassLoader();
+            Class<?> keyType = Class.forName("com.botmaker.bot.params.ParamKey", true, bot);
+            Object paramKey = keyType.getMethod("parse", String.class).invoke(null, key);
+            Class.forName("com.botmaker.bot.params.ParamsMemory", true, bot)
+                    .getMethod("remembered", keyType, long.class).invoke(null, paramKey, Long.parseLong(atMillis));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError none) {
+            // A time that does not read, or a bot without bot-api's memory: the value is served, its time unknown.
+        }
     }
 
     /** For tests and {@link #load}: serves {@code values} (by {@code owner#method}), decoded by {@code with}. */

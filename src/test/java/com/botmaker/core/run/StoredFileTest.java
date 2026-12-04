@@ -47,6 +47,21 @@ class StoredFileTest {
     }
 
     @Test
+    void theFactsOfTheRowJoinTheFileAndOtherRowsNeverDo() throws IOException {
+        ProjectConfig config = config();
+        ParamKey gold = new ParamKey("com.demo.params.bot.Progress", "gold");
+        com.botmaker.core.run.values.FactStore.keep(bot, "r1", gold, "42", 1_000);
+        Path plan = bot.resolve("target/botmaker-run.properties");
+        Files.createDirectories(plan.getParent());
+
+        Path file = BotJvm.storedFile(config, plan, "r1").orElseThrow();
+        assertTrue(Files.readString(file).contains("\t42\n"), Files.readString(file));
+        assertTrue(Files.readString(file).contains("\t1000\t"), "the fact keeps its time");
+
+        assertTrue(BotJvm.storedFile(config, plan, "r2").isEmpty(), "another row finds no fact");
+    }
+
+    @Test
     void nothingStoredLeavesNoFileAndRemovesAStaleOne() throws IOException {
         ProjectConfig config = config();
         Path plan = bot.resolve("target/botmaker-run.properties");

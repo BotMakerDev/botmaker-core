@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Facts are remembered per run (2026-12-04, spec `2026-12-04-per-run-values-design.md`): a run's kept value goes to the
+  core as a `fact` ask on its channel (`FactWriter` in the bot's JVM, `FactKeeper` the one writer), into
+  `<bot>/.botmaker/runs/<row>/facts.lines`; a row is what the run was dealt, hashed (`FactKeeper.rowOf`), none the
+  `default` row. The next run of the row finds them, with their times, under the user's values in its values file.
 - A parameter is declared once: `params/` is versioned (git no longer excludes it) and is the bot's only copy.
   Compile, a side build and a called bot's inputs read the declarations as ordinary sources; a bot still holding
   `starting-params/` is moved (`ParamsMigration`) before a home or side build. Bind, new groups, pools, renames,

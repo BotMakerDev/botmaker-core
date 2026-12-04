@@ -11,6 +11,8 @@ import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.runlog.RunLog;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
+import com.botmaker.core.run.values.FactStore;
+import com.botmaker.core.run.values.RunRow;
 import com.botmaker.core.run.values.StoredValues;
 import com.botmaker.core.run.agent.TracePlan;
 
@@ -180,7 +182,7 @@ public final class BotJvm {
         TracePlan trace = new TracePlan(Set.of(classes), Set.copyOf(offered),
                 settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()));
         new RunPlan(trace, Optional.of(config.projectPath().resolve(RunLog.FOLDER)), jars.inner(), pooled, runId,
-                registry, hostValues, several, values.or(() -> storedFile(config, plan))).write(plan);
+                registry, hostValues, several, values.or(() -> storedFile(config, plan, FactKeeper.rowOf(pooled)))).write(plan);
         return List.of("-javaagent:" + jars.agent() + "=" + plan);
     }
 
@@ -190,9 +192,15 @@ public final class BotJvm {
      * it cannot be written: the run then reads each body's default, never a half-written file.
      */
     static Optional<Path> storedFile(ProjectConfig config, Path plan) {
+        return storedFile(config, plan, RunRow.DEFAULT);
+    }
+
+    /** {@link #storedFile(ProjectConfig, Path)} with the facts {@code row} remembers under the user's values. */
+    static Optional<Path> storedFile(ProjectConfig config, Path plan, String row) {
         Path target = plan.resolveSibling(plan.getFileName().toString().replaceFirst("\\.properties$", ".lines"));
         try {
-            RunValues stored = StoredValues.read(config.projectPath());
+            RunValues stored = FactStore.read(config.projectPath(), row, System.currentTimeMillis())
+                    .over(StoredValues.read(config.projectPath()));
             if (stored.sliceNames().isEmpty()) {
                 Files.deleteIfExists(target);
                 return Optional.empty();
