@@ -8,8 +8,6 @@ import com.botmaker.cli.bmk.BotJson;
 import com.botmaker.plugin.api.PluginState;
 import com.botmaker.shared.github.SemVer;
 import com.botmaker.shared.tools.UserDirs;
-import com.botmaker.java.grammar.ParamDeclarations;
-import com.botmaker.java.parse.BotParser;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,7 +15,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -150,8 +147,9 @@ public final class UnpackedBots {
 
     /**
      * Deletes every tag of {@code dir}'s bot older than {@code dir} (2026-10-25, the user's call: one folder per run
-     * copy), once {@code dir} is checked; a newer tag stays. The runner's values, each {@code params} package, move into
-     * {@code dir} ({@link #moveValues}). So do the plugins' states ({@link PluginState#ROOT}, 2026-11-03): the newest older tag's move into
+     * copy), once {@code dir} is checked; a newer tag stays. The runner's values are not in a tag's folder (they are
+     * this PC's, by the bot's coordinate, 2026-12-04), so nothing of {@code params/} moves: each tag keeps its author's
+     * declarations. The plugins' states ({@link PluginState#ROOT}, 2026-11-03) do: the newest older tag's move into
      * {@code dir} when it has none of its own. A folder that will not go is left for the next open to try again: it
      * never fails this one. Its {@link #CHECKED} goes first, so a delete cut short (a jar Windows holds) leaves no
      * folder that passes for a bot.
@@ -166,11 +164,7 @@ public final class UnpackedBots {
         Optional<Path> newestState = Files.exists(state) ? Optional.empty()
                 : olders.stream().filter(older -> Files.isDirectory(older.resolve(PluginState.ROOT))).findFirst();
         Optional<Path> stuck = newestState.filter(older -> !moveState(older.resolve(PluginState.ROOT), state));
-        // The runner's values classes (2026-11-04) go with them, newest first, each where the new tag has none yet;
-        // a tag whose values will not move keeps its folder, like a stuck state.
-        List<Path> keep = olders.stream().filter(older -> !moveValues(older, tag)).toList();
-        olders.stream().filter(older -> stuck.map(s -> !s.equals(older)).orElse(true))
-                .filter(older -> !keep.contains(older)).forEach(older -> {
+        olders.stream().filter(older -> stuck.map(s -> !s.equals(older)).orElse(true)).forEach(older -> {
             try {
                 Files.deleteIfExists(older.resolve(CHECKED));
                 BmkOpen.deleteTree(older);
@@ -178,65 +172,6 @@ public final class UnpackedBots {
                 System.err.println("Could not delete " + older + ": " + e.getMessage());
             }
         });
-    }
-
-    /**
-     * Moves every file of each {@code params} package under {@code older}'s sources to the same place in {@code tag}:
-     * this computer's parameters, never in a tag, kept across an update. A file the tag already has is replaced
-     * when the tag's is a {@code @Param} group (a copy filled from its starting copy), and kept otherwise (a class
-     * the tag versions). False when one would not move or could not be looked for: then {@code older} must not be
-     * deleted.
-     */
-    static boolean moveValues(Path older, Path tag) {
-        Path sources = older.resolve("src/main/java");
-        if (!Files.isDirectory(sources)) return true;
-        List<Path> found;
-        try (Stream<Path> walk = Files.walk(sources)) {
-            found = walk.filter(Files::isDirectory)
-                    .filter(dir -> dir.getFileName().toString().equals(ParamDeclarations.PARAMS)).toList();
-        } catch (IOException e) {
-            System.err.println("Could not look for values in " + older + ": " + e.getMessage());
-            return false;
-        }
-        boolean moved = true;
-        for (Path values : found) {
-            // A params package inside another moves with it.
-            if (found.stream().anyMatch(outer -> !outer.equals(values) && values.startsWith(outer))) continue;
-            List<Path> files;
-            try (Stream<Path> walk = Files.walk(values)) {
-                files = walk.filter(Files::isRegularFile).toList();
-            } catch (IOException e) {
-                System.err.println("Could not look for values in " + values + ": " + e.getMessage());
-                return false;
-            }
-            for (Path file : files) {
-                Path to = tag.resolve(older.relativize(file));
-                if (Files.exists(to) && !isGroupFile(to)) continue;
-                moved &= moveFile(file, to);
-            }
-        }
-        return moved;
-    }
-
-    /** Whether {@code file} is a {@code @Param} group's source; false when it cannot be read. */
-    private static boolean isGroupFile(Path file) {
-        try {
-            return ParamDeclarations.isGroup(BotParser.syntax(Files.readString(file)));
-        } catch (IOException | RuntimeException e) {
-            return false;
-        }
-    }
-
-    /** Moves one file, replacing what is there; false, said, when it will not move. */
-    private static boolean moveFile(Path from, Path to) {
-        try {
-            Files.createDirectories(to.getParent());
-            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
-            return true;
-        } catch (IOException e) {
-            System.err.println("Could not keep this computer's parameters " + from + ": " + e.getMessage());
-            return false;
-        }
     }
 
     /** Moves the plugins' state {@code from} one folder {@code to} another; false, said, when it will not move. */

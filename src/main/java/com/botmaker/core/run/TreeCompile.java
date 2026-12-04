@@ -98,7 +98,7 @@ public final class TreeCompile {
     }
 
     /** javac's {@code error:} lines in {@code output}, each as {@code path:line: message}, the path relative to {@code root}. */
-    static List<String> errorLines(String output, Path root) {
+    public static List<String> errorLines(String output, Path root) {
         List<String> out = new ArrayList<>();
         for (String line : output.split("\\R")) {
             Matcher m = ERROR.matcher(line);

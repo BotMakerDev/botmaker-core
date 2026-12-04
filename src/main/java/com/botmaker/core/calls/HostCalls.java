@@ -7,10 +7,10 @@ import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.run.RunTelemetry;
-import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.plugin.api.run.BotCalls;
 import com.botmaker.plugin.api.run.CallHandle;
 import com.botmaker.plugin.host.LoadedPlugin;
@@ -40,14 +40,14 @@ public final class HostCalls implements BotCalls {
 
     private final Supplier<Optional<Path>> pluginJar;
     private final CalledBots.Places places;
-    private final SideRunner.Libraries libraries;
+    private final Variants.Libraries libraries;
     private final RunRegistry registry;
 
     /**
      * Calls of the plugin whose jar {@code pluginJar} gives at each start (the calling one), found in {@code places},
      * their libraries by {@code libraries}, held in {@code registry}.
      */
-    public HostCalls(Supplier<Optional<Path>> pluginJar, CalledBots.Places places, SideRunner.Libraries libraries,
+    public HostCalls(Supplier<Optional<Path>> pluginJar, CalledBots.Places places, Variants.Libraries libraries,
                      RunRegistry registry) {
         this.pluginJar = pluginJar;
         this.places = places;
@@ -58,7 +58,7 @@ public final class HostCalls implements BotCalls {
     /** The calling plugin's calls, as this PC finds and runs them. */
     public static HostCalls ofThisPc() {
         return new HostCalls(() -> PluginHost.calling().map(LoadedPlugin::jar), CalledBots.Places.ofThisPc(),
-                SideRunner.Libraries.MAVEN, RunRegistry.ofThisPc());
+                Variants.Libraries.MAVEN, RunRegistry.ofThisPc());
     }
 
     @Override
@@ -84,9 +84,9 @@ public final class HostCalls implements BotCalls {
         }
         Path dir = CallRunner.folderIn(CalledBots.chainOf(jar, links, true, places), bot)
                 .orElseThrow(() -> new IOException("BotMaker has no " + bot + " to run"));
-        SideRunner.CallBuild build;
+        Variants.Variant build;
         try {
-            build = SideRunner.buildForCall(dir, libraries);
+            build = Variants.variant(Variants.base(dir, libraries), Map.of());
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";

@@ -10,7 +10,6 @@ import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.JavaValue;
-import com.botmaker.java.grammar.ParamValues;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.grammar.BotAnnotation;
@@ -87,15 +86,6 @@ public final class JavaParameterEdits {
             rewrite.set(fragment, VariableDeclarationFragment.INITIALIZER_PROPERTY, initializer.copyInto(ast), null);
             addImports(unit, rewrite, initializer.imports());
         });
-    }
-
-    /**
-     * Replaces what the parameter {@code methodName} of the group {@code group} returns with {@code value}
-     * (2026-11-04), adding the imports it names. Unchanged when there is no such method or its body is not one
-     * {@code return}.
-     */
-    public static String setReturned(String source, String group, String methodName, JavaValue value) {
-        return ParamValues.withReturned(JavaLevel.LATEST, source, group, methodName, value).orElse(source);
     }
 
     /**

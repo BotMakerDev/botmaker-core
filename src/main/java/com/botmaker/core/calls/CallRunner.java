@@ -16,6 +16,7 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
 import com.botmaker.core.sharing.BmkOpen;
@@ -47,7 +48,7 @@ import java.util.function.Supplier;
 
 /**
  * Runs a call of another bot (spec {@code 2026-11-29-bot-contract-design.md} §5.5): always its own process, built from
- * the linked bot's folder or {@code .bmk} ({@link SideRunner#buildForCall}),
+ * the linked bot's folder or {@code .bmk} ({@link Variants#base}),
  * live in the registry under its caller, whose claims it is lent. It ends with its caller: a caller's process that ends
  * stops it. Its own calls are served the same way, from its folder.
  *
@@ -63,7 +64,7 @@ public final class CallRunner implements CallHost {
     private final Path caller;
     private final Supplier<Boolean> devMode;
     private final CalledBots.Places places;
-    private final SideRunner.Libraries libraries;
+    private final Variants.Libraries libraries;
     private final RunRegistry registry;
 
     /**
@@ -71,7 +72,7 @@ public final class CallRunner implements CallHost {
      * each call), its libraries by {@code libraries}, and held in {@code registry}.
      */
     public CallRunner(Path caller, Supplier<Boolean> devMode, CalledBots.Places places,
-                      SideRunner.Libraries libraries, RunRegistry registry) {
+                      Variants.Libraries libraries, RunRegistry registry) {
         this.caller = caller.toAbsolutePath().normalize();
         this.devMode = devMode;
         this.places = places;
@@ -82,7 +83,7 @@ public final class CallRunner implements CallHost {
     /** The open bot's calls, as this PC finds and runs them. */
     public static CallRunner of(Path caller) {
         return new CallRunner(caller, () -> StudioProjectSettings.devModeIn(caller), CalledBots.Places.ofThisPc(),
-                SideRunner.Libraries.MAVEN, RunRegistry.ofThisPc());
+                Variants.Libraries.MAVEN, RunRegistry.ofThisPc());
     }
 
     @Override
@@ -156,9 +157,9 @@ public final class CallRunner implements CallHost {
         } catch (IOException e) {
             return new CallResult.Failed(e.getMessage());
         }
-        SideRunner.CallBuild build;
+        Variants.Variant build;
         try {
-            build = SideRunner.buildForCall(dir, libraries);
+            build = Variants.variant(Variants.base(dir, libraries), Map.of());
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";
@@ -180,7 +181,7 @@ public final class CallRunner implements CallHost {
      * {@code stopped} set by whoever stops it (its caller's end, a plugin's stop), which then ends it {@code Stopped}.
      * Its lines go to {@code trace}, its calls' lines too.
      */
-    CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held, String parent,
+    CallResult started(CalledBot bot, Path dir, Variants.Variant build, HeldRun held, String parent,
                        Consumer<CoreEvent> events, RunTelemetry.Listener trace, AtomicReference<Process> live,
                        AtomicBoolean stopped) {
         Path endWords = held.forgetsAtEnd(build.classes().resolveSibling("end-" + held.runId() + ".txt"));

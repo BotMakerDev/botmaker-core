@@ -84,13 +84,23 @@ public final class BotJvm {
         return runAgent(config, settings, Optional.of(HostFolders.root()), held);
     }
 
+    /** {@link #runAgent(ProjectConfig, StudioProjectSettings, Optional)} for a side run on {@code classes}, a base. */
+    public static List<String> sideAgent(ProjectConfig config, Path classes, Optional<HeldRun> held) {
+        return runAgent(config, null, classes, Optional.empty(), held);
+    }
+
     private static List<String> runAgent(ProjectConfig config, StudioProjectSettings settings,
                                          Optional<Path> hostValues, Optional<HeldRun> held) {
         if (config == null) return List.of();
+        return runAgent(config, settings, config.compiledOutputPath(), hostValues, held);
+    }
+
+    private static List<String> runAgent(ProjectConfig config, StudioProjectSettings settings, Path classes,
+                                         Optional<Path> hostValues, Optional<HeldRun> held) {
         try {
             // A held run's plan is its own: two side runs started together would each read the other's run id.
             Path plan = held.map(run -> run.forgetsAtEnd(runPlan(config, run.runId()))).orElseGet(() -> runPlan(config));
-            return agent(config, settings, config.compiledOutputPath(), plan, false, held.map(HeldRun::runId),
+            return agent(config, settings, classes, plan, false, held.map(HeldRun::runId),
                     held.map(HeldRun::registry), hostValues);
         } catch (IOException | RuntimeException e) {
             System.err.println("Runs this time without its log and call trace: " + e.getMessage());

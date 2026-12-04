@@ -14,6 +14,7 @@ import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.StoredStatus;
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.shared.ipc.IpcEnv;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryServer;
@@ -74,7 +75,7 @@ class CallRunnerTest {
                 }
                 """);
         RunRegistry registry = registry();
-        SideRunner.CallBuild build = SideRunner.buildForCall(caller, this::libraries);
+        Variants.Variant build = Variants.variant(Variants.base(caller, this::libraries), Map.of());
         HeldRun held = HeldRun.open(registry, "caller").orElseThrow();
         ProcessBuilder channel = new ProcessBuilder();
         TelemetryServer server = RunTelemetry.start(event -> { }, RunTelemetry.Listener.NONE, channel,

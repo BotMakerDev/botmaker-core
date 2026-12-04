@@ -4,6 +4,7 @@
 package com.botmaker.core.project.params;
 
 import com.botmaker.core.project.params.JavaParameterEdits;
+import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.project.params.ParameterRow;
 import com.botmaker.core.project.params.JavaParameterSource;
 import com.botmaker.core.project.params.JavaParameter;
@@ -133,8 +134,36 @@ public final class JavaParameters {
      */
     public static List<JavaParameter> scan(ProjectConfig config, ProjectState state, ValueGrammar grammar) {
         if (config == null) return List.of();
-        // TODO(params-variants phase 2): the rows show the chosen variant's values.
-        return over(BotSources.index(config, state), grammar);
+        List<JavaParameter> declared = over(BotSources.index(config, state), grammar);
+        // A group's parameter shows the user's value on this PC, else its declaration's body (2026-12-04).
+        if (declared.stream().noneMatch(JavaParameter::group)) return declared;
+        return ThisPcValues.of(config, state).map(mine -> mine.overlay(config, declared)).orElse(declared);
+    }
+
+    /** The values on this PC that no parameter takes any more, kept until each is matched or discarded. */
+    public static List<BotValues.Orphan> orphans(ProjectConfig config, ProjectState state) {
+        return ThisPcValues.of(config, state).map(mine -> mine.values().orphans()).orElse(List.of());
+    }
+
+    /**
+     * Gives {@code orphan}'s value to {@code parameter} and drops the orphan; empty when done, else why not. The value
+     * is the orphan's as kept, whatever the parameter's type reads it as: a value that no longer compiles refuses
+     * the run that would take it.
+     */
+    public static Optional<String> matchOrphan(ProjectConfig config, ProjectState state, BotValues.Orphan orphan,
+                                               JavaParameter parameter) {
+        Optional<ThisPcValues> mine = ThisPcValues.of(config, state);
+        if (mine.isEmpty()) return Optional.of("The bot's pom names no coordinate, so it keeps no values on this PC.");
+        Optional<ParamDeclaration> to = mine.get().declaration(config, parameter);
+        if (to.isEmpty()) return Optional.of(parameter.name() + " has no id to take a value by.");
+        return mine.get().values().match(orphan, to.get(), "Matched " + orphan.method() + " to " + parameter.name());
+    }
+
+    /** Deletes {@code orphan} from this PC's values; empty when done, else why not. */
+    public static Optional<String> discardOrphan(ProjectConfig config, ProjectState state, BotValues.Orphan orphan) {
+        return ThisPcValues.of(config, state)
+                .map(mine -> mine.values().discard(orphan, "Discarded " + orphan.method()))
+                .orElse(Optional.of("The bot's pom names no coordinate, so it keeps no values on this PC."));
     }
 
     /**
@@ -242,7 +271,8 @@ public final class JavaParameters {
     public static Optional<ParameterRow> setValue(ProjectConfig config, ProjectState state,
                                                   JavaParameter parameter, JavaValue value, ValueGrammar grammar) {
         if (parameter == null || !parameter.editable()) return Optional.empty();
-        writeValue(config, state, parameter, value);
+        // Not written (a bot keeping no values on this PC, a parameter with no id): empty, never the old row as if stored.
+        if (!writeValue(config, state, parameter, value)) return Optional.empty();
         return reread(config, state, parameter.className(), parameter.name(), grammar);
     }
 
@@ -799,10 +829,12 @@ public final class JavaParameters {
     /** Replaces a parameter's value with {@code initializer}'s tree. */
     private static boolean writeValue(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                       JavaValue initializer) {
-        // TODO(params-variants phase 2): a group's value goes to the chosen variant, never the declaration's body.
         if (parameter.group()) {
-            return rewrite(config, state, parameter.file(), source -> JavaParameterEdits.setReturned(
-                    source, parameter.className(), parameter.name(), initializer));
+            // A group's value is the user's on this PC, never the declaration's body: that is the author's default.
+            Optional<ThisPcValues> mine = ThisPcValues.of(config, state);
+            Optional<ParamDeclaration> declared = mine.flatMap(values -> values.declaration(config, parameter));
+            return declared.isPresent() && mine.get().values()
+                    .write(declared.get(), initializer, "Set " + parameter.name()).isEmpty();
         }
         return rewrite(config, state, parameter.file(), source -> JavaParameterEdits.setValue(
                 source, parameter.className(), parameter.name(), initializer));
@@ -865,16 +897,30 @@ public final class JavaParameters {
     }
 
     /**
-     * Makes {@code parameter}'s value on this computer its starting value: the declaration's body. Answers whether it
-     * changed.
+     * Makes {@code parameter}'s value on this computer its starting value: the declaration's body, after which this
+     * PC's value is dropped, so the parameter follows its default again. Answers whether the declaration changed.
      */
     public static boolean makeStarting(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         if (config == null || parameter == null || !parameter.group()) return false;
-        // The default is the declaration's body: the value shown goes there.
         Optional<JavaValue> shown = parameter.row().value();
-        return shown.isPresent() && rewrite(config, state, parameter.file(),
-                source -> ParamValues.withReturned(JavaLevel.LATEST, source, parameter.className(),
-                        parameter.name(), shown.get()).orElse(source));
+        if (shown.isEmpty()) return false;
+        boolean[] holds = {false};
+        boolean changed = rewrite(config, state, parameter.file(), source -> {
+            Optional<String> written = ParamValues.withReturned(JavaLevel.LATEST, source, parameter.className(),
+                    parameter.name(), shown.get());
+            holds[0] = written.isPresent();
+            return written.orElse(source);
+        });
+        // Dropped even when the default already read so: the default is what the parameter follows from now on. Kept
+        // when the body could not take the value, so nothing the user set is lost.
+        if (holds[0]) dropMine(config, state, parameter, "Made " + parameter.name() + " the starting value");
+        return changed;
+    }
+
+    /** Drops this PC's value of {@code parameter}, one commit; nothing when it has none. */
+    private static void dropMine(ProjectConfig config, ProjectState state, JavaParameter parameter, String label) {
+        ThisPcValues.of(config, state).ifPresent(mine -> mine.declaration(config, parameter)
+                .ifPresent(declared -> mine.values().forget(declared.key(), label)));
     }
 
     /**
@@ -889,7 +935,7 @@ public final class JavaParameters {
     public static Optional<ParameterRow> forget(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                                 ValueGrammar grammar) {
         if (config == null || parameter == null || !parameter.group()) return Optional.empty();
-        // TODO(params-variants phase 2): drops the variant's value of it.
+        dropMine(config, state, parameter, "Reset " + parameter.name());
         return reread(config, state, parameter.className(), parameter.name(), grammar);
     }
 

@@ -15,6 +15,7 @@ import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.util.ClassPathManager;
 import com.botmaker.java.index.BotIndex;
@@ -31,8 +32,8 @@ import java.util.Map;
 /**
  * Runs of a bot that is not open (plan {@code 2026-11-29-run-page-and-open-bots.md} phase 3): Home's run page and
  * {@code run_bot} naming such a bot start them without opening it. Each is built as a called bot is
- * ({@link SideRunner#buildForCall}, so {@code target/classes} and {@code params/} stay as they are), runs on its
- * runner's values (its {@code params/}, the agent rewriting each), and is dealt by the bot's own pools as several runs
+ * ({@link Variants#base}, so {@code target/classes} and {@code params/} stay as they are), runs on its declared
+ * values, and is dealt by the bot's own pools as several runs
  * of an open bot are. A plugin's pools are not dealt: its plugins are not loaded for a bot that is not open.
  *
  * <p>Each run lives in its own process, held in the run registry as a run of the bot's folder, its output in its
@@ -40,18 +41,18 @@ import java.util.Map;
  */
 public final class HomeRuns {
 
-    private final SideRunner.Libraries libraries;
+    private final Variants.Libraries libraries;
     private final RunRegistry registry;
 
     /** Runs whose libraries {@code libraries} resolves, held in {@code registry}. */
-    public HomeRuns(SideRunner.Libraries libraries, RunRegistry registry) {
+    public HomeRuns(Variants.Libraries libraries, RunRegistry registry) {
         this.libraries = libraries;
         this.registry = registry;
     }
 
     /** Runs as this PC builds and holds them. */
     public static HomeRuns ofThisPc() {
-        return new HomeRuns(SideRunner.Libraries.MAVEN, RunRegistry.ofThisPc());
+        return new HomeRuns(Variants.Libraries.MAVEN, RunRegistry.ofThisPc());
     }
 
     /** Where the runs are held. */
@@ -69,9 +70,9 @@ public final class HomeRuns {
     public CoreEvent.RunsStarted start(Path bot, SeveralAsk ask, String token) throws PooledRuns.Refused {
         Path dir = bot.toAbsolutePath().normalize();
         String name = dir.getFileName().toString();
-        SideRunner.CallBuild build;
+        Variants.Variant build;
         try {
-            build = SideRunner.buildForCall(dir, libraries);
+            build = Variants.variant(Variants.base(dir, libraries), Map.of());
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";
@@ -94,7 +95,7 @@ public final class HomeRuns {
                             }
                         }));
         try {
-            outcome = outcome.claiming(ClaimCalls.in(build.classes()));
+            outcome = outcome.claiming(ClaimCalls.in(build.base().classes()));
         } catch (RuntimeException e) {
             // Only words: each run's claims are checked as it makes them.
         }
@@ -117,11 +118,10 @@ public final class HomeRuns {
     }
 
     /**
-     * The bot's own pools, read from its sources as the runner has them: its {@code params/}, or, never opened, its
-     * starting copies.
+     * The bot's own pools, read from its sources: its {@code params/}.
      */
-    private static PoolSources.Read pools(SideRunner.CallBuild build, JavaLevel level) {
-        ProjectConfig config = build.config();
+    private static PoolSources.Read pools(Variants.Variant build, JavaLevel level) {
+        ProjectConfig config = build.base().config();
         Map<Path, String> sources = new LinkedHashMap<>();
         List<String> files = new ArrayList<>(ClassPathManager.findJavaFiles(config.sourceRoot()));
         for (String file : files) {

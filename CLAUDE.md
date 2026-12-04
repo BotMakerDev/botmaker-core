@@ -204,6 +204,10 @@ per user.
   (`RunValues`, `ParamAdvice`, `RunPlan.Pooled`, stored values and facts) is deleted; a run's values are compiled into
   it as a variant. Until phases 3–5 land, pools deal claims only, a call's sets and kept facts reach no run.
   `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`, the owner of the bot's `ParamKey`s.
+- The user's values live in `run.values.BotValues`, the Parameters window reads and writes them through
+  `project.params.ThisPcValues`; a group method's body in the bot is the author's default only. A bot that is not
+  open runs on `run.variant.Variants` (a base per source hash, a variant of changed groups over it, below
+  `target/botmaker-variants/`), never `target/classes`.
 
 ## Rules
 

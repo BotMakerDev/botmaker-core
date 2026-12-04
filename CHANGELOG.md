@@ -29,7 +29,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`src/orphans/no_key|shape/`), which `match` gives to another parameter and `discard` drops. On open and on each
   plugin reload (`BotValuesFit`) the values are refitted. An older bot's `.botmaker/values.lines` is not read (no
   compatibility with the older storage, the user's call). `plugin.ValueProject` is the pom, git and commit half that `HostProject` and `BotValues` share;
-  `HostFolderHistory` serves both. Nothing reads the values yet: the Parameters window and runs follow in phases 2–3.
+  `HostFolderHistory` serves both.
+- The Parameters window edits the values on this PC (phase 2): `JavaParameters.scan` shows a group's parameter with
+  the user's value (`ThisPcValues`), an edit and *Forget* go to `BotValues`, never into the declaration's body (the
+  author's default), and *Make this the starting value* writes the body, then drops the value on this PC.
+  `JavaParameters.orphans`, `matchOrphan` and `discardOrphan` serve the window's orphans. `JavaParameterEdits.setReturned`
+  is gone. Until phase 3 no run reads the values on this PC: every run takes the declared defaults.
+- Base and variant builds (phase 2): `run.variant.Variants` compiles a bot whole once per source hash (`base-<hash>`)
+  and the parameter groups some values change over it (`var-<hash>`, in-process `javax.tools`), both below
+  `target/botmaker-variants/`, kept from pruning while a run `use`s them; `VariantSource.merge` writes each changed
+  group's Java from its declaration and the layers of values, the last winning, refusing a key no parameter has.
+  `SideRunner.buildForCall` and `CallBuild` are gone: a call, a run of a bot that is not open and a side run start on
+  a `Variants.Variant` or `Base` (a side run no longer compiles into `target/classes`).
 - Removed, before release, the per-run value path (`ParamAdvice`, `ParamServe`, `PooledMethods`, `PooledValues`,
   `WrittenValues`, `RunPlan.Pooled`, `StoredValues`, `StoredParameters`, `ValueLayers`, `FactStore`, `FactKeeper`,
   `FactWriter`, `RunRow`, `CallValues`, `DealtValues`, `ParamsMigration`): until the variants plan's phases 3–5, a

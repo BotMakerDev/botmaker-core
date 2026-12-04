@@ -10,6 +10,7 @@ import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.project.params.ParamIds;
 import com.botmaker.core.project.vcs.VersionOrigin;
+import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.grammar.SourceParser;
@@ -148,6 +149,15 @@ public final class BotValues {
         }
     }
 
+    /** The Java of every value the user gave, by key, read once: what a window or a variant lays over the defaults. */
+    public Map<ParamKey, String> bodies() {
+        synchronized (lock) {
+            Map<ParamKey, String> out = new LinkedHashMap<>();
+            for (Entry entry : load().live()) out.putIfAbsent(entry.key(), entry.java());
+            return out;
+        }
+    }
+
     /** Every edit no parameter takes, by the reason of the last refit. */
     public List<Orphan> orphans() {
         synchronized (lock) {
@@ -167,6 +177,18 @@ public final class BotValues {
         return change(label, model -> {
             model.live().removeIf(entry -> entry.key().equals(parameter.key()));
             model.live().add(Entry.of(parameter, value));
+            model.owners().put(parameter.marker(), parameter.key().owner());
+        });
+    }
+
+    /**
+     * {@link #write(ParamDeclaration, String, String)} with a value the grammar built: its tree, and the classes it
+     * names by simple name imported beside the declaration's own imports.
+     */
+    public Optional<String> write(ParamDeclaration parameter, JavaValue value, String label) {
+        return change(label, model -> {
+            model.live().removeIf(entry -> entry.key().equals(parameter.key()));
+            model.live().add(Entry.of(parameter, value.node()).importing(value.imports()));
             model.owners().put(parameter.marker(), parameter.key().owner());
         });
     }
@@ -288,6 +310,19 @@ public final class BotValues {
             body.statements().add(returned);
             method.setBody(body);
             return new Entry(parameter.key(), parameter.group(), method, parameter.unit().imports(), Reason.NO_KEY);
+        }
+
+        /** The same, importing each of {@code canonicalNames} too. */
+        Entry importing(List<String> canonicalNames) {
+            if (canonicalNames.isEmpty()) return this;
+            AST ast = method.getAST();
+            List<ImportDeclaration> all = new ArrayList<>(imports);
+            for (String name : canonicalNames) {
+                ImportDeclaration added = ast.newImportDeclaration();
+                added.setName(ast.newName(name));
+                all.add(added);
+            }
+            return new Entry(key, group, method, all, reason);
         }
 
         Entry asOrphan(Reason why) {
