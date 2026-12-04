@@ -42,11 +42,11 @@ final class GitFolder {
             ProjectMode.MARKER, "/" + ProjectConfig.STUDIO_DIR + "/", BMK);
 
     /**
-     * What {@link #excludeStudioState} keeps out of every version: Studio's state, an old Studio's leftover, and
-     * this computer's values of the bot's schemas ({@link ProjectVcs#VALUES}).
+     * What {@link #excludeStudioState} keeps out of every version: Studio's state and an old Studio's leftover. A
+     * parameter's declaration is committed (2026-12-04); its values are in {@code .botmaker/}, which is Studio's state.
      */
     private static final List<String> EXCLUDED = List.of("/" + ProjectConfig.STUDIO_DIR + "/",
-            "/src/main/resources/botmaker-project.properties", BMK, ProjectVcs.VALUES);
+            "/src/main/resources/botmaker-project.properties", BMK);
 
     private final Path projectDir;
     private final PersonIdent author;

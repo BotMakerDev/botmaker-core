@@ -58,13 +58,6 @@ public final class ProjectVcs {
     public static final String NAMES = "refs/notes/botmaker-names";
 
     /**
-     * Every {@code params} package of the bot's sources (2026-11-04): this computer's parameters, whole, which never
-     * reach a version, a push or a publish; their starting copy, {@code starting-params/}, does. A restore keeps
-     * them: a hard reset leaves an excluded file alone. A file already tracked there stays tracked.
-     */
-    public static final String VALUES = "/src/main/java/**/params/";
-
-    /**
      * The working tree's changes relative to {@code HEAD}, bucketed by kind, as POSIX-style relative paths.
      * {@code added}/{@code modified}/{@code removed} are tracked changes staged or unstaged; {@code untracked}
      * is new files git isn't yet following. Empty sets when the tree is clean (or the project isn't a repo).

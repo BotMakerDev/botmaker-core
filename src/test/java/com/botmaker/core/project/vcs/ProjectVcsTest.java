@@ -240,28 +240,24 @@ class ProjectVcsTest {
     }
 
     /**
-     * This computer's parameters (2026-11-04) are in no version, and a restore leaves them as they are: they hold the
-     * runner's choices, which must never reach the bot's remote. Their starting copy is versioned.
+     * A parameter's declaration (2026-12-04) is the bot's own Java and is versioned; the runner's values are data in
+     * {@code .botmaker/values.lines}, in no version.
      */
     @Test
-    void paramsAreNeverVersioned(@TempDir Path dir) throws IOException {
+    void declarationsAreVersionedAndValuesAreNot(@TempDir Path dir) throws IOException {
         ProjectVcs vcs = new ProjectVcs(dir);
         Path bot = Files.createDirectories(dir.resolve("src/main/java/com/refbot"));
         Files.writeString(bot.resolve("Bot.java"), "v1");
         vcs.init();
-        String firstSha = vcs.history().get(0).sha();
         Path params = Files.createDirectories(bot.resolve("params/bot")).resolve("RunChoices.java");
-        Files.writeString(params, "private");
-        Path starting = Files.createDirectories(dir.resolve("starting-params/bot")).resolve("RunChoices.java");
-        Files.writeString(starting, "shipped");
+        Files.writeString(params, "declared");
+        Path values = Files.createDirectories(dir.resolve(".botmaker")).resolve("values.lines");
+        Files.writeString(values, "private");
         Files.writeString(bot.resolve("Bot.java"), "v2");
         vcs.checkpoint(VersionOrigin.SAVE, "v2");
-        assertEquals(1, vcs.filesAtHead(path -> path.startsWith("starting-params/")).size(), "the starting copy is");
 
-        vcs.restoreTo(firstSha);
-
-        assertEquals("private", Files.readString(params));
-        assertTrue(vcs.filesAtHead(path -> path.contains("/params/")).isEmpty(), "no version holds it");
+        assertEquals(1, vcs.filesAtHead(path -> path.contains("/params/")).size(), "the declaration is");
+        assertTrue(vcs.filesAtHead(path -> path.startsWith(".botmaker/")).isEmpty(), "the values are not");
     }
 
     /**
