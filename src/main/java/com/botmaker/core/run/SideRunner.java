@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run;
 
+import com.botmaker.bot.params.RunValues;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.run.agent.RunEnd;
 import com.botmaker.core.run.agent.RunPlan;
@@ -242,10 +243,16 @@ public final class SideRunner implements SideRuns {
      */
     public static Process startCall(CallBuild build, HeldRun held, List<RunPlan.Pooled> pooled, Path endWords,
                                     Map<String, String> environment) throws IOException {
+        return startCall(build, held, pooled, RunValues.none(), endWords, environment);
+    }
+
+    /** {@link #startCall(CallBuild, HeldRun, List, Path, Map)} whose parameters answer from {@code values} too. */
+    public static Process startCall(CallBuild build, HeldRun held, List<RunPlan.Pooled> pooled, RunValues values,
+                                    Path endWords, Map<String, String> environment) throws IOException {
         ProjectConfig config = build.config();
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(Map.of(RunEnd.PROPERTY, endWords.toString())));
-        command.addAll(BotJvm.callAgent(config, build.classes(), held, pooled));
+        command.addAll(BotJvm.callAgent(config, build.classes(), held, pooled, values));
         command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(build.classpath())),
                 config.entryClassName()));
         ProcessBuilder builder = new ProcessBuilder(command).directory(config.projectPath().toFile())

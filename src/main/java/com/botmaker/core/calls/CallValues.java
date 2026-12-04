@@ -4,6 +4,8 @@
 package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.bot.params.ParamKey;
+import com.botmaker.bot.params.RunValues;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.run.SideRunner.CallBuild;
 import com.botmaker.core.run.agent.RunPlan;
@@ -99,23 +101,27 @@ final class CallValues {
                         value, "", List.of()));
             }
         }
-        for (CallAsk.Value set : ask.sets()) setOne(bot, build, set, out);
         return out;
     }
 
     /**
-     * One value the call {@code set} for a parameter of the called bot, which wins over any other value for it. No
-     * such parameter in the build is a {@link Refusal}; whether the value is one of its type the called run's own
-     * grammar says, which stops the run when it is not, never leaving the starting value.
+     * What the call {@code ask} sets of the called bot, as the last layer of the called run's values (spec
+     * {@code 2026-12-04-per-run-values-design.md}): wins over any other layer. A parameter the build lacks, or a set to
+     * nothing, is a {@link Refusal} naming the key; whether a value reads as its type the called run's own grammar
+     * says, which stops that run naming the key, never leaving the default.
      */
-    private static void setOne(CalledBot bot, CallBuild build, CallAsk.Value set, List<RunPlan.Pooled> out)
-            throws Refusal {
-        String key = set.group() + "#" + set.method();
-        String descriptor = descriptor(build.classes(), set.group(), set.method()).orElseThrow(
-                () -> new Refusal(bot.artifactId() + " has no parameter " + key));
-        if (set.java().isEmpty()) throw new Refusal(key + " is set to nothing");
-        out.removeIf(pooled -> pooled.owner().equals(set.group()) && pooled.method().equals(set.method()));
-        out.add(new RunPlan.Pooled(set.group(), set.method(), descriptor, set.java(), "", List.of(), true));
+    static RunValues sets(CalledBot bot, CallBuild build, CallAsk ask) throws Refusal {
+        Map<ParamKey, RunValues.Entry> out = new LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        for (CallAsk.Value set : ask.sets()) {
+            String key = set.group() + "#" + set.method();
+            if (descriptor(build.classes(), set.group(), set.method()).isEmpty()) {
+                throw new Refusal(bot.artifactId() + " has no parameter " + key);
+            }
+            if (set.java().isEmpty()) throw new Refusal(key + " is set to nothing");
+            out.put(new ParamKey(set.group(), set.method()), new RunValues.Entry(set.java(), now));
+        }
+        return out.isEmpty() ? RunValues.none() : RunValues.of(Map.of(RunValues.BOT, out));
     }
 
     /** A value's Java as {@code Canonical} writes it; empty for what is not data (a literal, a constant, a factory). */

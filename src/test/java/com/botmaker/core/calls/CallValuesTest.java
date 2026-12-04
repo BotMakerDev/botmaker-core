@@ -4,6 +4,8 @@
 package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.bot.params.ParamKey;
+import com.botmaker.bot.params.RunValues;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.managed.TestValue;
 import com.botmaker.core.run.SideRunner.CallBuild;
@@ -86,17 +88,30 @@ class CallValuesTest {
         CallAsk ask = setting(CallAsk.Value.of(CALLED + "#other", "\"given\""),
                 CallAsk.Value.of(CALLED + "#account", "\"wins\""));
 
-        List<RunPlan.Pooled> values = pooled(ask, CallValues.CallerRun.NONE);
-        assertEquals(Optional.of("\"given\""), value(values, CALLED, "other"));
-        assertEquals(Optional.of("\"wins\""), value(values, CALLED, "account"));
-        assertTrue(values.stream().allMatch(RunPlan.Pooled::written), "the called run's grammar reads a set");
+        RunValues values = CallValues.sets(B, build, ask);
+        assertEquals(new RunValues.Entry("\"given\"", 0).java(),
+                values.get(RunValues.BOT, new ParamKey(CALLED, "other")).orElseThrow().java());
+        assertEquals("\"wins\"", values.get(RunValues.BOT, new ParamKey(CALLED, "account")).orElseThrow().java());
+        assertEquals(List.of(), pooled(ask, CallValues.CallerRun.NONE), "a set is a value of the map, not a rewrite");
+    }
+
+    @Test
+    void aCallThatSetsNothingBindsNothing() throws IOException {
+        assertEquals(RunValues.none(), CallValues.sets(B, build, ask()));
     }
 
     @Test
     void aSetOfAParameterTheBotLacksIsRefused() {
-        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class, () -> pooled(
-                setting(CallAsk.Value.of(CALLED + "#nothing", "\"x\"")), CallValues.CallerRun.NONE));
+        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class,
+                () -> CallValues.sets(B, build, setting(CallAsk.Value.of(CALLED + "#nothing", "\"x\""))));
         assertTrue(refused.getMessage().contains("has no parameter " + CALLED + "#nothing"), refused.getMessage());
+    }
+
+    @Test
+    void aSetToNothingIsRefusedNamingTheKey() {
+        CallValues.Refusal refused = assertThrows(CallValues.Refusal.class,
+                () -> CallValues.sets(B, build, setting(CallAsk.Value.of(CALLED + "#other", ""))));
+        assertTrue(refused.getMessage().contains(CALLED + "#other"), refused.getMessage());
     }
 
     @Test

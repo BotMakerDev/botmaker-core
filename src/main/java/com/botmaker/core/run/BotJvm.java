@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run;
 
+import com.botmaker.bot.params.RunValues;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.ProjectConfig;
@@ -13,6 +14,7 @@ import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.agent.TracePlan;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -121,7 +123,7 @@ public final class BotJvm {
                                   Path registry) throws IOException {
         Path plan = runPlan(config, runId);
         List<String> argument = agent(config, null, classes, plan, pooled, true, Optional.of(runId),
-                Optional.of(registry), Optional.of(HostFolders.root()));
+                Optional.of(registry), Optional.of(HostFolders.root()), Optional.empty());
         return new Agent(argument, plan);
     }
 
@@ -141,26 +143,43 @@ public final class BotJvm {
      */
     public static List<String> callAgent(ProjectConfig config, Path classes, HeldRun held, List<RunPlan.Pooled> pooled)
             throws IOException {
+        return callAgent(config, classes, held, pooled, RunValues.none());
+    }
+
+    /**
+     * {@link #callAgent(ProjectConfig, Path, HeldRun, List)} with the run's {@code values}, which the agent serves its
+     * parameters from (spec {@code 2026-12-04-per-run-values-design.md}); a file of the run, gone with it.
+     */
+    public static List<String> callAgent(ProjectConfig config, Path classes, HeldRun held, List<RunPlan.Pooled> pooled,
+                                         RunValues values) throws IOException {
         Path plan = held.forgetsAtEnd(runPlan(config, held.runId()));
+        Optional<Path> file = Optional.empty();
+        if (!values.sliceNames().isEmpty()) {
+            Path target = held.forgetsAtEnd(plan.resolveSibling("botmaker-values-" + held.runId() + ".lines"));
+            Files.writeString(target, values.format());
+            file = Optional.of(target);
+        }
         return agent(config, null, classes, plan, pooled, false, Optional.of(held.runId()),
-                Optional.of(held.registry()), Optional.empty());
+                Optional.of(held.registry()), Optional.empty(), file);
     }
 
     private static List<String> agent(ProjectConfig config, StudioProjectSettings settings, Path plan,
                                       List<RunPlan.Pooled> pooled, boolean several, Optional<String> runId,
                                       Optional<Path> registry, Optional<Path> hostValues) throws IOException {
-        return agent(config, settings, config.compiledOutputPath(), plan, pooled, several, runId, registry, hostValues);
+        return agent(config, settings, config.compiledOutputPath(), plan, pooled, several, runId, registry, hostValues,
+                Optional.empty());
     }
 
     private static List<String> agent(ProjectConfig config, StudioProjectSettings settings, Path classes, Path plan,
                                       List<RunPlan.Pooled> pooled, boolean several, Optional<String> runId,
-                                      Optional<Path> registry, Optional<Path> hostValues) throws IOException {
+                                      Optional<Path> registry, Optional<Path> hostValues, Optional<Path> values)
+            throws IOException {
         List<String> offered = PluginHost.menuFacades().stream().map(f -> f.type().getName()).toList();
         RunAgentJar.Jars jars = RunAgentJar.jars();
         TracePlan trace = new TracePlan(Set.of(classes), Set.copyOf(offered),
                 settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()));
         new RunPlan(trace, Optional.of(config.projectPath().resolve(RunLog.FOLDER)), jars.inner(), pooled, runId,
-                registry, hostValues, several).write(plan);
+                registry, hostValues, several, values).write(plan);
         return List.of("-javaagent:" + jars.agent() + "=" + plan);
     }
 
