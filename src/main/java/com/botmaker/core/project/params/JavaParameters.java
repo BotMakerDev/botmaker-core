@@ -409,6 +409,8 @@ public final class JavaParameters {
             if (!rewrite(config, state, group.get(), adding.apply(value != null ? value : blank.get()))) {
                 return Optional.empty();
             }
+            // Its id (2026-12-04): a constant of the bot's marker, the marker written with the bot's first parameter.
+            BotMarks.mark(config, state, group.get(), className, name);
             return reread(config, state, className, name, grammar);
         }
         if (!classes(config, state).contains(className)) {
@@ -852,25 +854,16 @@ public final class JavaParameters {
     }
 
     /**
-     * Renames a group's parameter (2026-11-04): the method and every use of it by binding ({@link Refactor#rename}),
-     * then the same name in the starting copy, which no binding reaches, and in both copies the rename rule that moves
-     * this computer's value on every other copy of the bot when it next fits ({@link JavaParameterEdits#renamedInGroup}).
+     * Renames a group's parameter: the method and every use of it by binding ({@link Refactor#rename}). Its id is its
+     * mark's constant, which the rename keeps (2026-12-04), so no rule is written.
      *
      * @return why nothing was renamed, or empty when it was
      */
     private static Optional<String> renameInGroup(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                                   String newName) {
-        String group = parameter.className();
-        String oldName = parameter.name();
         Path file = parameter.file().toAbsolutePath().normalize();
-        Optional<String> refused = renameAt(config, state, parameter, newName,
-                units -> JavaParameterEdits.parameterStart(units.get(file), group, oldName));
-        if (refused.isPresent()) return refused;
-        UnaryOperator<String> ruled = source -> JavaParameterEdits.renamedInGroup(source, group, oldName, newName);
-        if (!rewrite(config, state, parameter.file(), ruled)) {
-            return Optional.of("The rename rule for " + oldName + " could not be written, so nothing was renamed.");
-        }
-        return Optional.empty();
+        return renameAt(config, state, parameter, newName,
+                units -> JavaParameterEdits.parameterStart(units.get(file), parameter.className(), parameter.name()));
     }
 
     /**
@@ -974,8 +967,12 @@ public final class JavaParameters {
             return declared.equals(source) ? source : JavaParameterEdits.withMarks(declared, group, name,
                     write.marks(), write.groupMarks(), classes).orElse(source);
         };
-        return rewrite(config, state, file.get(), added) ? Optional.empty()
-                : Optional.of(name + " could not be written in " + group + ".");
+        if (!rewrite(config, state, file.get(), added)) {
+            return Optional.of(name + " could not be written in " + group + ".");
+        }
+        // A plugin's own mark is its id; one the plugin left unmarked is the bot's, given a constant of its marker.
+        BotMarks.mark(config, state, file.get(), group, name);
+        return Optional.empty();
     }
 
     /** {@link #forget} for a plugin, by name: answers the sentence to show when nothing was set back. */

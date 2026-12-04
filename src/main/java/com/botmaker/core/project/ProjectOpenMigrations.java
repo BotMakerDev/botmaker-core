@@ -5,6 +5,7 @@ package com.botmaker.core.project;
 
 import com.botmaker.core.plugin.PluginOwners;
 import com.botmaker.core.project.migration.ProjectSchema;
+import com.botmaker.core.project.params.BotMarks;
 
 
 import java.nio.file.Path;
@@ -57,6 +58,10 @@ public final class ProjectOpenMigrations {
 
         // 1c. Called bots' inputs (2026-12-03): what the copies of their parameters and calls/Links.java left goes.
         report.addAll(CalledCopies.clean(config));
+
+        // 1d. Parameter ids (2026-12-04): each of the bot's own parameters an older bot left unmarked gets a constant
+        //     of the bot's marker, the marker written when it has none. Idempotent.
+        report.addAll(BotMarks.markUnmarked(config, state));
 
         // 2. Restore what was deleted outside the Studio.
         //

@@ -4,8 +4,8 @@
 package com.botmaker.core.migrate;
 
 import com.botmaker.plugin.api.meta.Migrate;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.edit.refactor.ReviewMarks;
+import com.botmaker.core.project.params.BotMarker;
 import com.botmaker.core.project.params.JavaParameterSource;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.index.BotIndex;
@@ -97,9 +97,9 @@ final class Rules {
                     @Override
                     public boolean visit(MethodDeclaration method) {
                         Annotation mark = BotAnnotation.MIGRATE.on(method);
-                        // A parameter's rename rule is the fitter's (2026-11-04): it names the bot's own group, not
-                        // an old API, so it is no upgrade's rule and never listed as one that matches nothing.
-                        if (mark != null && ParamsFitter.renameTarget(method).isEmpty()) {
+                        // A parameter id's rename rule (2026-12-04) moves this computer's values, not an old API's
+                        // uses, so it is no upgrade's rule and never listed as one that matches nothing.
+                        if (mark != null && !BotMarker.isIdRule(method)) {
                             out.add(read(file, source, method, mark, plugin));
                         }
                         return false;

@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Parameter ids (2026-12-04, plan `2026-12-04-params-variants.md` phase 0): `ParamIds` reads each parameter's
   `ParamKey` off its one mark and refuses an unmarked parameter, two marks, two parameters of one id and a bot whose
   coordinate is a plugin's. `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`.
+- Parameter ids written (phase 0b): the bot's first parameter writes its marker, `params/bot/<Entry>Param.java`
+  (`<Entry>BotParam` when that name is taken), and each new parameter of the bot's own, or one a plugin adds unmarked,
+  gets a constant of it (`BotMarker`, `BotMarks`). A method rename keeps the id and writes no rule
+  (`JavaParameterEdits.renamedInGroup` is gone); `BotMarks.renameId` renames a constant, moves its marks and writes a
+  `@Migrate(kind = FIELD)` rule in the marker's `Id`, which upgrade rules skip. On open, `BotMarks.markUnmarked`
+  marks every unmarked parameter of the bot's own groups, in one write; once the plugins are bound, the open says
+  what `ParamIds.check` refuses (or a pom with no coordinate, `NO_COORDINATE`), and the core's run check refuses a
+  run for it.
 - Removed, before release, the per-run value path (`ParamAdvice`, `ParamServe`, `PooledMethods`, `PooledValues`,
   `WrittenValues`, `RunPlan.Pooled`, `StoredValues`, `StoredParameters`, `ValueLayers`, `FactStore`, `FactKeeper`,
   `FactWriter`, `RunRow`, `CallValues`, `DealtValues`, `ParamsMigration`): until the variants plan's phases 3–5, a

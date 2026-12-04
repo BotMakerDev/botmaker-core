@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.project.params;
+
+import com.botmaker.core.project.BotIdentity;
+import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.ProjectFile;
+import com.botmaker.core.project.ProjectState;
+import com.botmaker.core.project.ProjectWrites;
+import com.botmaker.core.services.MavenService;
+import com.botmaker.java.grammar.BotAnnotation;
+import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.parse.BotParser;
+import com.botmaker.plugin.host.LoadedPlugin;
+import org.eclipse.jdt.core.dom.Annotation;
+import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.TypeDeclaration;
+
+import javax.lang.model.SourceVersion;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/**
+ * The bot's parameter ids on disk (spec {@code 2026-12-04-params-variants-design.md} §2): its marker in
+ * {@code params/bot/}, written with its first parameter, each new parameter of the bot's own marked with a constant of
+ * its own, the open-time pass that marks what an older bot left unmarked, and {@link ParamIds#check} over the bot's
+ * {@code params/}. {@link BotMarker} is the pure half.
+ */
+public final class BotMarks {
+
+    private BotMarks() {}
+
+    /** The bot's marker: its file, simple name and canonical name. */
+    public record Marker(Path file, String name, String canonical) {}
+
+    /** The marker the bot declares in {@code params/bot/}, if any. */
+    public static Optional<Marker> find(ProjectConfig config, ProjectState state) {
+        for (Path file : files(ownFolder(config))) {
+            Optional<String> source = source(state, file);
+            if (source.isEmpty()) continue;
+            Optional<String> name = BotMarker.declaredIn(BotParser.syntax(source.get()));
+            if (name.isPresent()) return Optional.of(marker(config, file, name.get()));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Marks the bot's own parameter {@code method} of {@code group} in {@code file} with a constant of its own, the
+     * marker written first when the bot has none. Answers whether it is marked now; one already marked is left alone.
+     */
+    public static boolean mark(ProjectConfig config, ProjectState state, Path file, String group, String method) {
+        Optional<String> source = source(state, file);
+        if (source.isEmpty()) return false;
+        MethodDeclaration declared = methodOf(BotParser.syntax(source.get()), group, method);
+        if (declared == null) return false;
+        if (ParamIds.carriesMark(declared)) return true;
+        Optional<Marker> marker = find(config, state).or(() -> create(config, state));
+        if (marker.isEmpty()) return false;
+        Optional<String> markerSource = source(state, marker.get().file());
+        if (markerSource.isEmpty()) return false;
+        String constant = BotMarker.constantFor(method, BotMarker.taken(markerSource.get(), marker.get().name()));
+        // The constant first: a mark naming one the marker lacks does not compile.
+        if (!JavaParameters.rewrite(config, state, marker.get().file(),
+                text -> BotMarker.withConstants(text, marker.get().name(), List.of(constant)))) {
+            return false;
+        }
+        return JavaParameters.rewrite(config, state, file,
+                text -> BotMarker.marked(text, group, method, marker.get().canonical(), constant));
+    }
+
+    /**
+     * Renames the id of the bot's own parameter {@code parameter} to {@code to}: the constant, each mark naming it, and
+     * the {@code @Migrate} rule that moves its values on this computer. Answers why nothing was renamed, or empty.
+     */
+    public static Optional<String> renameId(ProjectConfig config, ProjectState state, JavaParameter parameter,
+                                            String to) {
+        if (!SourceVersion.isIdentifier(to) || SourceVersion.isKeyword(to)) return Optional.of("“" + to + "” is not a name Java accepts.");
+        Optional<Marker> marker = find(config, state);
+        if (marker.isEmpty()) return Optional.of("The bot has no parameter marker.");
+        Optional<String> from = source(state, parameter.file())
+                .map(text -> methodOf(BotParser.syntax(text), parameter.className(), parameter.name()))
+                .flatMap(method -> constantOf(method, marker.get().name()));
+        if (from.isEmpty()) return Optional.of(parameter.qualified() + " carries no mark of the bot's.");
+        if (from.get().equals(to)) return Optional.empty();
+        Optional<String> markerSource = source(state, marker.get().file());
+        if (markerSource.isEmpty() || BotMarker.taken(markerSource.get(), marker.get().name()).contains(to)) {
+            return Optional.of("The bot already has a parameter id " + to + ", or a rule of that name.");
+        }
+        if (!JavaParameters.rewrite(config, state, marker.get().file(),
+                text -> BotMarker.renamedConstant(text, marker.get().name(), from.get(), to))) {
+            return Optional.of("The id " + from.get() + " could not be renamed in " + marker.get().name() + ".");
+        }
+        for (Path file : files(config.parametersPackageDir())) {
+            JavaParameters.rewrite(config, state, file,
+                    text -> BotMarker.remarked(text, marker.get().name(), from.get(), to));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The pass an open and an upgrade run: the rename rules an older bot's groups hold are removed (a renamed parameter
+     * keeps its id now), and every parameter of the bot's own groups that carries no mark is marked with a constant of
+     * its own, the marker written when the bot has none. Buffer and disk, as an edit. Idempotent: a second run changes
+     * nothing. Answers what it did, a line each, or nothing.
+     */
+    public static List<String> markUnmarked(ProjectConfig config, ProjectState state) {
+        List<String> said = new ArrayList<>();
+        int cleaned = 0;
+        Map<Path, List<String[]>> unmarked = new LinkedHashMap<>();
+        for (Path file : files(config.parametersPackageDir())) {
+            if (JavaParameterSource.pluginFolder(file).isPresent()) continue;
+            if (JavaParameters.rewrite(config, state, file, BotMarker::withoutGroupRules)) cleaned++;
+            Optional<String> source = source(state, file);
+            if (source.isEmpty()) continue;
+            for (Object each : BotParser.syntax(source.get()).types()) {
+                if (!(each instanceof TypeDeclaration type) || BotAnnotation.PARAM.on(type) == null) continue;
+                for (MethodDeclaration method : type.getMethods()) {
+                    if (ParamsFitter.isParameter(method) && !ParamIds.carriesMark(method)) {
+                        unmarked.computeIfAbsent(file, key -> new ArrayList<>()).add(new String[]{
+                                type.getName().getIdentifier(), method.getName().getIdentifier()});
+                    }
+                }
+            }
+        }
+        if (cleaned > 0) {
+            said.add("Removed the parameter rename rules of " + cleaned + " group" + (cleaned == 1 ? "" : "s")
+                    + ": a renamed parameter keeps its id.");
+        }
+        if (unmarked.isEmpty()) return List.copyOf(said);
+        Optional<Marker> marker = find(config, state).or(() -> create(config, state));
+        Optional<String> markerSource = marker.flatMap(m -> source(state, m.file()));
+        if (markerSource.isEmpty()) {
+            said.add("The bot's parameter marker could not be written, so its parameters have no id.");
+            return List.copyOf(said);
+        }
+        Set<String> taken = BotMarker.taken(markerSource.get(), marker.get().name());
+        List<String> added = new ArrayList<>();
+        Map<Path, List<String[]>> constants = new LinkedHashMap<>();
+        unmarked.forEach((file, parameters) -> {
+            for (String[] parameter : parameters) {
+                String constant = BotMarker.constantFor(parameter[1], taken);
+                taken.add(constant);
+                added.add(constant);
+                constants.computeIfAbsent(file, key -> new ArrayList<>())
+                        .add(new String[]{parameter[0], parameter[1], constant});
+            }
+        });
+        // The constants first: a mark naming one the marker lacks does not compile.
+        if (!JavaParameters.rewrite(config, state, marker.get().file(),
+                text -> BotMarker.withConstants(text, marker.get().name(), added))) {
+            said.add("The bot's parameter marker could not take their ids, so its parameters have none.");
+            return List.copyOf(said);
+        }
+        constants.forEach((file, marks) -> JavaParameters.rewrite(config, state, file, text -> {
+            for (String[] mark : marks) {
+                text = BotMarker.marked(text, mark[0], mark[1], marker.get().canonical(), mark[2]);
+            }
+            return text;
+        }));
+        said.add("Gave " + added.size() + " parameter" + (added.size() == 1 ? "" : "s") + " an id of "
+                + marker.get().name() + ".");
+        return List.copyOf(said);
+    }
+
+    /**
+     * What keeps the bot's parameters from running ({@link ParamIds#check}), read off {@code params/}, the plugins'
+     * marks known from {@code plugins}.
+     */
+    public static List<ParamIds.Refusal> check(ProjectConfig config, ProjectState state,
+                                               Collection<LoadedPlugin> plugins) {
+        List<CompilationUnit> units = new ArrayList<>();
+        for (Path file : files(config.parametersPackageDir())) {
+            source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
+        }
+        if (units.isEmpty()) return List.of();
+        Optional<BotIdentity> identity = MavenService.readIdentity(config.projectPath());
+        if (identity.isEmpty()) {
+            return List.of(new ParamIds.Refusal(ParamIds.Kind.NO_COORDINATE, "", "",
+                    "The bot's pom names no groupId:artifactId, which owns its parameters' ids."));
+        }
+        return ParamIds.check(units, ParamIds.Owners.of(identity.get().toString(), units, plugins));
+    }
+
+    /** What a run or an open says of {@code refusals}: the first, and how many more; empty when there is none. */
+    public static Optional<String> refusal(List<ParamIds.Refusal> refusals) {
+        if (refusals.isEmpty()) return Optional.empty();
+        int more = refusals.size() - 1;
+        return Optional.of("The bot's parameters cannot run: " + refusals.getFirst().words()
+                + (more == 0 ? "" : " (and " + more + " more)"));
+    }
+
+    private static Optional<String> constantOf(MethodDeclaration method, String marker) {
+        if (method == null) return Optional.empty();
+        for (Object modifier : method.modifiers()) {
+            if (modifier instanceof Annotation annotation && BotMarker.named(annotation, marker)) {
+                return ParamIds.constantOf(annotation);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<Marker> create(ProjectConfig config, ProjectState state) {
+        List<CompilationUnit> units = new ArrayList<>();
+        for (Path file : files(config.parametersPackageDir())) {
+            source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
+        }
+        Marker marker = newMarker(config, units);
+        String source = BotMarker.source(ownPackage(config), marker.name());
+        if (!ProjectWrites.create(config, marker.file(), source, "Create " + marker.name())) return Optional.empty();
+        if (state != null && state.getFile(marker.file()).isEmpty()) state.addFile(new ProjectFile(marker.file(), source));
+        return Optional.of(marker);
+    }
+
+    /** A marker not yet written, named clear of every type the bot's parameters name. */
+    private static Marker newMarker(ProjectConfig config, Collection<CompilationUnit> units) {
+        Set<String> taken = new LinkedHashSet<>();
+        units.forEach(unit -> taken.addAll(BotMarker.namesIn(unit)));
+        String entry = config.entryClassName();
+        String name = BotMarker.nameFor(entry.substring(entry.lastIndexOf('.') + 1), taken);
+        return marker(config, ownFolder(config).resolve(name + ".java"), name);
+    }
+
+    private static Marker marker(ProjectConfig config, Path file, String name) {
+        return new Marker(file.toAbsolutePath().normalize(), name, ownPackage(config) + "." + name);
+    }
+
+    private static String ownPackage(ProjectConfig config) {
+        return config.parametersPackage() + "." + JavaParameterSource.BOT;
+    }
+
+    private static Path ownFolder(ProjectConfig config) {
+        return config.parametersPackageDir().resolve(JavaParameterSource.BOT);
+    }
+
+    private static MethodDeclaration methodOf(CompilationUnit unit, String group, String method) {
+        for (Object each : unit.types()) {
+            if (!(each instanceof TypeDeclaration type) || !type.getName().getIdentifier().equals(group)) continue;
+            for (MethodDeclaration declared : type.getMethods()) {
+                if (declared.getName().getIdentifier().equals(method) && ParamsFitter.isParameter(declared)) {
+                    return declared;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The {@code .java} files under {@code dir}, sorted; none when it is not there. */
+    private static List<Path> files(Path dir) {
+        if (!Files.isDirectory(dir)) return List.of();
+        try (Stream<Path> walk = Files.walk(dir)) {
+            return walk.filter(file -> file.toString().endsWith(".java"))
+                    .map(file -> file.toAbsolutePath().normalize()).sorted().toList();
+        } catch (IOException unreadable) {
+            return List.of();
+        }
+    }
+
+    /** {@code file} as the editor holds it, else as the disk does. */
+    private static Optional<String> source(ProjectState state, Path file) {
+        if (state != null) {
+            Optional<ProjectFile> open = state.getFile(file);
+            if (open.isPresent()) return Optional.of(open.get().getContent());
+        }
+        try {
+            return Optional.of(Files.readString(file));
+        } catch (IOException unreadable) {
+            return Optional.empty();
+        }
+    }
+}

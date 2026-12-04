@@ -166,12 +166,9 @@ class JavaParametersTest {
         assertFalse(source.contains("changes"), "outside a run is the default, not written: " + source);
     }
 
-    /**
-     * A group's parameter renamed (2026-11-04): its uses by binding, both copies, and a rename rule in both, which moves
-     * the value of a copy still holding the old name when it next fits.
-     */
+    /** A group's parameter renamed: its uses by binding; its id, not a rule, keeps its values (2026-12-04). */
     @Test
-    void aRenamedParameterKeepsItsValueOnEveryCopy(@TempDir Path root) throws IOException {
+    void aRenamedParameterKeepsItsValue(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);
         writeGroup(config, "bot", "RunChoices", "    public int tries() { return 0; }\n");
         Path mine = groupOf(config, "bot", "RunChoices");
@@ -193,10 +190,7 @@ class JavaParametersTest {
         assertEquals("5", outcome.stored().orElseThrow().valueText(), outcome.toString());
         String source = Files.readString(mine).replaceAll("\\s+", " ");
         assertTrue(source.contains("public int attempts()") && !source.contains("public int tries()"), source);
-        assertTrue(source.contains("import com.botmaker.plugin.api.meta.Migrate;"), source);
-        assertTrue(source.contains("@Migrate(RunChoices.class) static int tries(@Migrate.Self RunChoices self)"),
-                source);
-        assertTrue(source.contains("return self.attempts();"), source);
+        assertFalse(source.contains("Migrate"), source);
         assertTrue(Files.readString(config.mainPackageDir().resolve("Use.java")).contains(".attempts()"));
     }
 

@@ -4,7 +4,6 @@
 package com.botmaker.core.project.params;
 
 import com.botmaker.java.parse.JavaLevel;
-import com.botmaker.plugin.api.meta.Migrate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.java.edit.ImportManager;
@@ -12,7 +11,6 @@ import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamValues;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.grammar.BotAnnotation;
@@ -32,7 +30,6 @@ import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
-import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.NormalAnnotation;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.StringLiteral;
@@ -114,7 +111,7 @@ public final class JavaParameterEdits {
         CompilationUnit unit = BotParser.syntax(source);
         AST ast = unit.getAST();
         TypeDeclaration type = typeDeclaration(unit, group);
-        // A rename rule may keep the name as a static method (renamedInGroup): that name is free for a parameter.
+        // A static method of that name (an older bot's rename rule) leaves the name free for a parameter.
         if (type == null || parameterOf(type, name) != null) return source;
         Set<String> imports = new LinkedHashSet<>(value.imports());
         org.eclipse.jdt.core.dom.Type returnType = ValueTypes.node(ast, form, imports).orElse(null);
@@ -344,48 +341,7 @@ public final class JavaParameterEdits {
 
     // A rename is not here (2026-09-27): it is project-wide and found by binding, so it is
     // JavaParameters.rename over nav/Usages. The one that stood here matched names by how they were spelled.
-    // A group's starting copy is outside the sources, so no binding reaches it: renamedInGroup is its rename.
-
-    /**
-     * {@code source} with the parameter {@code from} of the group {@code group} called {@code to}, and the rename rule
-     * that keeps its value on every copy of the bot ({@link ParamsFitter#renameTarget}, 2026-11-04): the method renamed
-     * when it still has its old name, each rule of the group that renamed something to {@code from} pointed at
-     * {@code to}, a rule left naming its own target dropped, and the rule {@code from → to}, at the parameter's type,
-     * in place of any rule called {@code from}. Unchanged when the group has neither name as a parameter.
-     */
-    @SuppressWarnings("unchecked")
-    public static String renamedInGroup(String source, String group, String from, String to) {
-        CompilationUnit unit = BotParser.syntax(source);
-        AST ast = unit.getAST();
-        TypeDeclaration type = typeDeclaration(unit, group);
-        if (type == null) return source;
-        MethodDeclaration parameter = parameterOf(type, from);
-        if (parameter == null) parameter = parameterOf(type, to);
-        if (parameter == null) return source;
-        ASTRewrite rewrite = ASTRewrite.create(ast);
-        if (parameter.getName().getIdentifier().equals(from)) {
-            rewrite.set(parameter, MethodDeclaration.NAME_PROPERTY, ast.newSimpleName(to), null);
-        }
-        ListRewrite members = rewrite.getListRewrite(type, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
-        for (MethodDeclaration method : type.getMethods()) {
-            Optional<String> target = ParamsFitter.renameTarget(method);
-            if (target.isEmpty()) continue;
-            String name = method.getName().getIdentifier();
-            String now = target.get().equals(from) ? to : target.get();
-            if (name.equals(from) || name.equals(now)) {
-                members.remove(method, null);
-            } else if (!now.equals(target.get())) {
-                ReturnStatement returned = (ReturnStatement) method.getBody().statements().getFirst();
-                rewrite.set(returned.getExpression(), MethodInvocation.NAME_PROPERTY, ast.newSimpleName(now), null);
-            }
-        }
-        members.insertLast(ParamsFitter.renameRule(ast, group, from, to, parameter.getReturnType2()), null);
-        String renamed = SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
-        CompilationUnit reparsed = BotParser.syntax(renamed);
-        ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
-        addImports(reparsed, importing, List.of(Migrate.class.getCanonicalName()));
-        return AstRewriteHelper.applyRewrite(importing, renamed);
-    }
+    // A group's parameter keeps its id when renamed (2026-12-04), so its rename writes no rule.
 
     /** Whether the group {@code group} in {@code source} has the parameter {@code name}; a rule of that name is none. */
     public static boolean hasParameter(String source, String group, String name) {

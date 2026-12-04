@@ -15,6 +15,7 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.PluginFiles;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectState;
+import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.project.UserLibrary;
 import com.botmaker.core.project.managed.ManagedRepairs;
 import com.botmaker.core.project.managed.MigrationSteps;
@@ -417,6 +418,8 @@ public final class PluginUpgradeService {
         }
         if (plan.isEmpty()) return new Values(0, plan.repaired(), plan.left(), List.of());
         write(plan.rewrites(), plan.deleted());
+        // The methods written from fields carry no id yet: each gets a constant of the bot's marker.
+        BotMarks.markUnmarked(config, state);
         return new Values(plan.rewrites().size() + plan.deleted().size(), plan.repaired(), plan.left(),
                 List.copyOf(plan.deleted()));
     }

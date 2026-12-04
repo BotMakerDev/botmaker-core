@@ -91,14 +91,17 @@ public final class ParamIds {
         /** Two parameters carry one id. */
         SAME_ID,
         /** The bot's coordinate is a plugin's: their ids would mix. */
-        PLUGIN_COORDINATE
+        PLUGIN_COORDINATE,
+        /** The bot's pom names no coordinate: its ids have no owner. */
+        NO_COORDINATE
     }
 
     /**
      * One refusal.
      *
-     * @param group  the group class's simple name; empty for {@link Kind#PLUGIN_COORDINATE}
-     * @param method the parameter's method; empty for {@link Kind#PLUGIN_COORDINATE}
+     * @param group  the group class's simple name; empty for {@link Kind#PLUGIN_COORDINATE} and
+     *               {@link Kind#NO_COORDINATE}
+     * @param method the parameter's method; empty for both too
      */
     public record Refusal(Kind kind, String group, String method, String words) {}
 
@@ -172,8 +175,10 @@ public final class ParamIds {
                     String said = group + "." + name + "()";
                     List<Mark> marks = marks(method, owners);
                     if (marks.isEmpty()) {
-                        out.add(new Refusal(Kind.UNMARKED, group, name, said + " has no id: mark it with the bot's "
-                                + "parameter marker."));
+                        out.add(new Refusal(Kind.UNMARKED, group, name, carriesMark(method)
+                                ? said + " is marked by an annotation no loaded plugin declares: add its plugin, or"
+                                        + " remove the mark so it is given the bot's."
+                                : said + " has no id: mark it with the bot's parameter marker."));
                     } else if (marks.size() > 1) {
                         out.add(new Refusal(Kind.TWO_MARKS, group, name, said + " has " + marks.size()
                                 + " ids: keep one mark."));
@@ -189,6 +194,22 @@ public final class ParamIds {
             }
         }
         return out;
+    }
+
+    /**
+     * Whether {@code method} carries some mark, known or not: an annotation naming an enum constant as its value,
+     * other than {@code @Param}'s own. A plugin's mark counts without the plugin loaded, so no pass marks it twice.
+     */
+    public static boolean carriesMark(MethodDeclaration method) {
+        for (Object modifier : method.modifiers()) {
+            if (modifier instanceof Annotation annotation
+                    && !SourceNames.refersTo(annotation.getTypeName(), Param.Shown.class.getCanonicalName())
+                    && !SourceNames.refersTo(annotation.getTypeName(), Param.Kept.class.getCanonicalName())
+                    && constantOf(annotation).isPresent()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The enum constant {@code annotation}'s {@code value} names; empty when it names none. */

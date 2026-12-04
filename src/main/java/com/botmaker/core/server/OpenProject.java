@@ -51,6 +51,7 @@ import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.project.vcs.ProjectVcs;
 import com.botmaker.core.run.CodeExecutionService;
 import com.botmaker.core.run.DebuggingService;
+import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.run.RunCheck;
 import com.botmaker.core.pilot.RunViews;
 import com.botmaker.core.pilot.SideViews;
@@ -285,9 +286,13 @@ public final class OpenProject implements AutoCloseable {
             return thread;
         });
         this.editor = new CoreEditor(config, state, new Said(), analyzer, this::changed);
-        // A run's check is a client's until the core judges a tree by itself: javac judges what reaches it here.
+        // A run's check: the parameters' ids (2026-12-04); the rest javac judges.
         RunTelemetry.Listener telemetry = RunTelemetry.told(this::tell);
-        this.execution = new CodeExecutionService(config, state, RunCheck.NONE, this::tell, telemetry,
+        RunCheck ids = () -> BotMarks.refusal(PluginHost.in(plugins,
+                        () -> BotMarks.check(config, state, PluginHost.plugins())))
+                .map(words -> new RunCheck.Verdict(Optional.empty(), Optional.of(words)))
+                .orElse(RunCheck.Verdict.PASS);
+        this.execution = new CodeExecutionService(config, state, ids, this::tell, telemetry,
                 this::sourcesWritten);
         this.debugger = new DebuggingService(state, config, execution, EventBus.UiThread.INLINE, new ToldDebug(),
                 this::tell, telemetry);
@@ -358,6 +363,10 @@ public final class OpenProject implements AutoCloseable {
             state.setResolvedClasspath(classpath);
             PluginHost.in(plugins, () -> libraries.bind(config, classpath));
             bound = true;
+            // What keeps the parameters from running, said once the plugins' marks are known.
+            BotMarks.refusal(PluginHost.in(plugins, () -> BotMarks.check(config, state, PluginHost.plugins())))
+                    .ifPresent(words -> state.setOpenReport(Stream.concat(state.openReport().stream(),
+                            Stream.of(words)).toList()));
             // Built in its set: the services, views and companions it makes answer for this project's plugins.
             MavenService.Resolution resolved = resolution;
             return PluginHost.in(plugins, () -> new OpenProject(config, state, lock, libraries, plugins,
