@@ -6,6 +6,10 @@ package com.botmaker.core.project;
 import com.botmaker.core.plugin.PluginOwners;
 import com.botmaker.core.project.migration.ProjectSchema;
 
+import com.botmaker.core.run.values.ParamsMigration;
+import com.botmaker.core.runtime.JavacRelease;
+
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -57,6 +61,10 @@ public final class ProjectOpenMigrations {
         // 1c. Called bots' inputs (2026-12-03): what the copies of their parameters and calls/Links.java left goes.
         report.addAll(CalledCopies.clean(config));
 
+        // 1d. Per-run values (2026-12-04): params/ and starting-params/ become a declaration (the starting copy) and the
+        //     user's changed values, private lines of .botmaker/values.lines; both folders are kept in .botmaker/old-params.
+        report.addAll(paramsToValues(config));
+
         // 2. Restore what was deleted outside the Studio.
         //
         //    Two passes used to sit above this one and both are gone with the generator they served.
@@ -74,6 +82,21 @@ public final class ProjectOpenMigrations {
         //    exactly as it would have, and the one thing that was missing was anybody saying so.
         report.addAll(absentPluginOwners(config));
         return report;
+    }
+
+    private static List<String> paramsToValues(ProjectConfig config) {
+        if (!ParamsMigration.pending(config.projectPath())) return List.of();
+        try {
+            ParamsMigration.Result result = ParamsMigration.run(JavacRelease.level(config.projectPath()), config);
+            List<String> said = new ArrayList<>();
+            said.add("Parameters moved to stored values: " + result.folded() + " value(s) kept privately, "
+                    + result.groups().size() + " group(s) now hold their defaults; the old copies are in "
+                    + ".botmaker/" + ParamsMigration.BACKUP + ".");
+            result.unwritten().forEach(key -> said.add(key + " could not be stored and stays in its group's source."));
+            return said;
+        } catch (IOException | RuntimeException e) {
+            return List.of("Parameters were not moved to stored values: " + e.getMessage());
+        }
     }
 
     /**

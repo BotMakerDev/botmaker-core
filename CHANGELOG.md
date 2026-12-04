@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A bot with no `starting-params/` keeps a group parameter's value as data: the Parameters window shows, sets and
+  forgets a line of `.botmaker/values.lines` (`StoredParameters`), and *Make this the starting value* writes the
+  shown value into the declaration's body and spends the line. A value `Canonical` cannot write is refused, said on
+  stderr. The open-time pass `ParamsMigration` runs on every open of a bot still holding `starting-params/`, and
+  reports what it moved. A bot not yet migrated keeps the old body edit.
 - An ordinary run (a plain run, a pooled run, a run of a bot not open) hands its agent the bot's stored values
   (`.botmaker/values.lines`) as a file beside its plan; a run handed none of its own gets them, and a stale file is
   removed when none are stored.

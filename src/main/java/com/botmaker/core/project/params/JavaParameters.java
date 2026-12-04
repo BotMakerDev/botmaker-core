@@ -134,7 +134,7 @@ public final class JavaParameters {
      */
     public static List<JavaParameter> scan(ProjectConfig config, ProjectState state, ValueGrammar grammar) {
         if (config == null) return List.of();
-        return over(BotSources.index(config, state), grammar);
+        return StoredParameters.overlay(config, over(BotSources.index(config, state), grammar));
     }
 
     /**
@@ -814,6 +814,9 @@ public final class JavaParameters {
     private static boolean writeValue(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                       JavaValue initializer) {
         // A group's value is this computer's, in params/ only: the starting copy changes by its own action.
+        if (parameter.group() && StoredParameters.in(config)) {
+            return StoredParameters.store(config, parameter, initializer);
+        }
         if (parameter.group()) {
             return rewrite(config, state, parameter.file(), source -> JavaParameterEdits.setReturned(
                     source, parameter.className(), parameter.name(), initializer));
@@ -902,6 +905,14 @@ public final class JavaParameters {
      */
     public static boolean makeStarting(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         if (config == null || parameter == null || !parameter.group()) return false;
+        if (StoredParameters.in(config)) {
+            // The default is the declaration's body: the value shown goes there, and its stored line is spent.
+            Optional<JavaValue> shown = parameter.row().value();
+            boolean written = shown.isPresent() && rewrite(config, state, parameter.file(),
+                    source -> ParamValues.withReturned(JavaLevel.LATEST, source, parameter.className(),
+                            parameter.name(), shown.get()).orElse(source));
+            return StoredParameters.forget(config, parameter) || written;
+        }
         Optional<String> mine = currentSource(state, parameter.file());
         return mine.isPresent() && rewriteStarting(config, parameter.file(),
                 starting -> ParamsFitter.withStartingValue(JavacRelease.level(config.projectPath()), starting,
@@ -920,6 +931,10 @@ public final class JavaParameters {
     public static Optional<ParameterRow> forget(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                                 ValueGrammar grammar) {
         if (config == null || parameter == null || !parameter.group()) return Optional.empty();
+        if (StoredParameters.in(config)) {
+            StoredParameters.forget(config, parameter);
+            return reread(config, state, parameter.className(), parameter.name(), grammar);
+        }
         Optional<String> starting = startingFile(config, parameter.file()).flatMap(file -> currentSource(null, file));
         if (starting.isEmpty()) return Optional.empty();
         rewrite(config, state, parameter.file(),
