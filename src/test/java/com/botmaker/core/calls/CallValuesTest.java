@@ -84,6 +84,18 @@ class CallValuesTest {
     }
 
     @Test
+    void aFollowedValueIsTheFirstLayerAndASetWinsOverIt() {
+        RunPlan.Pooled followed = new RunPlan.Pooled(CALLED, "place", "()Ljava/lang/String;", "\"theirs\"", "", List.of());
+        RunValues layered = CallValues.followed(List.of(followed))
+                .over(RunValues.of(Map.of(RunValues.BOT,
+                        Map.of(new ParamKey(CALLED, "other"), new RunValues.Entry("\"set\"", 1)))));
+
+        assertEquals("\"theirs\"", layered.get(RunValues.BOT, new ParamKey(CALLED, "place")).orElseThrow().java());
+        assertEquals("\"set\"", layered.get(RunValues.BOT, new ParamKey(CALLED, "other")).orElseThrow().java());
+        assertEquals(RunValues.none(), CallValues.followed(List.of()));
+    }
+
+    @Test
     void aValueTheCallSetsReachesTheCalledBot() throws IOException {
         CallAsk ask = setting(CallAsk.Value.of(CALLED + "#other", "\"given\""),
                 CallAsk.Value.of(CALLED + "#account", "\"wins\""));

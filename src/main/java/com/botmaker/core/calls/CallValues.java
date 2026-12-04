@@ -124,6 +124,21 @@ final class CallValues {
         return out.isEmpty() ? RunValues.none() : RunValues.of(Map.of(RunValues.BOT, out));
     }
 
+    /**
+     * What {@link #pooled} hands, as the first layer of the called run's values (spec
+     * {@code 2026-12-04-per-run-values-design.md}): a followed plugin parameter is its caller's value, read by the called
+     * run's own grammar, where it was a class rewrite. The call's {@linkplain #sets sets} go over it.
+     */
+    static RunValues followed(List<RunPlan.Pooled> handed) {
+        if (handed.isEmpty()) return RunValues.none();
+        Map<ParamKey, RunValues.Entry> out = new LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        for (RunPlan.Pooled value : handed) {
+            out.put(new ParamKey(value.owner(), value.method()), new RunValues.Entry(value.value(), now));
+        }
+        return RunValues.of(Map.of(RunValues.BOT, out));
+    }
+
     /** A value's Java as {@code Canonical} writes it; empty for what is not data (a literal, a constant, a factory). */
     private static Optional<String> canonical(String java) {
         try {

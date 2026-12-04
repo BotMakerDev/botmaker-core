@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A plugin parameter that follows its caller reaches the called run as the first layer of its values (`CallValues.followed`,
+  the call's sets over it), read by the run's own grammar, not as a class rewrite; the called run's own calls still read
+  it as handed. Plugin slices applied by `ManagedParam.appliedBy` are not done: the SDK still reads its parameters by mark.
+
 - A call's sets are the last layer of the called run's values (`RunValues`, served by one agent advice over every
   `@Param` method) instead of class rewrites; a set of a missing parameter or to nothing refuses the call naming the
   key. A called bot's inputs are read off its declarations (`CalledInputs`), so `calls/Takes.java`, `TakesFile`,

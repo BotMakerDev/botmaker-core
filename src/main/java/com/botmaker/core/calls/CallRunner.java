@@ -188,8 +188,10 @@ public final class CallRunner implements CallHost {
         Optional<HeldRun> opened = HeldRun.open(registry, SeveralRuns.bot(dir), parent);
         if (opened.isEmpty()) return new CallResult.Failed(bot.artifactId() + " could not be held with the runs");
         try (HeldRun held = opened.get()) {
-            return started(bot, dir, build, held, pooled, values, parent, events, trace, new AtomicReference<>(),
-                    new AtomicBoolean());
+            // What it was handed is its run's values, not rewrites; its own calls still read it as handed.
+            DealtValues.keep(held.runId(), pooled);
+            return started(bot, dir, build, held, List.of(), CallValues.followed(pooled).over(values), parent, events,
+                    trace, new AtomicReference<>(), new AtomicBoolean());
         }
     }
 
