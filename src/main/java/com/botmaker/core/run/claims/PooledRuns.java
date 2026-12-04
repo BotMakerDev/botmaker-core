@@ -3,12 +3,9 @@
 
 package com.botmaker.core.run.claims;
 
-import com.botmaker.core.run.agent.PooledMethods;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,10 +32,10 @@ public final class PooledRuns {
         }
     }
 
-    /** Starts one run's JVM: the agent given {@code pooled} and {@code runId} in its plan. */
+    /** Starts one run's JVM: the agent given {@code runId} in its plan. */
     @FunctionalInterface
     public interface Launcher {
-        Process launch(String runId, List<RunPlan.Pooled> pooled) throws IOException;
+        Process launch(String runId) throws IOException;
     }
 
     /**
@@ -135,21 +132,6 @@ public final class PooledRuns {
     }
 
     /**
-     * Why the compiled bot in {@code classes} cannot take what {@code read}'s pools deal: a method that is gone, has
-     * changed its type, or has no body. Empty when every one can.
-     */
-    public static Optional<String> unfit(Path classes, PoolSources.Read read) {
-        return PooledMethods.unfit(read.methods(), owner -> {
-            Path file = classes.resolve(owner.replace('.', '/') + ".class");
-            try {
-                return Files.isRegularFile(file) ? Optional.of(Files.readAllBytes(file)) : Optional.empty();
-            } catch (IOException e) {
-                return Optional.empty();
-            }
-        });
-    }
-
-    /**
      * Deals {@code ask}'s rows of {@code read}'s pools for {@code bot}, holds them, keeps what was dealt in the bot's
      * {@code .botmaker/}, and starts a run per row. A count deals under the same lock and holds, keeps and starts
      * nothing; all or none starts none unless every run asked for is dealt, held and launched, and stops those it
@@ -193,13 +175,9 @@ public final class PooledRuns {
             for (; next < held.size(); next++) {
                 Held one = held.get(next);
                 Process process;
-                List<RunPlan.Pooled> dealt = read.pooled(one.row());
-                // A call the run makes reads what it was dealt (linked parameters, 2026-11-30), from its first moment.
-                DealtValues.keep(one.runId(), dealt);
                 try {
-                    process = launcher.launch(one.runId(), dealt);
+                    process = launcher.launch(one.runId());
                 } catch (IOException | RuntimeException e) {
-                    DealtValues.forget(one.runId());
                     registry.release(one.runId());
                     failed.add("run " + (one.row().index() + 1) + " did not start: " + e.getMessage());
                     if (allOrNone) {
@@ -216,10 +194,7 @@ public final class PooledRuns {
                 }
                 // Given to the run's own process: freed when it ends, even when this core has gone.
                 registry.locked(locked -> locked.moveTo(one.runId(), process.toHandle()));
-                process.onExit().thenRun(() -> {
-                    registry.release(one.runId());
-                    DealtValues.forget(one.runId());
-                });
+                process.onExit().thenRun(() -> registry.release(one.runId()));
                 started.add(new Started(one.row().index(), one.runId(), process, one.row().picks(),
                         one.row().notes()));
             }

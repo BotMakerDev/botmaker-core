@@ -151,51 +151,6 @@ class JavaParametersTest {
         assertEquals("How many tries", tries.row().description());
     }
 
-    /**
-     * A value edit is this computer's and stays in the stored values: the declaration keeps its default, and only
-     * Make this the starting value writes a value into it.
-     */
-    @Test
-    void anEditNeverReachesTheDeclaration(@TempDir Path root) throws IOException {
-        ProjectConfig config = project(root);
-        writeGroup(config, "bot", "RunChoices", "    public int tries() { return 10; }\n");
-        Path declaration = groupOf(config, "bot", "RunChoices");
-        JavaParameter tries = only(config);
-
-        assertEquals("3", JavaParameters.setValue(config, null, tries, java("3"), TestValues.GRAMMAR)
-                .orElseThrow().valueText());
-        assertTrue(Files.readString(declaration).contains("return 10;"), "the declaration keeps its default");
-
-        JavaParameter now = only(config);
-        assertInstanceOf(JavaParameters.Outcome.Stored.class, JavaParameters.declare(config, null, now,
-                now.row().toBuilder().description("Run tries").build(), now.form(), TestValues.GRAMMAR));
-        assertTrue(Files.readString(declaration).contains("description = \"Run tries\""), Files.readString(declaration));
-        assertTrue(Files.readString(declaration).contains("return 10;"));
-        assertEquals("3", only(config).row().valueText());
-
-        assertTrue(JavaParameters.makeStarting(config, null, only(config)));
-        assertTrue(Files.readString(declaration).contains("return 3;"), Files.readString(declaration));
-    }
-
-    /** One the bot writes during a run is set here like any other; Forget sets it back to its starting value. */
-    @Test
-    void aDuringARunParameterIsSetLikeAnyOther(@TempDir Path root) throws IOException {
-        ProjectConfig config = project(root);
-        writeGroup(config, "bot", "Progress", """
-                    @Param.Shown(changes = Param.Changes.DURING_RUN)
-                    public int level() { return 1; }
-                """);
-        JavaParameter level = only(config);
-
-        assertTrue(level.row().duringRun());
-        assertTrue(level.editable(), "the run starts from what is set");
-        assertTrue(JavaParameters.setValue(config, null, level, java("2"), TestValues.GRAMMAR).isPresent());
-        assertEquals("2", only(config).row().valueText());
-
-        assertEquals("1", JavaParameters.forget(config, null, only(config), TestValues.GRAMMAR).orElseThrow()
-                .valueText());
-    }
-
     /** A new parameter of a group the bot has none of yet is a method of params/, its value the default. */
     @Test
     void aNewParameterIsAMethodOfItsGroup(@TempDir Path root) throws IOException {

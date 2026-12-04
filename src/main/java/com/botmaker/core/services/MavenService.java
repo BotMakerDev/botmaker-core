@@ -439,6 +439,17 @@ public final class MavenService {
         return MavenResolver.fetchArtifact(groupId, artifactId, PomEdits.BOT_LINK, version);
     }
 
+    /** The pom's own {@code groupId:artifactId}; empty with no pom, or one that names neither. */
+    public static Optional<BotIdentity> readIdentity(Path projectDir) {
+        Model model = PomModel.readModel(projectDir);
+        if (model == null) return Optional.empty();
+        String group = model.getGroupId() != null ? model.getGroupId()
+                : model.getParent() != null ? model.getParent().getGroupId() : null;
+        String artifact = model.getArtifactId();
+        if (group == null || group.isBlank() || artifact == null || artifact.isBlank()) return Optional.empty();
+        return Optional.of(new BotIdentity(group.strip(), artifact.strip()));
+    }
+
     /** The pom's own {@code groupId:artifactId} set to {@code identity}'s; answers whether it differed. */
     public static boolean setIdentity(Path projectDir, BotIdentity identity) throws IOException {
         return new PomEdits(projectDir).setIdentity(identity);

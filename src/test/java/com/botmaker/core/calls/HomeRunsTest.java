@@ -5,7 +5,6 @@ package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.Calls;
 import com.botmaker.core.event.CoreEvent;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
@@ -89,16 +88,6 @@ class HomeRunsTest {
         assertTrue(runs().registry().live().isEmpty(), "nothing held");
     }
 
-    @Test
-    void theRunnersValueWinsUnlessThePoolDealsIt() {
-        List<RunPlan.Pooled> own = List.of(new RunPlan.Pooled("a.Login", "name", "()Ljava/lang/String;",
-                "\"mine\"", "", List.of()));
-        List<RunPlan.Pooled> dealt = List.of(new RunPlan.Pooled("a.Login", "name", "()Ljava/lang/String;",
-                "\"dealt\"", "pool", List.of("\"dealt\"")));
-        assertEquals("\"dealt\"", HomeRuns.merged(own, dealt).getFirst().value());
-        assertEquals(1, HomeRuns.merged(own, dealt).size());
-    }
-
     /** {@code projects/callee}, its main {@code body}; its runner's {@code Login.name()} is {@code mine}, none: never opened. */
     private Path bot(String body, String mine) throws IOException {
         return bot("callee", body, mine);
@@ -117,13 +106,9 @@ class HomeRunsTest {
                     }
                 }
                 """.formatted(body));
-        Files.createDirectories(dir.resolve("starting-params/bot"));
-        Files.writeString(dir.resolve("starting-params/bot/Login.java"), login("starter"));
-        if (mine != null) {
-            Path params = dir.resolve("src/main/java/com/callee/params/bot/Login.java");
-            Files.createDirectories(params.getParent());
-            Files.writeString(params, login(mine));
-        }
+        Path params = dir.resolve("src/main/java/com/callee/params/bot/Login.java");
+        Files.createDirectories(params.getParent());
+        Files.writeString(params, login(mine == null ? "starter" : mine));
         return dir.toAbsolutePath().normalize();
     }
 

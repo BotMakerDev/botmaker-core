@@ -116,29 +116,16 @@ class TraceAgentTest {
     }
 
     @Test
-    void oneOfSeveralRunsPlanKeepsItsPooledMethodsRunIdAndRegistry() throws IOException {
+    void oneOfSeveralRunsPlanKeepsItsRunIdRegistryAndHostValues() throws IOException {
         Path file = Files.createTempFile("plan", ".properties");
         Path base = file.getParent().toAbsolutePath();
-        RunPlan.Pooled account = new RunPlan.Pooled("com.bot.params.bot.Farm", "account", "()Ljava/lang/String;",
-                "\"account-1@example.com\"", "com.bot.params.bot.FarmPools#accounts",
-                List.of("\"account-1@example.com\"", "\"a, b = c\""));
-        RunPlan.Pooled taken = new RunPlan.Pooled("com.bot.params.bot.Farm", "heroes", "()Ljava/util/List;",
-                "java.util.List.of(1, 2)", "", List.of());
         RunPlan plan = new RunPlan(new TracePlan(Set.of(base.resolve("classes")), Set.of(), Set.of()),
-                Optional.of(base.resolve("runs")), Optional.of(base.resolve("inner.jar")), List.of(account, taken),
-                Optional.of("run-1"), Optional.of(base.resolve("live")), Optional.of(base.resolve("this-pc")));
+                Optional.of(base.resolve("runs")), Optional.of(base.resolve("inner.jar")), Optional.of("run-1"),
+                Optional.of(base.resolve("live")), Optional.of(base.resolve("this-pc")), true);
         plan.write(file);
         assertEquals(plan, RunPlan.read(file));
         assertEquals(Optional.of(base.resolve("this-pc")), RunPlan.read(file).hostValues(), "the values of this PC");
-        assertTrue(plan.several(), "a plan that rewrites a method is one of several");
-
-        // A dealt run whose pools rewrite nothing is still one of several.
-        RunPlan dealt = new RunPlan(plan.trace(), plan.runs(), plan.inner(), List.of(), plan.runId(), plan.registry(),
-                Optional.empty(), true);
-        dealt.write(file);
         assertTrue(RunPlan.read(file).several());
-        assertEquals("com.bot.params.bot.Farm#account()Ljava/lang/String;", account.key());
-        assertEquals("Farm.account()", account.said());
     }
 
     @Test

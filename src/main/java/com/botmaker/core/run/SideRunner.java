@@ -3,14 +3,11 @@
 
 package com.botmaker.core.run;
 
-import com.botmaker.bot.params.RunValues;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.run.agent.RunEnd;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
-import com.botmaker.core.run.values.ParamsMigration;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
@@ -202,7 +199,6 @@ public final class SideRunner implements SideRuns {
         ReentrantLock lock = CALL_LOCKS.computeIfAbsent(dir, any -> new ReentrantLock());
         lock.lock();
         try {
-            moveParams(config);
             List<String> jars = libraries.jars(dir);
             List<String> sources = callSources(config);
             if (sources.isEmpty()) throw new IOException("The bot has no sources.");
@@ -236,22 +232,15 @@ public final class SideRunner implements SideRuns {
     }
 
     /**
-     * Starts {@code build} as a called run held as {@code held}: the agent rewrites each of {@code pooled} to return
-     * the caller's value, and the bot's end words go to {@code endWords} when its {@code main} throws. Its output is
-     * appended to the bot's {@link #OUTPUT}.
+     * Starts {@code build} as a called run held as {@code held}: the bot's end words go to {@code endWords} when its
+     * {@code main} throws. Its output is appended to the bot's {@link #OUTPUT}.
      */
-    public static Process startCall(CallBuild build, HeldRun held, List<RunPlan.Pooled> pooled, Path endWords,
-                                    Map<String, String> environment) throws IOException {
-        return startCall(build, held, pooled, RunValues.none(), endWords, environment);
-    }
-
-    /** {@link #startCall(CallBuild, HeldRun, List, Path, Map)} whose parameters answer from {@code values} too. */
-    public static Process startCall(CallBuild build, HeldRun held, List<RunPlan.Pooled> pooled, RunValues values,
-                                    Path endWords, Map<String, String> environment) throws IOException {
+    public static Process startCall(CallBuild build, HeldRun held, Path endWords, Map<String, String> environment)
+            throws IOException {
         ProjectConfig config = build.config();
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(Map.of(RunEnd.PROPERTY, endWords.toString())));
-        command.addAll(BotJvm.callAgent(config, build.classes(), held, pooled, values));
+        command.addAll(BotJvm.callAgent(config, build.classes(), held));
         command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(build.classpath())),
                 config.entryClassName()));
         ProcessBuilder builder = new ProcessBuilder(command).directory(config.projectPath().toFile())
@@ -272,15 +261,15 @@ public final class SideRunner implements SideRuns {
 
     /**
      * Starts {@code build} as the run {@code runId} of a bot that is not open (plan
-     * {@code 2026-11-29-run-page-and-open-bots.md} phase 3): the agent rewrites each of {@code pooled}, and its output
-     * goes to that run's log of {@link SeveralRuns#log}. This core's end ends it, as it ends a call.
+     * {@code 2026-11-29-run-page-and-open-bots.md} phase 3): its output goes to that run's log of
+     * {@link SeveralRuns#log}. This core's end ends it, as it ends a call.
      *
      * @param afterEnd what the run's end does once its process is gone (its plan forgotten, its values committed)
      */
-    public static Process startHome(CallBuild build, String runId, List<RunPlan.Pooled> pooled, Path registry,
-                                    Runnable afterEnd) throws IOException {
+    public static Process startHome(CallBuild build, String runId, Path registry, Runnable afterEnd)
+            throws IOException {
         ProjectConfig config = build.config();
-        BotJvm.Agent agent = BotJvm.homeAgent(config, build.classes(), runId, pooled, registry);
+        BotJvm.Agent agent = BotJvm.homeAgent(config, build.classes(), runId, registry);
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(Map.of()));
         command.addAll(agent.arguments());
@@ -391,16 +380,8 @@ public final class SideRunner implements SideRuns {
         return out;
     }
 
-    /** A bot never opened since the move to stored values is moved first ({@link ParamsMigration}), once. */
-    private static void moveParams(ProjectConfig config) throws IOException {
-        if (ParamsMigration.pending(config.projectPath())) {
-            ParamsMigration.run(JavacRelease.level(config.projectPath()), config);
-        }
-    }
-
     /** Compiles the bot into its classes, unless its sources are those of the last compile. */
     private static void compile(ProjectConfig config, List<String> classpath) throws IOException, InterruptedException {
-        moveParams(config);
         List<String> sources = sources(config);
         if (sources.isEmpty()) throw new IOException("The bot has no sources.");
         Path stamp = config.compiledOutputPath().resolveSibling(STAMP);

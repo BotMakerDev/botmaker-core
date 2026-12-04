@@ -6,7 +6,6 @@ package com.botmaker.core.run.claims;
 import com.botmaker.bot.params.Param;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.ParameterRow;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.Dealer.Dealing;
 import com.botmaker.core.run.claims.Dealer.Request;
 import com.botmaker.core.run.claims.Dealer.Row;
@@ -57,10 +56,7 @@ class PoolSourcesTest {
                 ValueGrammar.empty(), null, "farm", List.of());
         assertEquals(List.of(STRINGS), read.pools().stream().map(Dealer.Source::parameter).toList());
         Dealing dealing = Dealer.deal(Request.of(read.pools(), 1, List.of()));
-        List<RunPlan.Pooled> given = read.pooled(dealing.rows().getFirst());
-        assertEquals(List.of("main", "spare"), given.stream().map(RunPlan.Pooled::method).toList());
-        assertEquals(List.of("\"a\"", "\"b\""), given.stream().map(RunPlan.Pooled::value).toList());
-        assertEquals(List.of("main", "spare"), read.methods().stream().map(RunPlan.Pooled::method).toList());
+        assertEquals(List.of("\"a\"", "\"b\""), dealing.rows().getFirst().picks().get(STRINGS));
     }
 
     @Test
@@ -71,7 +67,7 @@ class PoolSourcesTest {
         Dealing dealing = Dealer.deal(Request.of(read.pools(), 2, List.of()));
         assertEquals(1, dealing.rows().size(), "three candidates fill one run of two parameters");
         Row row = dealing.rows().getFirst();
-        List<String> values = read.pooled(row).stream().map(RunPlan.Pooled::value).toList();
+        List<String> values = row.picks().get(STRINGS);
         assertNotEquals(values.get(0), values.get(1));
 
         // Held under the type, so a live run of another bot holding "a" for one parameter keeps it from the other.
@@ -91,9 +87,7 @@ class PoolSourcesTest {
 
         Dealing dealing = Dealer.deal(Request.of(read.pools(), 1, List.of()));
         assertEquals(1, dealing.rows().size(), dealing.words());
-        List<RunPlan.Pooled> given = read.pooled(dealing.rows().getFirst());
-        assertEquals(List.of("main"), given.stream().map(RunPlan.Pooled::method).toList());
-        assertEquals(List.of("\"\""), given.stream().map(RunPlan.Pooled::value).toList());
+        assertEquals(List.of("\"\""), dealing.rows().getFirst().picks().get(STRINGS));
     }
 
     @Test

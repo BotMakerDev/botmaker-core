@@ -5,27 +5,22 @@ package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
-import com.botmaker.bot.params.RunValues;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.run.CallHost;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.RunAgent;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.plugin.PluginHost;
-import com.botmaker.core.run.claims.DealtValues;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
-import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
 import com.botmaker.core.sharing.BmkOpen;
 import com.botmaker.core.sharing.CatalogIndex;
 import com.botmaker.core.sharing.UnpackedBots;
-import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.plugin.api.source.ManagedParam;
 import com.botmaker.plugin.api.source.ManagedValue;
@@ -52,7 +47,7 @@ import java.util.function.Supplier;
 
 /**
  * Runs a call of another bot (spec {@code 2026-11-29-bot-contract-design.md} §5.5): always its own process, built from
- * the linked bot's folder or {@code .bmk} ({@link SideRunner#buildForCall}), on the caller's values ({@link CallValues}),
+ * the linked bot's folder or {@code .bmk} ({@link SideRunner#buildForCall}),
  * live in the registry under its caller, whose claims it is lent. It ends with its caller: a caller's process that ends
  * stops it. Its own calls are served the same way, from its folder.
  *
@@ -171,27 +166,12 @@ public final class CallRunner implements CallHost {
                     ? bot.artifactId() + " doesn't compile: " + message.substring(compile.length())
                     : bot.artifactId() + " could not be built: " + message);
         }
-        List<RunPlan.Pooled> pooled;
-        RunValues values;
-        try {
-            values = CallValues.sets(bot, build, ask);
-            JavaLevel level = JavacRelease.level(caller);
-            CallValues.CallerRun callerRun = new CallValues.CallerRun(DealtValues.of(parent),
-                    CallValues.following(level, caller, dir, build.classes(), followed()));
-            pooled = CallValues.pooled(level, caller, dir, bot, build, ask, callerRun);
-        } catch (CallValues.Refusal e) {
-            return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
-        } catch (IOException e) {
-            return new CallResult.Failed("the caller's values for " + bot.artifactId() + " could not be read: "
-                    + e.getMessage());
-        }
+        // TODO(params-variants phase 5): the call's sets become the called bot's variant; until then it runs on its
+        // compiled values.
         Optional<HeldRun> opened = HeldRun.open(registry, SeveralRuns.bot(dir), parent);
         if (opened.isEmpty()) return new CallResult.Failed(bot.artifactId() + " could not be held with the runs");
         try (HeldRun held = opened.get()) {
-            // What it was handed is its run's values, not rewrites; its own calls still read it as handed.
-            DealtValues.keep(held.runId(), pooled);
-            return started(bot, dir, build, held, List.of(), CallValues.followed(pooled).over(values), parent, events,
-                    trace, new AtomicReference<>(), new AtomicBoolean());
+            return started(bot, dir, build, held, parent, events, trace, new AtomicReference<>(), new AtomicBoolean());
         }
     }
 
@@ -200,16 +180,9 @@ public final class CallRunner implements CallHost {
      * {@code stopped} set by whoever stops it (its caller's end, a plugin's stop), which then ends it {@code Stopped}.
      * Its lines go to {@code trace}, its calls' lines too.
      */
-    CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held,
-                       List<RunPlan.Pooled> pooled, String parent, Consumer<CoreEvent> events,
-                       RunTelemetry.Listener trace, AtomicReference<Process> live, AtomicBoolean stopped) {
-        return started(bot, dir, build, held, pooled, RunValues.none(), parent, events, trace, live, stopped);
-    }
-
-    /** {@link #started} whose run's parameters answer from {@code values} too (the call's sets). */
-    CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held,
-                       List<RunPlan.Pooled> pooled, RunValues values, String parent, Consumer<CoreEvent> events,
-                       RunTelemetry.Listener trace, AtomicReference<Process> live, AtomicBoolean stopped) {
+    CallResult started(CalledBot bot, Path dir, SideRunner.CallBuild build, HeldRun held, String parent,
+                       Consumer<CoreEvent> events, RunTelemetry.Listener trace, AtomicReference<Process> live,
+                       AtomicBoolean stopped) {
         Path endWords = held.forgetsAtEnd(build.classes().resolveSibling("end-" + held.runId() + ".txt"));
         CallRunner itsCalls = new CallRunner(dir, devMode, places, libraries, registry);
         ProcessBuilder channel = new ProcessBuilder();
@@ -221,11 +194,9 @@ public final class CallRunner implements CallHost {
             if (value != null) environment.put(name, value);
         }
         // The caller's end hook stays on its process until that ends: it holds the call only while the call lives.
-        // Its own calls read what it was handed (linked parameters, 2026-11-30).
-        DealtValues.keep(held.runId(), pooled);
         try {
             Files.deleteIfExists(endWords);
-            Process process = SideRunner.startCall(build, held, pooled, values, endWords, environment);
+            Process process = SideRunner.startCall(build, held, endWords, environment);
             live.set(process);
             // A stop asked while it was starting found no process to end.
             if (stopped.get() && live.getAndSet(null) != null) stop(process);
@@ -252,7 +223,6 @@ public final class CallRunner implements CallHost {
             if (call != null) stop(call);
             return new CallResult.Stopped();
         } finally {
-            DealtValues.forget(held.runId());
             if (server != null) server.close();
         }
     }

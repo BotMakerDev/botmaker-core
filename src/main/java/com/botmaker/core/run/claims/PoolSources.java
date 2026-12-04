@@ -3,7 +3,6 @@
 
 package com.botmaker.core.run.claims;
 
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.index.PoolReader;
@@ -75,47 +74,6 @@ public final class PoolSources {
         /** Pools that each fill one method. */
         public Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings) {
             this(pools, targets, warnings, Map.of());
-        }
-
-        /**
-         * What row {@code row}'s run is given: for each pool, its method and the value dealt, a list of the picks
-         * for a pool that takes several.
-         */
-        public List<RunPlan.Pooled> pooled(Dealer.Row row) {
-            List<RunPlan.Pooled> out = new ArrayList<>();
-            for (Dealer.Source pool : pools) {
-                List<String> picks = row.picks().get(pool.parameter());
-                List<Target> each = spread.get(pool.parameter());
-                if (each != null && picks != null) {
-                    for (int i = 0; i < Math.min(each.size(), picks.size()); i++) {
-                        Target one = each.get(i);
-                        out.add(new RunPlan.Pooled(one.owner(), one.method(), one.descriptor(), picks.get(i), "",
-                                List.of()));
-                    }
-                    continue;
-                }
-                Target target = targets.get(pool.parameter());
-                if (picks == null || picks.isEmpty() || target == null) continue;
-                String value = pool.take() > 0 ? Canonical.listOf(picks) : picks.getFirst();
-                out.add(new RunPlan.Pooled(target.owner(), target.method(), target.descriptor(), value, target.pool(),
-                        target.pool().isEmpty() ? List.of() : pool.elements()));
-            }
-            return out;
-        }
-
-        /** Every method a dealing would rewrite, each with its pool: what the core checks against the compile. */
-        public List<RunPlan.Pooled> methods() {
-            List<RunPlan.Pooled> out = new ArrayList<>();
-            for (Dealer.Source pool : pools) {
-                for (Target one : spread.getOrDefault(pool.parameter(), List.of())) {
-                    out.add(new RunPlan.Pooled(one.owner(), one.method(), one.descriptor(), "", "", List.of()));
-                }
-                Target target = targets.get(pool.parameter());
-                if (target == null) continue;
-                out.add(new RunPlan.Pooled(target.owner(), target.method(), target.descriptor(), "", target.pool(),
-                        List.of()));
-            }
-            return out;
         }
     }
 

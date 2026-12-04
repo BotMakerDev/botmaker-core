@@ -717,9 +717,9 @@ public class CodeExecutionService {
             throw new PooledRuns.Refused("The bot could not be compiled: " + e.getMessage());
         }
         List<PoolSources.Declared> plugins = services == null ? List.of() : declaredPools();
+        // TODO(params-variants phase 3): each row's dealt values become its run's variant; until then every run
+        // takes the compiled values.
         PoolSources.Read read = pools(services, plugins, config.compiledOutputPath());
-        Optional<String> unfit = PooledRuns.unfit(config.compiledOutputPath(), read);
-        if (unfit.isPresent()) throw new PooledRuns.Refused(unfit.get());
         String classpath = buildRuntimeClasspath(snapshot);
         // A stop during the compile ends the start here, before any run: as one run's does.
         if (cancelled.get()) throw new PooledRuns.Refused("The runs were stopped before they started.");
@@ -727,9 +727,8 @@ public class CodeExecutionService {
         RunRegistry registry = RunRegistry.ofThisPc();
         readyHostValues();
         PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask, registry,
-                (runId, pooled) -> {
-                    BotJvm.Agent agent = BotJvm.pooledAgent(config, state.getSettings(), runId, pooled,
-                            registry.folder());
+                runId -> {
+                    BotJvm.Agent agent = BotJvm.pooledAgent(config, state.getSettings(), runId, registry.folder());
                     List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
                     command.addAll(BotJvm.options(state.getSettings()));
                     command.addAll(agent.arguments());
@@ -742,8 +741,7 @@ public class CodeExecutionService {
                     // Its own channel, so it calls bots with what it was dealt and its cards are kept (2026-12-03);
                     // its trace stays in its log, out of the one run's view.
                     TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
-                            Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()),
-                            Optional.of(FactKeeper.of(config.projectPath(), pooled)));
+                            Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()));
                     Process process;
                     try {
                         process = builder.start();
@@ -785,10 +783,8 @@ public class CodeExecutionService {
             }
             List<PoolSources.Declared> plugins = services == null ? List.of() : declaredPools();
             PoolSources.Read read = pools(services, plugins, classes);
-            Optional<String> unfit = PooledRuns.unfit(classes, read);
-            if (unfit.isPresent()) throw new PooledRuns.Refused(unfit.get());
             PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask,
-                    RunRegistry.ofThisPc(), (runId, pooled) -> {
+                    RunRegistry.ofThisPc(), runId -> {
                         throw new IllegalStateException("a count starts no run");
                     });
             return told(outcome, plugins, services, classes);
@@ -836,8 +832,7 @@ public class CodeExecutionService {
      */
     private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held) {
         stopTelemetry();
-        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()),
-                Optional.of(FactKeeper.of(config.projectPath(), List.of())));
+        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()));
     }
 
     private void stopTelemetry() {

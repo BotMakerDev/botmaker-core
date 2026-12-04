@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Parameter ids (2026-12-04, plan `2026-12-04-params-variants.md` phase 0): `ParamIds` reads each parameter's
+  `ParamKey` off its one mark and refuses an unmarked parameter, two marks, two parameters of one id and a bot whose
+  coordinate is a plugin's. `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`.
+- Removed, before release, the per-run value path (`ParamAdvice`, `ParamServe`, `PooledMethods`, `PooledValues`,
+  `WrittenValues`, `RunPlan.Pooled`, `StoredValues`, `StoredParameters`, `ValueLayers`, `FactStore`, `FactKeeper`,
+  `FactWriter`, `RunRow`, `CallValues`, `DealtValues`, `ParamsMigration`): until the variants plan's phases 3–5, a
+  pool deals claims only, a call's sets and a run's kept facts reach no run, and a Parameters edit writes the body.
 - Facts are remembered per run (2026-12-04, spec `2026-12-04-per-run-values-design.md`): a run's kept value goes to the
   core as a `fact` ask on its channel (`FactWriter` in the bot's JVM, `FactKeeper` the one writer), into
   `<bot>/.botmaker/runs/<row>/facts.lines`; a row is what the run was dealt, hashed (`FactKeeper.rowOf`), none the

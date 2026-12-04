@@ -8,7 +8,6 @@ import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
@@ -17,9 +16,7 @@ import com.botmaker.plugin.api.run.CallHandle;
 import com.botmaker.plugin.host.LoadedPlugin;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,7 +26,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 
 /**
  * The host's {@link BotCalls} (plan {@code 2026-11-29-bot-calls-local.md} phase 8): a plugin's call of a bot its own
@@ -98,7 +94,8 @@ public final class HostCalls implements BotCalls {
                     ? bot.artifactId() + " doesn't compile: " + message.substring(compile.length())
                     : bot.artifactId() + " could not be built: " + message, e);
         }
-        List<RunPlan.Pooled> pooled = pooled(bot, build, given);
+        // TODO(params-variants phase 5): `given` becomes the called bot's variant; until then it runs on its compiled
+        // values.
         HeldRun held = HeldRun.open(registry, SeveralRuns.bot(dir), "")
                 .orElseThrow(() -> new IOException(bot.artifactId() + " could not be held with the runs"));
         AtomicReference<Process> live = new AtomicReference<>();
@@ -111,7 +108,7 @@ public final class HostCalls implements BotCalls {
             CallRunner itsCalls = new CallRunner(dir, () -> true, places, libraries, registry);
             Thread.ofPlatform().daemon().name("botmaker-call-" + bot.artifactId()).start(() -> {
                 try (held) {
-                    ended.complete(itsCalls.started(bot, dir, build, held, pooled, "", event -> { },
+                    ended.complete(itsCalls.started(bot, dir, build, held, "", event -> { },
                             RunTelemetry.Listener.NONE, live, stopped));
                 } catch (RuntimeException e) {
                     ended.complete(new CallResult.Failed(bot.artifactId() + " could not run: " + e));
@@ -123,53 +120,6 @@ public final class HostCalls implements BotCalls {
             throw e;
         }
         return new Handle(held.runId(), ended, live, stopped);
-    }
-
-    /** {@code values} as the methods the called run's agent rewrites, each checked against {@code build}'s groups. */
-    static List<RunPlan.Pooled> pooled(CalledBot bot, SideRunner.CallBuild build, Map<String, Object> values)
-            throws IOException {
-        String groups = build.config().parametersPackage() + ".bot";
-        List<String> owners = groupsIn(build.classes().resolve(groups.replace('.', '/')), groups);
-        List<RunPlan.Pooled> out = new ArrayList<>();
-        for (Map.Entry<String, Object> each : values.entrySet()) {
-            String name = each.getKey();
-            int dot = name.lastIndexOf('.');
-            String method = name.substring(dot + 1);
-            List<String> candidates = dot > 0 ? List.of(groups + "." + name.substring(0, dot)) : owners;
-            List<Map.Entry<String, String>> found = new ArrayList<>();
-            for (String owner : candidates) {
-                CallValues.descriptor(build.classes(), owner, method).ifPresent(d -> found.add(Map.entry(owner, d)));
-            }
-            if (found.isEmpty()) throw new IOException(bot.artifactId() + " has no parameter " + name);
-            if (found.size() > 1) {
-                throw new IOException(name + " is a parameter of several groups of " + bot.artifactId()
-                        + ": name it Group." + method);
-            }
-            String owner = found.getFirst().getKey();
-            String descriptor = found.getFirst().getValue();
-            if (out.stream().anyMatch(had -> had.owner().equals(owner) && had.method().equals(method))) {
-                throw new IOException(owner.substring(owner.lastIndexOf('.') + 1) + "." + method + " of "
-                        + bot.artifactId() + " is given twice");
-            }
-            Object value = each.getValue();
-            String java = PluginHost.grammar().initializerOfAny(value).map(written -> written.node().toString())
-                    .orElseThrow(() -> new IOException(name + " of " + bot.artifactId() + " cannot be written: no "
-                            + "plugin writes a " + value.getClass().getSimpleName()));
-            out.add(new RunPlan.Pooled(owner, method, descriptor, java, "", List.of(), true));
-        }
-        return out;
-    }
-
-    /** The top-level classes compiled into {@code dir}, the package {@code pkg}. */
-    private static List<String> groupsIn(Path dir, String pkg) throws IOException {
-        if (!Files.isDirectory(dir)) return List.of();
-        try (Stream<Path> files = Files.list(dir)) {
-            return files.map(file -> file.getFileName().toString())
-                    .filter(file -> file.endsWith(".class") && !file.contains("$"))
-                    .sorted()
-                    .map(file -> pkg + "." + file.substring(0, file.length() - ".class".length()))
-                    .toList();
-        }
     }
 
     private record Handle(String runId, CompletableFuture<CallResult> end, AtomicReference<Process> live,

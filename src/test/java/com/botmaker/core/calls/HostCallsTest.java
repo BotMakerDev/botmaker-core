@@ -9,6 +9,7 @@ import com.botmaker.bot.calls.Calls;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.plugin.api.run.CallHandle;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -42,6 +43,7 @@ class HostCallsTest {
     Path root;
 
     @Test
+    @Disabled(CallRunnerTest.PHASE_5)
     void aPluginCallsALinkedBot() throws Exception {
         Path callee = callee("java.nio.file.Files.writeString(java.nio.file.Path.of(\"seen.txt\"), "
                 + "new Login().name() + \" \" + new Login().tries());\n");
@@ -63,6 +65,7 @@ class HostCallsTest {
     }
 
     @Test
+    @Disabled(CallRunnerTest.PHASE_5)
     void anUnknownValueIsRefused() throws Exception {
         callee("");
         HostCalls calls = calls(plugin(GROUP + ":callee:1.0.0-SNAPSHOT"), registry());
@@ -123,7 +126,7 @@ class HostCallsTest {
                     }
                 }
                 """.formatted(body));
-        Path group = dir.resolve("starting-params/bot/Login.java");
+        Path group = dir.resolve("src/main/java/com/callee/params/bot/Login.java");
         Files.createDirectories(group.getParent());
         Files.writeString(group, """
                 package com.callee.params.bot;

@@ -134,7 +134,8 @@ public final class JavaParameters {
      */
     public static List<JavaParameter> scan(ProjectConfig config, ProjectState state, ValueGrammar grammar) {
         if (config == null) return List.of();
-        return StoredParameters.overlay(config, over(BotSources.index(config, state), grammar));
+        // TODO(params-variants phase 2): the rows show the chosen variant's values.
+        return over(BotSources.index(config, state), grammar);
     }
 
     /**
@@ -797,10 +798,7 @@ public final class JavaParameters {
     /** Replaces a parameter's value with {@code initializer}'s tree. */
     private static boolean writeValue(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                       JavaValue initializer) {
-        // A group's value is this computer's, in params/ only: the starting copy changes by its own action.
-        if (parameter.group() && StoredParameters.in(config)) {
-            return StoredParameters.store(config, parameter, initializer);
-        }
+        // TODO(params-variants phase 2): a group's value goes to the chosen variant, never the declaration's body.
         if (parameter.group()) {
             return rewrite(config, state, parameter.file(), source -> JavaParameterEdits.setReturned(
                     source, parameter.className(), parameter.name(), initializer));
@@ -881,12 +879,11 @@ public final class JavaParameters {
      */
     public static boolean makeStarting(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         if (config == null || parameter == null || !parameter.group()) return false;
-        // The default is the declaration's body: the value shown goes there, and its stored line is spent.
+        // The default is the declaration's body: the value shown goes there.
         Optional<JavaValue> shown = parameter.row().value();
-        boolean written = shown.isPresent() && rewrite(config, state, parameter.file(),
+        return shown.isPresent() && rewrite(config, state, parameter.file(),
                 source -> ParamValues.withReturned(JavaLevel.LATEST, source, parameter.className(),
                         parameter.name(), shown.get()).orElse(source));
-        return StoredParameters.forget(config, parameter) || written;
     }
 
     /**
@@ -901,7 +898,7 @@ public final class JavaParameters {
     public static Optional<ParameterRow> forget(ProjectConfig config, ProjectState state, JavaParameter parameter,
                                                 ValueGrammar grammar) {
         if (config == null || parameter == null || !parameter.group()) return Optional.empty();
-        StoredParameters.forget(config, parameter);
+        // TODO(params-variants phase 2): drops the variant's value of it.
         return reread(config, state, parameter.className(), parameter.name(), grammar);
     }
 

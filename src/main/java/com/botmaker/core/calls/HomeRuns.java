@@ -9,7 +9,6 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.run.SideRunner;
-import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.ClaimCalls;
 import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.run.claims.PooledRuns;
@@ -28,7 +27,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Runs of a bot that is not open (plan {@code 2026-11-29-run-page-and-open-bots.md} phase 3): Home's run page and
@@ -82,20 +80,14 @@ public final class HomeRuns {
                     : name + " could not be built: " + message);
         }
         JavaLevel level = JavacRelease.level(dir);
-        List<RunPlan.Pooled> own;
-        try {
-            own = CallValues.own(level, build);
-        } catch (IOException e) {
-            throw new PooledRuns.Refused(name + "'s values could not be read: " + e.getMessage());
-        }
+        // TODO(params-variants phase 3): each row's dealt values become its run's variant; until then every run
+        // takes the compiled values.
         PoolSources.Read read = pools(build, level);
-        Optional<String> unfit = PooledRuns.unfit(build.classes(), read);
-        if (unfit.isPresent()) throw new PooledRuns.Refused(unfit.get());
         if (ask.how() != SeveralAsk.How.COUNT) {
             for (String said : HostFolders.readyForRun()) System.err.println("[BotMaker] " + said);
         }
         PooledRuns.Outcome outcome = PooledRuns.start(SeveralRuns.bot(dir), dir, read, ask, registry,
-                (runId, pooled) -> SideRunner.startHome(build, runId, merged(own, pooled), registry.folder(),
+                runId -> SideRunner.startHome(build, runId, registry.folder(),
                         () -> {
                             for (String said : HostFolders.afterRun("Run " + runId + " of " + name)) {
                                 System.err.println("[BotMaker] " + said);
@@ -122,14 +114,6 @@ public final class HomeRuns {
         int stopped = 0;
         for (RunRegistry.LiveRun run : SeveralRuns.of(registry, bot)) if (SeveralRuns.stop(run)) stopped++;
         return stopped;
-    }
-
-    /** The runner's values with what the run was dealt: a pooled method takes the dealt value. */
-    static List<RunPlan.Pooled> merged(List<RunPlan.Pooled> own, List<RunPlan.Pooled> dealt) {
-        Map<String, RunPlan.Pooled> byMethod = new LinkedHashMap<>();
-        for (RunPlan.Pooled value : own) byMethod.put(value.owner() + "#" + value.method(), value);
-        for (RunPlan.Pooled value : dealt) byMethod.put(value.owner() + "#" + value.method(), value);
-        return List.copyOf(byMethod.values());
     }
 
     /**

@@ -1,0 +1,222 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.project.params;
+
+import com.botmaker.bot.params.Param;
+import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.project.managed.ManagedIds;
+import com.botmaker.java.grammar.BotAnnotation;
+import com.botmaker.java.grammar.ParamsFitter;
+import com.botmaker.java.grammar.SourceNames;
+import com.botmaker.plugin.api.source.ManagedValue;
+import com.botmaker.plugin.host.LoadedPlugin;
+import org.eclipse.jdt.core.dom.ASTVisitor;
+import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
+import org.eclipse.jdt.core.dom.Annotation;
+import org.eclipse.jdt.core.dom.AnnotationTypeDeclaration;
+import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.Expression;
+import org.eclipse.jdt.core.dom.FieldAccess;
+import org.eclipse.jdt.core.dom.MemberValuePair;
+import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.NormalAnnotation;
+import org.eclipse.jdt.core.dom.QualifiedName;
+import org.eclipse.jdt.core.dom.SimpleName;
+import org.eclipse.jdt.core.dom.SingleMemberAnnotation;
+import org.eclipse.jdt.core.dom.TypeDeclaration;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Every parameter's id as the bot's source spells it (spec {@code 2026-12-04-params-variants-design.md} §2): a
+ * {@link ParamKey} of its owner's coordinate and the constant its one mark holds. The bot's own mark is an annotation
+ * the bot declares, meta-annotated {@link Param.Marker}, owned by the bot's coordinate; a plugin's is its marker, owned
+ * by the plugin. Read off JDT trees, with or without bindings: {@link ParamKey#of} reads the same at run time.
+ */
+public final class ParamIds {
+
+    /** The canonical name of the meta-annotation a bot's marker carries. */
+    public static final String MARKER = Param.Marker.class.getCanonicalName();
+
+    private ParamIds() {}
+
+    /**
+     * Who owns which mark.
+     *
+     * @param bot           the bot's coordinate, {@code groupId:artifactId}
+     * @param botMarkers    the canonical names of the bot's own markers ({@link #botMarkers})
+     * @param pluginMarkers each plugin marker's canonical name, to its plugin's coordinate
+     */
+    public record Owners(String bot, Set<String> botMarkers, Map<String, String> pluginMarkers) {
+
+        public Owners {
+            botMarkers = Set.copyOf(botMarkers);
+            pluginMarkers = Map.copyOf(pluginMarkers);
+        }
+
+        /** The owners of {@code units}' marks: the bot's markers found in them, the plugins' from {@code plugins}. */
+        public static Owners of(String bot, Collection<CompilationUnit> units, Collection<LoadedPlugin> plugins) {
+            Map<String, String> markers = new LinkedHashMap<>();
+            for (LoadedPlugin plugin : plugins) {
+                for (ManagedValue<?> value : plugin.plugin().managedValues()) {
+                    markers.putIfAbsent(ManagedIds.Typed.of(value).markerCanonical(), plugin.coordinate().toString());
+                }
+            }
+            return new Owners(bot, ParamIds.botMarkers(units), markers);
+        }
+    }
+
+    /** One mark on a parameter: its owner's coordinate, the marker's canonical name, and the constant it holds. */
+    public record Mark(String owner, String marker, String constant) {
+
+        public ParamKey key() {
+            return new ParamKey(owner, constant);
+        }
+    }
+
+    /** Why the bot's parameters cannot be run as they are. */
+    public enum Kind {
+        /** A parameter carries no mark: it has no id. */
+        UNMARKED,
+        /** A parameter carries two marks: it has two ids. */
+        TWO_MARKS,
+        /** Two parameters carry one id. */
+        SAME_ID,
+        /** The bot's coordinate is a plugin's: their ids would mix. */
+        PLUGIN_COORDINATE
+    }
+
+    /**
+     * One refusal.
+     *
+     * @param group  the group class's simple name; empty for {@link Kind#PLUGIN_COORDINATE}
+     * @param method the parameter's method; empty for {@link Kind#PLUGIN_COORDINATE}
+     */
+    public record Refusal(Kind kind, String group, String method, String words) {}
+
+    /** The canonical names of the annotation types in {@code units} meta-annotated {@link Param.Marker}. */
+    public static Set<String> botMarkers(Collection<CompilationUnit> units) {
+        Set<String> out = new LinkedHashSet<>();
+        for (CompilationUnit unit : units) {
+            unit.accept(new ASTVisitor() {
+                @Override
+                public boolean visit(AnnotationTypeDeclaration type) {
+                    for (Object modifier : type.modifiers()) {
+                        if (modifier instanceof Annotation annotation
+                                && SourceNames.refersTo(annotation.getTypeName(), MARKER)) {
+                            out.add(canonicalOf(type));
+                        }
+                    }
+                    return true;
+                }
+            });
+        }
+        return out;
+    }
+
+    /** Every mark on {@code method} that {@code owners} know, in the order written. */
+    public static List<Mark> marks(MethodDeclaration method, Owners owners) {
+        List<Mark> out = new ArrayList<>();
+        for (Object modifier : method.modifiers()) {
+            if (!(modifier instanceof Annotation annotation)) continue;
+            Optional<String> constant = constantOf(annotation);
+            if (constant.isEmpty()) continue;
+            for (String marker : owners.botMarkers()) {
+                if (SourceNames.refersTo(annotation.getTypeName(), marker)) {
+                    out.add(new Mark(owners.bot(), marker, constant.get()));
+                }
+            }
+            owners.pluginMarkers().forEach((marker, plugin) -> {
+                if (SourceNames.refersTo(annotation.getTypeName(), marker)) {
+                    out.add(new Mark(plugin, marker, constant.get()));
+                }
+            });
+        }
+        return out;
+    }
+
+    /** {@code method}'s id: its one mark's key; empty with none or several. */
+    public static Optional<ParamKey> keyOf(MethodDeclaration method, Owners owners) {
+        List<Mark> marks = marks(method, owners);
+        return marks.size() == 1 ? Optional.of(marks.getFirst().key()) : Optional.empty();
+    }
+
+    /**
+     * What keeps the parameters of {@code units} from running: each parameter method of a {@code @Param} group
+     * ({@link ParamsFitter#isParameter}) needs exactly one mark, no two one id, and the bot's coordinate is no plugin's.
+     * Empty when they all can run.
+     */
+    public static List<Refusal> check(Collection<CompilationUnit> units, Owners owners) {
+        List<Refusal> out = new ArrayList<>();
+        if (owners.pluginMarkers().containsValue(owners.bot())) {
+            out.add(new Refusal(Kind.PLUGIN_COORDINATE, "", "", "The bot's coordinate " + owners.bot()
+                    + " is a plugin's: give the bot its own groupId:artifactId."));
+        }
+        Map<ParamKey, String> seen = new LinkedHashMap<>();
+        for (CompilationUnit unit : units) {
+            for (Object each : unit.types()) {
+                if (!(each instanceof TypeDeclaration type) || type.isInterface()) continue;
+                if (BotAnnotation.PARAM.on(type) == null) continue;
+                String group = type.getName().getIdentifier();
+                for (MethodDeclaration method : type.getMethods()) {
+                    if (!ParamsFitter.isParameter(method)) continue;
+                    String name = method.getName().getIdentifier();
+                    String said = group + "." + name + "()";
+                    List<Mark> marks = marks(method, owners);
+                    if (marks.isEmpty()) {
+                        out.add(new Refusal(Kind.UNMARKED, group, name, said + " has no id: mark it with the bot's "
+                                + "parameter marker."));
+                    } else if (marks.size() > 1) {
+                        out.add(new Refusal(Kind.TWO_MARKS, group, name, said + " has " + marks.size()
+                                + " ids: keep one mark."));
+                    } else {
+                        ParamKey key = marks.getFirst().key();
+                        String before = seen.putIfAbsent(key, said);
+                        if (before != null) {
+                            out.add(new Refusal(Kind.SAME_ID, group, name, said + " and " + before + " are both "
+                                    + key.text() + ": give each its own constant."));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The enum constant {@code annotation}'s {@code value} names; empty when it names none. */
+    static Optional<String> constantOf(Annotation annotation) {
+        Expression value = null;
+        if (annotation instanceof SingleMemberAnnotation single) value = single.getValue();
+        if (annotation instanceof NormalAnnotation normal) {
+            for (Object each : normal.values()) {
+                MemberValuePair pair = (MemberValuePair) each;
+                if (pair.getName().getIdentifier().equals("value")) value = pair.getValue();
+            }
+        }
+        return switch (value) {
+            case QualifiedName qualified -> Optional.of(qualified.getName().getIdentifier());
+            case SimpleName simple -> Optional.of(simple.getIdentifier());
+            case FieldAccess access -> Optional.of(access.getName().getIdentifier());
+            case null, default -> Optional.empty();
+        };
+    }
+
+    private static String canonicalOf(AbstractTypeDeclaration type) {
+        StringBuilder name = new StringBuilder(type.getName().getIdentifier());
+        for (var parent = type.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof AbstractTypeDeclaration outer) name.insert(0, outer.getName().getIdentifier() + ".");
+            if (parent instanceof CompilationUnit unit && unit.getPackage() != null) {
+                name.insert(0, unit.getPackage().getName().getFullyQualifiedName() + ".");
+            }
+        }
+        return name.toString();
+    }
+}

@@ -4,7 +4,6 @@
 package com.botmaker.core.run;
 
 import com.botmaker.bot.pools.Claims;
-import com.botmaker.core.run.agent.RunAgent;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.TracePlan;
 import com.botmaker.core.run.claims.PoolSources;
@@ -51,28 +50,21 @@ class PooledRunsTest {
     private static final String SECOND = "account-2@example.com";
 
     @Test
-    void twoRunsReadTheirOwnAccountAndFreeTheirRowsWhenTheyEnd(@TempDir Path dir) throws Exception {
+    void twoRunsAreHeldWhileTheyRunAndFreedWhenTheyEnd(@TempDir Path dir) throws Exception {
         RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
-        PoolSources.Read read = read(FIRST, SECOND);
-        assertEquals(Optional.empty(), PooledRuns.unfit(location(PooledParams.class), read));
 
-        PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), read, SeveralAsk.of(2), registry,
-                launcher(dir, registry));
+        PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), read(FIRST, SECOND),
+                SeveralAsk.of(2), registry, launcher(dir, registry));
         assertEquals(2, outcome.started().size(), outcome.words());
         assertEquals(2, registry.live().size(), "held while they run");
-
-        List<String> said = new ArrayList<>();
-        for (PooledRuns.Started run : outcome.started()) said.add(finished(run.process()).output());
-        assertTrue(said.stream().anyMatch(out -> out.contains("account=" + FIRST)), said.toString());
-        assertTrue(said.stream().anyMatch(out -> out.contains("account=" + SECOND)), said.toString());
-        assertTrue(said.stream().noneMatch(out -> out.contains("account=body")), said.toString());
+        for (PooledRuns.Started run : outcome.started()) assertEquals(0, finished(run.process()).exit());
         awaitEmpty(registry);
     }
 
     @Test
     void aCountAndAnAllOrNoneThatFallsShortHoldAndStartNothing(@TempDir Path dir) {
         RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
-        PooledRuns.Launcher never = (runId, pooled) -> {
+        PooledRuns.Launcher never = runId -> {
             throw new AssertionError("nothing starts");
         };
 
@@ -97,10 +89,10 @@ class PooledRunsTest {
         RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
         PooledRuns.Launcher real = launcher(dir, registry);
         List<String> launched = new ArrayList<>();
-        PooledRuns.Launcher secondFails = (runId, pooled) -> {
+        PooledRuns.Launcher secondFails = runId -> {
             launched.add(runId);
             if (launched.size() == 2) throw new IOException("no JVM");
-            return real.launch(runId, pooled);
+            return real.launch(runId);
         };
 
         PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), read(FIRST, SECOND),
@@ -183,31 +175,6 @@ class PooledRunsTest {
         throw new AssertionError("the run ended before it claimed");
     }
 
-    @Test
-    void aPoolThatNoLongerListsWhatWasDealtStopsTheRunBeforeItsMain(@TempDir Path dir) throws Exception {
-        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
-        // Read before an edit the run's compile has: the pool lists another account now.
-        PoolSources.Read read = read(FIRST, "account-3@example.com");
-
-        PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), read, SeveralAsk.of(1), registry,
-                launcher(dir, registry));
-        Finished run = finished(outcome.started().getFirst().process());
-        assertEquals(RunAgent.STOPPED, run.exit(), run.output());
-        assertTrue(run.output().contains("PooledPools.accounts()"), run.output());
-        assertTrue(!run.output().contains("account="), "the bot's main never ran: " + run.output());
-        awaitEmpty(registry);
-    }
-
-    @Test
-    void aMethodTheCompileLacksRefusesTheStart() throws Exception {
-        PoolReader.Filled gone = new PoolReader.Filled(PooledParams.class.getName(), "login", "()Ljava/lang/String;",
-                String.class, String.class);
-        PoolSources.Read read = PoolSources.ofBot("bot", List.of(new PoolReader.Reading(PooledPools.class.getName(),
-                "accounts", Optional.of(gone), Optional.empty(), values(FIRST), 0, 1, false, "")));
-        Optional<String> why = PooledRuns.unfit(location(PooledParams.class), read);
-        assertTrue(why.orElseThrow().contains("PooledParams.login() is not in the compiled bot"), why.get());
-    }
-
     private static PoolSources.Read read(String... accounts) {
         PoolReader.Filled filled = new PoolReader.Filled(PooledParams.class.getName(), "account",
                 "()Ljava/lang/String;", String.class, String.class);
@@ -223,13 +190,14 @@ class PooledRunsTest {
 
     /** Starts {@link PooledBot} in a JVM of its own with the run agent, as {@code CodeExecutionService} does. */
     private static PooledRuns.Launcher launcher(Path dir, RunRegistry registry, String... args) {
-        return (runId, pooled) -> {
+        return runId -> {
             try {
                 RunAgentJar.Jars jars = RunAgentJar.jars();
                 Path tests = location(PooledBot.class);
                 Path plan = dir.resolve("plan-" + runId + ".properties");
                 new RunPlan(new TracePlan(Set.of(tests), Set.of(), Set.of()), Optional.of(dir.resolve(RunLog.FOLDER)),
-                        jars.inner(), pooled, Optional.of(runId), Optional.of(registry.folder())).write(plan);
+                        jars.inner(), Optional.of(runId), Optional.of(registry.folder()), Optional.empty(), true)
+                        .write(plan);
                 String classpath = String.join(File.pathSeparator, tests.toString(),
                         location(StudioPlugin.class).toString(), location(Claims.class).toString(),
                         location(Diag.class).toString(),

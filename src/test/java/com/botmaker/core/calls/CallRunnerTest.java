@@ -17,6 +17,7 @@ import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.shared.ipc.IpcEnv;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryServer;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,6 +48,8 @@ class CallRunnerTest {
     private static final String GROUP = "com.github.x";
     private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee");
     private static final String LOGIN = "com.callee.params.bot.Login";
+    /** A call's sets reach no run until the called bot runs on a variant (plan 2026-12-04-params-variants). */
+    static final String PHASE_5 = "params-variants phase 5: a call's sets become the called bot's variant";
 
     @TempDir
     Path root;
@@ -80,7 +83,7 @@ class CallRunnerTest {
         environment.put(IpcEnv.PORT, channel.environment().get(IpcEnv.PORT));
         environment.put(IpcEnv.TOKEN, channel.environment().get(IpcEnv.TOKEN));
         try {
-            Process process = SideRunner.startCall(build, held, List.of(), root.resolve("end.txt"), environment);
+            Process process = SideRunner.startCall(build, held, root.resolve("end.txt"), environment);
             assertTrue(process.waitFor(60, TimeUnit.SECONDS), "the caller ends");
             assertEquals(0, process.exitValue(), Files.readString(caller.resolve("target/" + SideRunner.OUTPUT)));
         } finally {
@@ -94,6 +97,7 @@ class CallRunnerTest {
     }
 
     @Test
+    @Disabled(PHASE_5)
     void aSetReachesOnlyThisCallersCall() throws Exception {
         Path callee = callee("""
                 java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
@@ -115,6 +119,7 @@ class CallRunnerTest {
     }
 
     @Test
+    @Disabled(PHASE_5)
     void aSetOfAParameterTheBotLacksFailsTheCall() throws Exception {
         callee("");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
@@ -171,6 +176,7 @@ class CallRunnerTest {
     }
 
     @Test
+    @Disabled(PHASE_5)
     void aValueNoPluginOfTheCalledBotReadsStopsIt() throws Exception {
         Path callee = callee("""
                 java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().key().name());
@@ -226,7 +232,7 @@ class CallRunnerTest {
                     }
                 }
                 """.formatted(body));
-        Path group = dir.resolve("starting-params/bot/Login.java");
+        Path group = dir.resolve("src/main/java/com/callee/params/bot/Login.java");
         Files.createDirectories(group.getParent());
         Files.writeString(group, """
                 package com.callee.params.bot;
@@ -271,12 +277,9 @@ class CallRunnerTest {
                     }
                 }
                 """;
-        for (String file : List.of("starting-params/bot/Account.java",
-                "src/main/java/com/caller/params/bot/Account.java")) {
-            Path path = dir.resolve(file);
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, group.formatted(file.startsWith("starting") ? "caller-start" : name));
-        }
+        Path path = dir.resolve("src/main/java/com/caller/params/bot/Account.java");
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, group.formatted(name));
         return dir;
     }
 
