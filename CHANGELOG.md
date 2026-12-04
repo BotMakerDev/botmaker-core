@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A parameter is declared once: `params/` is versioned (git no longer excludes it) and is the bot's only copy.
+  Compile, a side build and a called bot's inputs read the declarations as ordinary sources; a bot still holding
+  `starting-params/` is moved (`ParamsMigration`) before a home or side build. Bind, new groups, pools, renames,
+  Forget and *Make this the starting value* write that one file (`JavaParameters.rewriteStarting` and `startingFile`,
+  `MisplacedParams.Moves.starting` and `FieldParameters.Plan.starting` are gone). Forget no longer clears a
+  `@Param.Kept` time from the declaration.
 - A bot with no `starting-params/` keeps a group parameter's value as data: the Parameters window shows, sets and
   forgets a line of `.botmaker/values.lines` (`StoredParameters`), and *Make this the starting value* writes the
   shown value into the declaration's body and spends the line. A value `Canonical` cannot write is refused, said on

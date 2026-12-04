@@ -102,7 +102,6 @@ class FieldParametersTest {
         assertTrue(written.contains("return 3;"), written);
         assertFalse(written.contains("category"), "the group is the category: " + written);
         assertTrue(written.contains("description = \"Tries\""), written);
-        assertEquals(written, plan.starting().get(JavaParameters.startingFile(config, group).orElseThrow()));
         String read = plan.rewrites().get(source(config, "Reader"));
         assertTrue(read.contains("return new Parameters().tries() + new Parameters().rounds();"), read);
         String imported = "import " + config.parametersPackage() + ".bot.Parameters;";
@@ -144,7 +143,6 @@ class FieldParametersTest {
             assertTrue(kept.contains("public static final int delay = 5;"), kept);
             assertFalse(kept.replace("Parameters", "").contains("Param"), kept);
             assertFalse(plan.rewrites().containsKey(source(config, "Reader")), plan.toString());
-            assertTrue(plan.starting().isEmpty(), plan.toString());
         }
     }
 
@@ -184,8 +182,6 @@ class FieldParametersTest {
                 "Parameters", holder(config,
                         "    @Param(visibility = Param.PUBLIC) public static int[] slots = {1, 2};"),
                 "Reader", reader(config, "return Parameters.slots.length;")));
-
-        assertTrue(plan.starting().isEmpty(), plan.toString());
     }
 
     @Test
@@ -229,7 +225,6 @@ class FieldParametersTest {
                 "Reader", reader(config, "return Parameters.class.getModifiers();")));
 
         assertTrue(plan.isEmpty(), plan.toString());
-        assertTrue(plan.starting().isEmpty(), plan.toString());
         assertEquals(1, plan.left().size(), plan.toString());
     }
 

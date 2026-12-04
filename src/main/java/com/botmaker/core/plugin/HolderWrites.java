@@ -220,9 +220,6 @@ final class HolderWrites {
                     changed.add(file);
                 }
             });
-            moves.starting().forEach((file, text) -> {
-                if (ProjectWrites.replace(config, file, text, BotWrites.HISTORY_LABEL)) changed.add(file);
-            });
         } catch (UncheckedIOException e) {
             System.err.println("Warning: parameters were not moved to their groups: " + e.getCause().getMessage());
             writes.redraw(changed);

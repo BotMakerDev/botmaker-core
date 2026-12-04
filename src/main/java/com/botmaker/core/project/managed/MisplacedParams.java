@@ -37,16 +37,14 @@ import java.util.Set;
 /**
  * A plugin's parameter written in another group than its holder's, moved there whole (2026-11-05): the plugin
  * moved it, say the SDK's {@code capture} from {@code Sdk} to {@code Game}, and a bind found it in the old group.
- * The method goes as the user has it, comments and value included, in {@code params/} and in its starting copy
- * under {@code starting-params/}, so the fitter finds the pair where it looks. A group the move leaves empty goes,
- * both copies; the group it goes to is written when the bot lacks it.
+ * The method goes as the user has it, comments and value included. A group the move leaves empty goes; the group
+ * it goes to is written when the bot lacks it.
  *
  * <p>The group the parameter sits in is found by the plugin's mark on its method, wherever under {@code params/}
- * it is. A move is skipped, and said in {@link Moves#left()}, when the starting copy lacks the method — nothing
- * here invents a starting value — when the target group has a method of that name already, or when the bot would
- * no longer compile.
+ * it is. A move is skipped, and said in {@link Moves#left()}, when the target group has a method of that name
+ * already, or when the bot would no longer compile.
  *
- * <p>Pure, over the bot's one parse and the starting copies on disk: nothing is written.
+ * <p>Pure, over the bot's one parse: nothing is written.
  */
 public final class MisplacedParams {
 
@@ -56,17 +54,14 @@ public final class MisplacedParams {
      * The bot after the moves.
      *
      * @param rewrites each file under {@code params/} written or created, with its whole new text
-     * @param starting each starting copy written or created, outside the sources, with its whole new text
-     * @param deleted  each group file the moves emptied, in {@code params/} and in {@code starting-params/}
+     * @param deleted  each group file the moves emptied
      * @param moved    what was moved, one sentence each
      * @param left     what was not, and why, one sentence each
      */
-    public record Moves(Map<Path, String> rewrites, Map<Path, String> starting, Set<Path> deleted,
-                        List<String> moved, List<String> left) {
+    public record Moves(Map<Path, String> rewrites, Set<Path> deleted, List<String> moved, List<String> left) {
 
         public Moves {
             rewrites = Map.copyOf(rewrites);
-            starting = Map.copyOf(starting);
             deleted = Set.copyOf(deleted);
             moved = List.copyOf(moved);
             left = List.copyOf(left);
@@ -74,7 +69,7 @@ public final class MisplacedParams {
 
         /** Whether the moves change nothing. */
         public boolean isEmpty() {
-            return rewrites.isEmpty() && starting.isEmpty() && deleted.isEmpty();
+            return rewrites.isEmpty() && deleted.isEmpty();
         }
     }
 
@@ -126,8 +121,6 @@ public final class MisplacedParams {
         });
 
         Map<Path, String> sources = new LinkedHashMap<>(index.sources());
-        Map<Path, String> starting = new LinkedHashMap<>();
-        Set<Path> startingGone = new LinkedHashSet<>();
         BotIndex current = index;
         List<String> moved = new ArrayList<>();
         List<String> left = new ArrayList<>();
@@ -136,32 +129,11 @@ public final class MisplacedParams {
             if (home == null || home.file().equals(each.file()) || !sources.containsKey(each.file())) continue;
             String name = each.className() + "." + each.method() + "()";
             String why = name + " belongs in the group " + home.holder();
-            Path fromStarting = JavaParameters.startingFile(config, each.file()).map(MisplacedParams::normal)
-                    .orElse(null);
-            Path toStarting = JavaParameters.startingFile(config, home.file()).map(MisplacedParams::normal)
-                    .orElse(null);
-            String fromStartingText = fromStarting == null || startingGone.contains(fromStarting) ? null
-                    : starting.computeIfAbsent(fromStarting, MisplacedParams::read);
-            // A starting copy an earlier move emptied is gone, whatever the disk still holds.
-            String toStartingRead = toStarting == null || startingGone.contains(toStarting) ? null
-                    : starting.computeIfAbsent(toStarting, MisplacedParams::read);
-            String empty = sources.containsKey(home.file()) && toStartingRead != null ? null
-                    : ManagedHolders.emptyGroup(config, home.plugin(), home.holder());
-            String toText = sources.getOrDefault(home.file(), empty);
-            String toStartingText = toStarting == null ? null : Optional.ofNullable(toStartingRead).orElse(empty);
-            if (fromStartingText == null || toStartingText == null) {
-                left.add(why + ", but its starting copy in starting-params/ is missing, so it was not moved.");
-                continue;
-            }
+            String toText = sources.getOrDefault(home.file(),
+                    ManagedHolders.emptyGroup(config, home.plugin(), home.holder()));
             Optional<Moved> inParams = move(sources.get(each.file()), toText, each.className(), each.method(),
                     home.holder());
-            Optional<Moved> inStarting = move(fromStartingText, toStartingText, each.className(), each.method(),
-                    home.holder());
-            if (inStarting.isEmpty() && missing(fromStartingText, each.className(), each.method())) {
-                left.add(why + ", but its starting copy in starting-params/ is missing, so it was not moved.");
-                continue;
-            }
-            if (inParams.isEmpty() || inStarting.isEmpty()) {
+            if (inParams.isEmpty()) {
                 left.add(why + ", which has a method of that name already, so it was not moved; merge the two by"
                         + " hand.");
                 continue;
@@ -179,14 +151,6 @@ public final class MisplacedParams {
             }
             sources = tried;
             current = after;
-            starting.put(toStarting, inStarting.get().to());
-            startingGone.remove(toStarting);
-            if (inStarting.get().from() == null) {
-                starting.remove(fromStarting);
-                startingGone.add(fromStarting);
-            } else {
-                starting.put(fromStarting, inStarting.get().from());
-            }
             moved.add(name + " was moved to the group " + home.holder() + ", where its plugin declares it now.");
         }
 
@@ -196,16 +160,7 @@ public final class MisplacedParams {
         });
         Set<Path> deleted = new LinkedHashSet<>(index.sources().keySet());
         deleted.removeAll(sources.keySet());
-        Map<Path, String> startingWrites = new LinkedHashMap<>();
-        if (!moved.isEmpty()) {
-            starting.forEach((file, text) -> {
-                if (text != null && !text.equals(read(file))) startingWrites.put(file, text);
-            });
-            for (Path gone : startingGone) {
-                if (Files.isRegularFile(gone)) deleted.add(gone);
-            }
-        }
-        return new Moves(rewrites, startingWrites, deleted, moved, left);
+        return new Moves(rewrites, deleted, moved, left);
     }
 
     /**
@@ -238,11 +193,6 @@ public final class MisplacedParams {
         members.insertLast(in.createStringPlaceholder(text, ASTNode.METHOD_DECLARATION), null);
         addImports(in, target, source, moving);
         return Optional.of(new Moved(fromAfter, AstRewriteHelper.applyRewrite(in, to)));
-    }
-
-    /** Whether {@code source} lacks {@code className.method}. */
-    private static boolean missing(String source, String className, String method) {
-        return method(BotParser.syntax(source), className, method) == null;
     }
 
     private static MethodDeclaration method(CompilationUnit unit, String className, String name) {
@@ -326,14 +276,6 @@ public final class MisplacedParams {
     }
 
     /** {@code file}'s text, or null when it is not there. */
-    private static String read(Path file) {
-        try {
-            return Files.isRegularFile(file) ? Files.readString(file) : null;
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
     private static Path normal(Path path) {
         return path.toAbsolutePath().normalize();
     }

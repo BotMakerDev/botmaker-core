@@ -4,7 +4,6 @@
 package com.botmaker.core.project.managed;
 
 import com.botmaker.core.project.ProjectConfig;
-import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.bot.params.Param;
 import com.botmaker.plugin.api.source.ManagedValue;
@@ -83,21 +82,10 @@ class MisplacedParamsTest {
                 .toAbsolutePath().normalize();
     }
 
-    private static Path starting(ProjectConfig config, String folder, String className) {
-        return config.projectPath().resolve(ParamsFitter.STARTING).resolve(folder.replace('.', '/'))
-                .resolve(className + ".java").toAbsolutePath().normalize();
-    }
-
-    private static void write(Path file, String text) throws IOException {
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, text);
-    }
-
     @Test
-    void aParamMovesToItsHoldersGroupWithItsBody(@TempDir Path dir) throws IOException {
+    void aParamMovesToItsHoldersGroupWithItsBody(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
         Path sdk = params(config, segment(), "Sdk");
-        write(starting(config, segment(), "Sdk"), group(config, segment(), "Sdk", "true", true));
 
         MisplacedParams.Moves moves = MisplacedParams.plan(config,
                 index(config, Map.of(sdk, group(config, segment(), "Sdk", "false", true))), BY_PLUGIN);
@@ -108,56 +96,39 @@ class MisplacedParamsTest {
                 moves.left() + "\n" + values);
         String left = moves.rewrites().get(sdk);
         assertTrue(left != null && !left.contains("doSetup") && left.contains("pause()"), left);
-        String startingValues = moves.starting().get(starting(config, segment(), "Values"));
-        assertTrue(startingValues != null && startingValues.contains("return true;"), startingValues);
-        assertFalse(moves.starting().get(starting(config, segment(), "Sdk")).contains("doSetup"));
         assertTrue(moves.deleted().isEmpty(), moves.deleted().toString());
         assertEquals(1, moves.moved().size(), moves.moved().toString());
     }
 
     @Test
-    void theEmptiedGroupPairIsDeleted(@TempDir Path dir) throws IOException {
+    void theEmptiedGroupIsDeleted(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
         Path sdk = params(config, segment(), "Sdk");
-        write(starting(config, segment(), "Sdk"), group(config, segment(), "Sdk", "true", false));
 
         MisplacedParams.Moves moves = MisplacedParams.plan(config,
                 index(config, Map.of(sdk, group(config, segment(), "Sdk", "false", false))), BY_PLUGIN);
 
-        assertEquals(Set.of(sdk, starting(config, segment(), "Sdk")), moves.deleted(), moves.left().toString());
+        assertEquals(Set.of(sdk), moves.deleted(), moves.left().toString());
         assertTrue(moves.rewrites().containsKey(params(config, segment(), "Values")));
         assertFalse(moves.rewrites().containsKey(sdk));
     }
 
     @Test
-    void aMissingStartingCopySkipsTheMove(@TempDir Path dir) {
-        ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
-        Path sdk = params(config, segment(), "Sdk");
-
-        MisplacedParams.Moves moves = MisplacedParams.plan(config,
-                index(config, Map.of(sdk, group(config, segment(), "Sdk", "false", true))), BY_PLUGIN);
-
-        assertTrue(moves.isEmpty(), moves.rewrites().keySet().toString());
-        assertTrue(moves.left().getFirst().contains("starting copy"), moves.left().toString());
-    }
-
-    @Test
-    void aGroupInAnotherPackageIsFoundByItsMarks(@TempDir Path dir) throws IOException {
+    void aGroupInAnotherPackageIsFoundByItsMarks(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
         Path old = params(config, "test", "Old");
-        write(starting(config, "test", "Old"), group(config, "test", "Old", "true", false));
 
         MisplacedParams.Moves moves = MisplacedParams.plan(config,
                 index(config, Map.of(old, group(config, "test", "Old", "false", false))), BY_PLUGIN);
 
         assertTrue(moves.rewrites().get(params(config, segment(), "Values")).contains("return false;"),
                 moves.left().toString());
-        assertEquals(Set.of(old, starting(config, "test", "Old")), moves.deleted());
+        assertEquals(Set.of(old), moves.deleted());
     }
 
-    /** One move empties a group another move then fills: the emptied starting copy is not read back from disk. */
+    /** One move empties a group another move then fills: the group is rewritten, not deleted. */
     @Test
-    void aGroupOneMoveEmptiesAnotherFills(@TempDir Path dir) throws IOException {
+    void aGroupOneMoveEmptiesAnotherFills(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
         Path sdk = params(config, segment(), "Sdk");
         Path old = params(config, "test", "Old");
@@ -175,18 +146,13 @@ class MisplacedParamsTest {
                     }
                 }
                 """.formatted(config.mainPackage(), TestValue.class.getCanonicalName(), Param.class.getCanonicalName());
-        write(starting(config, segment(), "Sdk"), group(config, segment(), "Sdk", "true", false));
-        write(starting(config, "test", "Old"), oldPause);
 
         MisplacedParams.Moves moves = MisplacedParams.plan(config, index(config,
                 Map.of(sdk, group(config, segment(), "Sdk", "false", false), old, oldPause)), BY_PLUGIN);
 
-        String startingSdk = moves.starting().get(starting(config, segment(), "Sdk"));
-        assertTrue(startingSdk != null && startingSdk.contains("pause()") && !startingSdk.contains("doSetup"),
-                moves.left() + "\n" + startingSdk);
         String paramsSdk = moves.rewrites().get(sdk);
         assertTrue(paramsSdk != null && paramsSdk.contains("pause()") && !paramsSdk.contains("doSetup"), paramsSdk);
-        assertEquals(Set.of(old, starting(config, "test", "Old")), moves.deleted());
+        assertEquals(Set.of(old), moves.deleted());
     }
 
     private static BotIndex index(ProjectConfig config, Map<Path, String> sources) {

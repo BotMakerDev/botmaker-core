@@ -416,15 +416,6 @@ public final class PluginUpgradeService {
                     List.of());
         }
         if (plan.isEmpty()) return new Values(0, plan.repaired(), plan.left(), List.of());
-        // The starting copies first: a failure here leaves the bot's code as it was.
-        try {
-            for (Map.Entry<Path, String> copy : plan.starting().entrySet()) {
-                Files.createDirectories(copy.getKey().getParent());
-                Files.writeString(copy.getKey(), copy.getValue());
-            }
-        } catch (IOException e) {
-            throw new RuntimeException("The starting values could not be written: " + e.getMessage(), e);
-        }
         write(plan.rewrites(), plan.deleted());
         return new Values(plan.rewrites().size() + plan.deleted().size(), plan.repaired(), plan.left(),
                 List.copyOf(plan.deleted()));

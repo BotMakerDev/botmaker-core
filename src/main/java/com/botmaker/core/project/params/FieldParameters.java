@@ -78,23 +78,20 @@ public final class FieldParameters {
      *
      * @param rewrites the bot's sources changed or created, by absolute path
      * @param deleted  the holders nothing is left in
-     * @param starting the group files of {@code starting-params/}, outside the sources
      * @param repaired what it moved, one sentence each
      * @param left     what it kept as written, one sentence each
      */
-    public record Plan(Map<Path, String> rewrites, Set<Path> deleted, Map<Path, String> starting,
-                       List<String> repaired, List<String> left) {
+    public record Plan(Map<Path, String> rewrites, Set<Path> deleted, List<String> repaired, List<String> left) {
 
         public Plan {
             rewrites = Map.copyOf(rewrites);
             deleted = Set.copyOf(deleted);
-            starting = Map.copyOf(starting);
             repaired = List.copyOf(repaired);
             left = List.copyOf(left);
         }
 
         private static Plan leaving(List<String> left) {
-            return new Plan(Map.of(), Set.of(), Map.of(), List.of(), left);
+            return new Plan(Map.of(), Set.of(), List.of(), left);
         }
 
         public boolean isEmpty() {
@@ -161,14 +158,13 @@ public final class FieldParameters {
         }
 
         Map<Path, String> groups = new LinkedHashMap<>();
-        Map<Path, String> starting = new LinkedHashMap<>();
         List<Field> moving = new ArrayList<>();
         List<String> repaired = new ArrayList<>();
         for (Field field : candidates) {
             VariableDeclarationFragment fragment = fragmentOf(units, field);
             JavaParameter parameter = field.parameter();
             Optional<String> why = whyItStays(units, field, fragment, keys);
-            if (why.isEmpty() && !addToGroup(config, index, grammar, parameter, fragment, groups, starting)) {
+            if (why.isEmpty() && !addToGroup(config, index, grammar, parameter, fragment, groups)) {
                 why = Optional.of("params/bot/" + parameter.className() + ".java cannot take it: it has a parameter of"
                         + " that name, or its type cannot be written");
             }
@@ -216,7 +212,7 @@ public final class FieldParameters {
                         AstRewriteHelper.applyRewrite(rewriter, index.sources().get(file))));
             }
         });
-        return new Plan(rewrites, deleted, starting, repaired, left);
+        return new Plan(rewrites, deleted, repaired, left);
     }
 
     private static String stays(JavaParameter parameter, String why) {
@@ -299,10 +295,10 @@ public final class FieldParameters {
         return stuck[0] ? Optional.empty() : Optional.of(List.copyOf(imports));
     }
 
-    /** The field as a method of its group, in {@code groups} and {@code starting}; false when one will not take it. */
+    /** The field as a method of its group, in {@code groups}; false when one will not take it. */
     private static boolean addToGroup(ProjectConfig config, BotIndex index, ValueGrammar grammar,
                                       JavaParameter parameter, VariableDeclarationFragment fragment,
-                                      Map<Path, String> groups, Map<Path, String> starting) {
+                                      Map<Path, String> groups) {
         Expression initializer = fragment.getInitializer();
         // `int[] slots = {1, 2}` is no expression a method can return.
         if (initializer instanceof ArrayInitializer) return false;
@@ -312,19 +308,12 @@ public final class FieldParameters {
         JavaValue value = new JavaValue(initializer, imports, written.source());
         String className = parameter.className();
         Path file = JavaParameters.ownGroupFile(config, className).toAbsolutePath().normalize();
-        Optional<Path> startingFile = JavaParameters.startingFile(config, file);
-        if (startingFile.isEmpty()) return false;
         String source = groups.containsKey(file) ? groups.get(file)
                 : index.sources().containsKey(file) ? index.sources().get(file)
                 : read(file).orElseGet(() -> JavaParameters.emptyGroup(config, className));
-        String copy = starting.containsKey(startingFile.get()) ? starting.get(startingFile.get())
-                // Never seeded from params/: that file is private, its values this computer's; this one is committed.
-                : read(startingFile.get()).orElseGet(() -> JavaParameters.emptyGroup(config, className));
         String withMethod = withMethod(source, grammar, parameter, value);
-        String copyWithMethod = withMethod(copy, grammar, parameter, value);
-        if (withMethod.equals(source) || copyWithMethod.equals(copy)) return false;
+        if (withMethod.equals(source)) return false;
         groups.put(file, withMethod);
-        starting.put(startingFile.get(), copyWithMethod);
         return true;
     }
 
