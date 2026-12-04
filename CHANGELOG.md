@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- An ordinary run (a plain run, a pooled run, a run of a bot not open) hands its agent the bot's stored values
+  (`.botmaker/values.lines`) as a file beside its plan; a run handed none of its own gets them, and a stale file is
+  removed when none are stored.
 - `ParamsMigration` moves a bot from `params/` + `starting-params/` to a declaration and stored data: the starting copy
   becomes the committed declaration, each changed value a private line of `.botmaker/values.lines`, both old folders
   copied to `.botmaker/old-params/` first, and `/src/main/java/**/params/` leaves the bot's git exclude. A value

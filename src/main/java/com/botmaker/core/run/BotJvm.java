@@ -11,6 +11,7 @@ import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.runlog.RunLog;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
+import com.botmaker.core.run.values.StoredValues;
 import com.botmaker.core.run.agent.TracePlan;
 
 import java.io.IOException;
@@ -179,8 +180,29 @@ public final class BotJvm {
         TracePlan trace = new TracePlan(Set.of(classes), Set.copyOf(offered),
                 settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()));
         new RunPlan(trace, Optional.of(config.projectPath().resolve(RunLog.FOLDER)), jars.inner(), pooled, runId,
-                registry, hostValues, several, values).write(plan);
+                registry, hostValues, several, values.or(() -> storedFile(config, plan))).write(plan);
         return List.of("-javaagent:" + jars.agent() + "=" + plan);
+    }
+
+    /**
+     * The values file of a run that was handed none: the user's stored values of this bot, beside {@code plan}, a
+     * file of the run's own that the next run rewrites. Empty when none are stored (a stale file is removed), or when
+     * it cannot be written: the run then reads each body's default, never a half-written file.
+     */
+    static Optional<Path> storedFile(ProjectConfig config, Path plan) {
+        Path target = plan.resolveSibling(plan.getFileName().toString().replaceFirst("\\.properties$", ".lines"));
+        try {
+            RunValues stored = StoredValues.read(config.projectPath());
+            if (stored.sliceNames().isEmpty()) {
+                Files.deleteIfExists(target);
+                return Optional.empty();
+            }
+            Files.writeString(target, stored.format());
+            return Optional.of(target);
+        } catch (IOException | RuntimeException e) {
+            System.err.println("Runs this time on each parameter's default: " + e.getMessage());
+            return Optional.empty();
+        }
     }
 
     /** Where {@link #runAgent} writes the plan the agent reads once, at the JVM's start. */
