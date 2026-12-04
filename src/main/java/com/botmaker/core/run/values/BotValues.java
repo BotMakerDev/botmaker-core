@@ -118,18 +118,37 @@ public final class BotValues {
     /** An edit no parameter takes: its id, where it was, its value's Java, and why. */
     public record Orphan(ParamKey key, String group, String method, String java, Reason reason) {}
 
+    /** Where the values of each bot a bot calls are kept, in its own project. */
+    public static final String CALLS = "calls";
+
     private final ValueProject project;
+    /** Where these values' files are: the project's folder, or a called bot's folder under its {@value #CALLS}. */
+    private final Path root;
+    /** Whose values these are, {@code groupId:artifactId}. */
     private final String bot;
+    /** Whose project holds them: {@link #bot} itself, or the bot that calls it. */
+    private final String projectBot;
     private final Object lock;
     private final HostFolderHistory history;
 
     private BotValues(Path folder, String groupId, String artifactId) {
         this.project = new ValueProject(folder, "this PC's values of " + artifactId);
+        this.root = folder;
         this.bot = groupId + ":" + artifactId;
+        this.projectBot = bot;
         this.lock = LOCKS.computeIfAbsent(folder.toAbsolutePath().normalize(), key -> new Object());
         this.history = new HostFolderHistory(folder, project, this::locked, () -> {
         }, Optional::empty, message -> {
         });
+    }
+
+    private BotValues(BotValues top, String groupId, String artifactId) {
+        this.project = top.project;
+        this.root = top.root.resolve(CALLS).resolve(groupId).resolve(artifactId);
+        this.bot = groupId + ":" + artifactId;
+        this.projectBot = top.projectBot;
+        this.lock = top.lock;
+        this.history = top.history;
     }
 
     /** The values of the bot {@code groupId:artifactId} under {@code configRoot}; nothing is made on disk yet. */
@@ -137,13 +156,27 @@ public final class BotValues {
         return new BotValues(folder(configRoot, groupId, artifactId), groupId, artifactId);
     }
 
+    /**
+     * The values of the bot {@code groupId:artifactId} when this bot calls it (spec § Calls and the tree): kept in this
+     * bot's project, under {@code calls/<groupId>/<artifactId>/}, each change a commit of it and undone by its
+     * {@link #history}. The called bot's own values, which it runs on alone, are not these. Its facts are its own:
+     * none is kept here.
+     *
+     * @throws IllegalStateException on a view already: a tree is flattened, so only its top keeps the calls
+     */
+    public BotValues calls(String groupId, String artifactId) {
+        if (!root.equals(project.folder())) throw new IllegalStateException("only a top bot keeps its calls' values");
+        return new BotValues(this, groupId, artifactId);
+    }
+
     /** {@code <configRoot>/bots/<groupId>/<artifactId>}. */
     public static Path folder(Path configRoot, String groupId, String artifactId) {
         return configRoot.resolve("bots").resolve(groupId).resolve(artifactId);
     }
 
+    /** Where these values' files are: the project's folder, or a called bot's folder in it. */
     public Path folder() {
-        return project.folder();
+        return root;
     }
 
     /** The undo of these values: ↶ and ↷ over the folder's commits. */
@@ -276,7 +309,12 @@ public final class BotValues {
     /** {@code facts/<key>/}: a key is a hash or {@code default}, never a value. */
     private Path factsRoot(String key) {
         if (!FactKey.valid(key)) throw new IllegalArgumentException("not a facts key: " + key);
-        return project.folder().resolve("facts").resolve(key);
+        return root.resolve("facts").resolve(key);
+    }
+
+    /** {@code src/main/java} of {@link #root}. */
+    private Path sourceRoot() {
+        return root.resolve("src").resolve("main").resolve("java");
     }
 
     /** When {@code method}'s value was read, {@code @Param.Kept(at = …)}. */
@@ -525,7 +563,7 @@ public final class BotValues {
         ParamIds.Owners known = known(owners);
         List<Entry> orphans = new ArrayList<>();
         for (Reason reason : Reason.values()) orphans.addAll(read(orphansRoot(reason), known, reason));
-        return new Stored(true, read(project.sourceRoot(), known, Reason.NO_KEY), orphans, owners);
+        return new Stored(true, read(sourceRoot(), known, Reason.NO_KEY), orphans, owners);
     }
 
     /** Who owns each marker {@code owners} names: the bot, or a plugin. */
@@ -599,7 +637,7 @@ public final class BotValues {
     /** Each file the model is, by path: one class per group, its edits' imports and methods. */
     private Map<Path, String> files(Stored model) {
         Map<Path, String> out = new TreeMap<>();
-        layOut(project.sourceRoot(), model.live(), out);
+        layOut(sourceRoot(), model.live(), out);
         for (Reason reason : Reason.values()) {
             layOut(orphansRoot(reason), model.orphans().stream().filter(entry -> entry.reason() == reason).toList(),
                     out);
@@ -646,7 +684,7 @@ public final class BotValues {
 
     /** {@code src/orphans/<reason>/}: an orphan's folder says why it is one. */
     private Path orphansRoot(Reason reason) {
-        return project.folder().resolve("src").resolve("orphans").resolve(reason.name().toLowerCase(Locale.ROOT));
+        return root.resolve("src").resolve("orphans").resolve(reason.name().toLowerCase(Locale.ROOT));
     }
 
     private static List<Path> javaFiles(Path root) {
@@ -660,7 +698,7 @@ public final class BotValues {
 
     private Map<String, String> readOwners() {
         Map<String, String> out = new TreeMap<>();
-        Path file = project.folder().resolve(OWNERS);
+        Path file = root.resolve(OWNERS);
         if (!Files.isRegularFile(file)) return out;
         Properties properties = new Properties();
         try (Reader reader = Files.newBufferedReader(file)) {
@@ -676,18 +714,19 @@ public final class BotValues {
     private void writeOwners(Map<String, String> owners) throws IOException {
         StringBuilder text = new StringBuilder();
         new TreeMap<>(owners).forEach((marker, owner) -> text.append(marker).append('=').append(owner).append('\n'));
-        Path file = project.folder().resolve(OWNERS);
+        Path file = root.resolve(OWNERS);
+        Files.createDirectories(root);
         if (!Files.isRegularFile(file) || !Files.readString(file).contentEquals(text)) {
             Files.writeString(file, text.toString());
         }
     }
 
     private void writePom(Path pom) throws IOException {
-        int colon = bot.indexOf(':');
+        int colon = projectBot.indexOf(':');
         Model model = new Model();
         model.setModelVersion("4.0.0");
-        model.setGroupId(bot.substring(0, colon));
-        model.setArtifactId(bot.substring(colon + 1) + "-this-pc");
+        model.setGroupId(projectBot.substring(0, colon));
+        model.setArtifactId(projectBot.substring(colon + 1) + "-this-pc");
         model.setVersion("1");
         model.setName(project.whose().substring(0, 1).toUpperCase() + project.whose().substring(1));
         model.setDescription("Written and read by BotMaker only: the bot's parameters the user changed.");

@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Call trees (2026-12-04, plan `2026-12-04-params-variants.md` phase 5): a called bot's values are the top bot's, kept
+  in its private project under `calls/<groupId>/<artifactId>/` (`BotValues.calls`). Before a run starts, its links are
+  flattened into a `CallTree` (one entry per coordinate) and each bot's variant is compiled (`TreeVariants`): those
+  values, then the run's pool row for the plugin parameters the bot shares, then the bot's own facts; a value that does
+  not compile refuses the start, naming the bot. A call's sets are a variant derived at the call; one that is not a
+  parameter, or does not compile, ends the call `Failed`. A plugin's call (`HostCalls`) runs the bot on its own values
+  with the plugin's over them. `CallAsk` carries the sets only: the caller's own values (followed parameters) are gone.
 - Facts in the private project (2026-12-04, plan `2026-12-04-params-variants.md` phase 4): a fact a run reads is kept
   in `BotValues` under `facts/<key>/` with its read time (`@Param.Kept`), written at once and committed once at the
   run's end (or at the next run's start, after a core that stopped mid-run). The key is a `FactKey` hash of the

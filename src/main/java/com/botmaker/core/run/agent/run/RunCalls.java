@@ -6,11 +6,9 @@ package com.botmaker.core.run.agent.run;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
-import com.botmaker.bot.params.ParamsMemory;
 import com.botmaker.bot.params.ValueSpeller;
 import com.botmaker.shared.ipc.TelemetryClient;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -59,7 +57,7 @@ final class RunCalls implements Calls.Service {
                 return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
             }
         }
-        CallAsk ask = new CallAsk(bot.coordinate(), values(bot), given);
+        CallAsk ask = new CallAsk(bot.coordinate(), given);
         try {
             String answer = client.ask(CallAsk.KIND, ask.json(), List.of(), -1).get();
             return answer == null ? new CallResult.Stopped() : CallAsk.Answer.read(answer).result();
@@ -94,22 +92,5 @@ final class RunCalls implements Calls.Service {
         }
         spellers = List.copyOf(loaded);
         return spellers;
-    }
-
-    /** What this run set or forgot of its own parameters, each by its group's qualified name. */
-    static List<CallAsk.Value> values(CalledBot bot) {
-        List<CallAsk.Value> out = new ArrayList<>();
-        for (Map.Entry<Method, Object> set : ParamsMemory.setValues().entrySet()) {
-            Method parameter = set.getKey();
-            written(set.getValue()).ifPresentOrElse(
-                    java -> out.add(new CallAsk.Value(parameter.getDeclaringClass().getName(), parameter.getName(),
-                            java)),
-                    () -> System.err.println("[BotMaker] " + parameter.getName() + " goes to " + bot
-                            + " at its value in params/: no plugin of this bot writes it"));
-        }
-        for (Method forgot : ParamsMemory.forgotten()) {
-            out.add(new CallAsk.Value(forgot.getDeclaringClass().getName(), forgot.getName(), ""));
-        }
-        return out;
     }
 }

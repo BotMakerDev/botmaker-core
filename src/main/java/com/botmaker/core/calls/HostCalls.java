@@ -6,6 +6,7 @@ package com.botmaker.core.calls;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
@@ -15,9 +16,11 @@ import com.botmaker.core.run.variant.Variants;
 import com.botmaker.plugin.api.run.BotCalls;
 import com.botmaker.plugin.api.run.CallHandle;
 import com.botmaker.plugin.host.LoadedPlugin;
+import com.botmaker.plugin.host.RunSpeller;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -83,12 +86,11 @@ public final class HostCalls implements BotCalls {
             throw new IOException(bot + " is not a bot this plugin links: its pom names none as a <type>bmk</type> "
                     + "dependency");
         }
-        Path dir = CallRunner.folderIn(CalledBots.chainOf(jar, links, true, places), bot)
-                .orElseThrow(() -> new IOException("BotMaker has no " + bot + " to run"));
-        RunVariants.Start build;
+        Path dir = CallTree.of(CalledBots.chainOf(jar, links, true, places)).node(bot)
+                .orElseThrow(() -> new IOException("BotMaker has no " + bot + " to run")).folder();
+        Variants.Base base;
         try {
-            Variants.Base base = Variants.base(dir, libraries);
-            build = RunVariants.start(base, RunVariants.Values.ofClosed(base.config()), List.of());
+            base = Variants.base(dir, libraries);
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";
@@ -96,8 +98,11 @@ public final class HostCalls implements BotCalls {
                     ? bot.artifactId() + " doesn't compile: " + message.substring(compile.length())
                     : bot.artifactId() + " could not be built: " + message, e);
         }
-        // TODO(params-variants phase 5): `given` becomes the called bot's variant; until then it runs on its compiled
-        // values.
+        // A plugin's call runs the bot as it runs alone: its own values, the plugin's over them; its calls are its tree.
+        RunVariants.Values own = RunVariants.Values.ofClosed(base.config());
+        RunVariants.Start build = RunVariants.start(base, own,
+                List.of(own.sets(bot.artifactId(), sets(bot, own, given))));
+        CallRunner itsCalls = new CallRunner(dir, () -> true, places, libraries, registry).prepare();
         HeldRun held = HeldRun.open(registry, SeveralRuns.bot(dir), "")
                 .orElseThrow(() -> new IOException(bot.artifactId() + " could not be held with the runs"));
         AtomicReference<Process> live = new AtomicReference<>();
@@ -107,7 +112,6 @@ public final class HostCalls implements BotCalls {
             for (String key : keys) {
                 if (!registry.claim(held.runId(), key)) throw new IOException(key + " is held by another run");
             }
-            CallRunner itsCalls = new CallRunner(dir, () -> true, places, libraries, registry);
             Thread.ofPlatform().daemon().name("botmaker-call-" + bot.artifactId()).start(() -> {
                 try (held) {
                     ended.complete(itsCalls.started(bot, dir, build, held, "", event -> { },
@@ -122,6 +126,49 @@ public final class HostCalls implements BotCalls {
             throw e;
         }
         return new Handle(held.runId(), ended, live, stopped);
+    }
+
+    /**
+     * The plugin's {@code values} as a call's sets, by {@code pkg.Group#method}: each named by its method
+     * ({@code name}) or its group's simple name and method ({@code Login.name}), its value written as Java.
+     *
+     * @throws IOException naming the parameter when the bot has none of that name, it is given twice, or its value is
+     *                     of a type nothing writes
+     */
+    private static Map<String, String> sets(CalledBot bot, RunVariants.Values own, Map<String, Object> values)
+            throws IOException {
+        Map<String, String> out = new LinkedHashMap<>();
+        RunSpeller speller = new RunSpeller();
+        for (Map.Entry<String, Object> value : values.entrySet()) {
+            String name = value.getKey();
+            int dot = name.lastIndexOf('.');
+            List<ParamDeclaration> named = own.declared().parameters().stream()
+                    .filter(each -> dot < 0 ? each.name().equals(name)
+                            : each.name().equals(name.substring(dot + 1))
+                                    && each.group().endsWith("." + name.substring(0, dot)))
+                    .toList();
+            if (named.isEmpty()) throw new IOException(bot.artifactId() + " has no parameter " + name);
+            if (named.size() > 1) {
+                throw new IOException(bot.artifactId() + " has several parameters " + name + ": name one as Group."
+                        + name);
+            }
+            ParamDeclaration parameter = named.getFirst();
+            String key = parameter.group() + "#" + parameter.name();
+            if (out.containsKey(key)) {
+                throw new IOException(simpleName(parameter.group()) + "." + parameter.name() + " of "
+                        + bot.artifactId() + " is given twice");
+            }
+            if (value.getValue() == null) throw new IOException(name + " of " + bot.artifactId() + " is given no value");
+            String java = speller.java(value.getValue()).orElseThrow(() -> new IOException(name + " of "
+                    + bot.artifactId() + " is given a " + value.getValue().getClass().getName()
+                    + ", which BotMaker cannot write"));
+            out.put(key, java);
+        }
+        return out;
+    }
+
+    private static String simpleName(String canonical) {
+        return canonical.substring(canonical.lastIndexOf('.') + 1);
     }
 
     private record Handle(String runId, CompletableFuture<CallResult> end, AtomicReference<Process> live,

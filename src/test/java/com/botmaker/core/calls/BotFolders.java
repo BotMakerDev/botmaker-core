@@ -84,6 +84,33 @@ final class BotFolders {
                 """.formatted(groupId, artifactId, deps);
     }
 
+    /**
+     * The bot's own marker {@code CalleeParam} beside {@code group} (a group file of {@code params/bot/}), its ids
+     * {@code ids}: what gives each of the bot's parameters its id.
+     */
+    static void marker(Path group, String... ids) throws IOException {
+        String pkg = "package " + group.getParent().toString().replace('\\', '/')
+                .replaceFirst(".*/src/main/java/", "").replace('/', '.') + ";";
+        Files.createDirectories(group.getParent());
+        Files.writeString(group.resolveSibling("CalleeParam.java"), pkg + """
+
+                import com.botmaker.bot.params.Param;
+                import java.lang.annotation.ElementType;
+                import java.lang.annotation.Retention;
+                import java.lang.annotation.RetentionPolicy;
+                import java.lang.annotation.Target;
+
+                @Param.Marker
+                @Retention(RetentionPolicy.RUNTIME)
+                @Target(ElementType.METHOD)
+                public @interface CalleeParam {
+                    Id value();
+
+                    enum Id { %s }
+                }
+                """.formatted(String.join(", ", ids)));
+    }
+
     private static String main(String pkg) {
         return "package com." + pkg + ";\n\npublic class Main {\n    public static void main(String[] args) {}\n}\n";
     }

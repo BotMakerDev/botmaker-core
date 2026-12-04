@@ -26,6 +26,7 @@ import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.run.variant.RunVariants;
+import com.botmaker.core.run.variant.VariantSource;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.run.claims.BoundMethods;
 import com.botmaker.core.run.claims.ClaimCalls;
@@ -250,8 +251,11 @@ public class CodeExecutionService {
                     return;
                 }
                 RunVariants.Start start;
+                CallHost calls;
                 try {
                     start = start(snapshot);
+                    // Every bot it may call is built before it starts: a value that does not compile refuses it.
+                    calls = trial == null ? CallRunner.of(config.projectPath(), List.of()).prepare() : CallHost.NONE;
                 } catch (IOException e) {
                     status((trial == null ? "Run" : "Try") + " refused: " + e.getMessage());
                     return;
@@ -318,7 +322,7 @@ public class CodeExecutionService {
                 ProcessBuilder pb = new ProcessBuilder(command)
                         .directory(config.projectPath().toFile());
 
-                startTelemetry(pb, held, start.facts());
+                startTelemetry(pb, held, start.facts(), calls);
                 readyHostValues();
                 currentRunningProcess = pb.start();
                 Variants.use(variant, currentRunningProcess.onExit());
@@ -780,9 +784,11 @@ public class CodeExecutionService {
         PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask, registry,
                 (runId, row) -> {
                     // Each run's row is its own variant: two runs dealt one row share it.
-                    RunVariants.Start start = RunVariants.start(base, values,
-                            List.of(RunVariants.row(row, read, values.declared())));
+                    VariantSource.Layer dealt = RunVariants.row(row, read, values.declared());
+                    RunVariants.Start start = RunVariants.start(base, values, List.of(dealt));
                     Variants.Variant variant = start.variant();
+                    // The row is the whole tree's: each bot it calls gets the plugin parameters it shares.
+                    CallRunner calls = CallRunner.of(config.projectPath(), List.of(dealt)).prepare();
                     String classpath = String.join(java.io.File.pathSeparator, variant.classpath());
                     BotJvm.Agent agent = BotJvm.pooledAgent(config, state.getSettings(), runId, registry.folder());
                     List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
@@ -797,7 +803,7 @@ public class CodeExecutionService {
                     // Its own channel, so it calls bots with what it was dealt and its cards are kept (2026-12-03);
                     // its trace stays in its log, out of the one run's view.
                     TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
-                            Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()),
+                            Optional.of(HeldRun.dealt(registry, runId)), calls,
                             keeper(runId, start.facts()));
                     Process process;
                     try {
@@ -889,9 +895,10 @@ public class CodeExecutionService {
      * Starts the loopback telemetry server (the Trace tab, and plugins' {@code Runs} listeners) and passes its
      * port and a random token to the bot. Best-effort: if it fails to bind, the bot still runs, untraced.
      */
-    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<String, String> facts) {
+    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<String, String> facts,
+                                CallHost calls) {
         stopTelemetry();
-        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()),
+        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, calls,
                 keeper(held.map(HeldRun::runId).orElse(""), facts));
     }
 

@@ -13,12 +13,15 @@ import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.run.CallAsk;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
+import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.claims.StoredStatus;
+import com.botmaker.core.run.values.BotValues;
+import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.shared.ipc.IpcEnv;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryServer;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,6 +41,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -46,11 +50,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class CallRunnerTest {
 
-    private static final String GROUP = "com.github.x";
+    /** A groupId of this class's own: the caller's values are kept under the fork's config, shared by its tests. */
+    private static final String GROUP = "com.github.x" + System.nanoTime();
     private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee");
     private static final String LOGIN = "com.callee.params.bot.Login";
-    /** A call's sets reach no run until the called bot runs on a variant (plan 2026-12-04-params-variants). */
-    static final String PHASE_5 = "params-variants phase 5: a call's sets become the called bot's variant";
 
     @TempDir
     Path root;
@@ -69,11 +72,11 @@ class CallRunnerTest {
 
                 public class Main {
                     public static void main(String[] args) throws Exception {
-                        String said = Calls.bot(CalledBot.from("com.github.x:callee")).run().words();
+                        String said = Calls.bot(CalledBot.from("%s")).run().words();
                         java.nio.file.Files.writeString(java.nio.file.Path.of("result.txt"), said);
                     }
                 }
-                """);
+                """.formatted(CALLEE.coordinate()));
         RunRegistry registry = registry();
         Variants.Variant build = Variants.variant(Variants.base(caller, this::libraries), Map.of());
         HeldRun held = HeldRun.open(registry, "caller").orElseThrow();
@@ -98,7 +101,6 @@ class CallRunnerTest {
     }
 
     @Test
-    @Disabled(PHASE_5)
     void aSetReachesOnlyThisCallersCall() throws Exception {
         Path callee = callee("""
                 java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
@@ -106,13 +108,13 @@ class CallRunnerTest {
         Path caller = caller("from-caller");
         CallRunner runner = runner(caller, registry());
 
-        CallAsk.Answer set = runner.call(new CallAsk(CALLEE.coordinate(), List.of(),
+        CallAsk.Answer set = runner.call(new CallAsk(CALLEE.coordinate(),
                         List.of(CallAsk.Value.of(LOGIN + "#name", "\"set \\\"now\\\"\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("done", set.ending(), set.why());
         assertEquals("set \"now\"", Files.readString(callee.resolve("seen.txt")));
 
-        CallAsk.Answer again = runner.call(new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.empty(),
+        CallAsk.Answer again = runner.call(new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(),
                 status -> { }, event -> { });
         assertEquals("done", again.ending(), again.why());
         assertEquals("starter", Files.readString(callee.resolve("seen.txt")),
@@ -120,11 +122,10 @@ class CallRunnerTest {
     }
 
     @Test
-    @Disabled(PHASE_5)
     void aSetOfAParameterTheBotLacksFailsTheCall() throws Exception {
         callee("");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
-                        List.of(), List.of(CallAsk.Value.of(LOGIN + "#nothing", "\"x\""))).json(),
+                        List.of(CallAsk.Value.of(LOGIN + "#nothing", "\"x\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("failed", answer.ending(), answer.why());
         assertTrue(answer.why().contains("has no parameter"), answer.why());
@@ -141,7 +142,7 @@ class CallRunnerTest {
         held.movedTo(parent.toHandle());
         assertTrue(registry.claim(held.runId(), "desk:1"));
         CompletableFuture<CallAsk.Answer> call = CompletableFuture.supplyAsync(() -> runner(caller, registry)
-                .call(new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.of(held), status -> { },
+                .call(new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.of(held), status -> { },
                         event -> { }));
         awaitChild(registry, held.runId());
         parent.destroyForcibly();
@@ -155,7 +156,7 @@ class CallRunnerTest {
     void aCallOfAFolderThatDoesNotCompileFails() throws Exception {
         callee("this is not Java;\n");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals("failed", answer.ending());
         assertTrue(answer.why().startsWith("callee doesn't compile: "), answer.why());
     }
@@ -164,7 +165,7 @@ class CallRunnerTest {
     void endingFailSaysWhy() throws Exception {
         callee("com.botmaker.bot.calls.Ending.fail(\"no account\");\n");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals(new CallResult.Failed("no account"), answer.result());
     }
 
@@ -172,24 +173,81 @@ class CallRunnerTest {
     void anExceptionSaysWhatItWas() throws Exception {
         callee("throw new IllegalStateException(\"the door is shut\");\n");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals(new CallResult.Failed("IllegalStateException: the door is shut"), answer.result());
     }
 
     @Test
-    @Disabled(PHASE_5)
-    void aValueNoPluginOfTheCalledBotReadsStopsIt() throws Exception {
+    void aSetThatDoesNotCompileFailsTheCallNamingIt() throws Exception {
         Path callee = callee("""
-                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().key().name());
+                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
                 """);
-        Path caller = caller("from-caller");
-        // A bot with no plugin declaring Secret: nothing reads one.
-        CallAsk.Answer answer = runner(caller, registry()).call(new CallAsk(CALLEE.coordinate(), List.of(),
-                        List.of(CallAsk.Value.of(LOGIN + "#key",
-                                "com.botmaker.bot.secrets.Secret.of(\"work-key\")"))).json(),
+        CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
+                        List.of(CallAsk.Value.of(LOGIN + "#name", "42"))).json(),
                 Optional.empty(), status -> { }, event -> { });
         assertEquals("failed", answer.ending(), answer.why());
-        assertTrue(Files.notExists(callee.resolve("seen.txt")), "the bot never ran on its starting value");
+        assertTrue(answer.why().startsWith("callee was not called: "), answer.why());
+        assertTrue(Files.notExists(callee.resolve("seen.txt")), "the bot never ran");
+    }
+
+    @Test
+    void theCalledBotRunsOnTheValuesItsTopKeepsForIt() throws Exception {
+        Path callee = callee("""
+                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
+                """);
+        Path caller = caller("from-caller");
+        BotValues top = RunVariants.values(ProjectConfig.forDirectory(caller)).orElseThrow();
+        BotValues kept = top.calls(GROUP, "callee");
+        BotValues own = RunVariants.values(ProjectConfig.forDirectory(callee)).orElseThrow();
+        ParamDeclaration name = RunVariants.Values.ofCalled(ProjectConfig.forDirectory(callee), kept).declared()
+                .parameters().stream().filter(each -> each.name().equals("name")).findFirst().orElseThrow();
+        try {
+            assertEquals(Optional.empty(), kept.write(name, "\"kept by the caller\"", "edit"));
+            CallRunner runner = runner(caller, registry());
+
+            CallAsk.Answer answer = runner.call(new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(),
+                    status -> { }, event -> { });
+
+            assertEquals("done", answer.ending(), answer.why());
+            assertEquals("kept by the caller", Files.readString(callee.resolve("seen.txt")));
+            assertEquals(Optional.empty(), own.body(name.key()), "the bot's own values are not the caller's");
+            assertTrue(Files.isRegularFile(top.folder().resolve("calls").resolve(GROUP).resolve("callee")
+                    .resolve("src/main/java/com/callee/params/bot/Login.java")), "kept in the caller's project");
+        } finally {
+            kept.forget(name.key(), "undo");
+        }
+    }
+
+    @Test
+    void aCalledValueThatDoesNotCompileRefusesTheTopsStart() throws Exception {
+        Path callee = callee("");
+        Path caller = caller("from-caller");
+        BotValues kept = RunVariants.values(ProjectConfig.forDirectory(caller)).orElseThrow().calls(GROUP, "callee");
+        ParamDeclaration name = RunVariants.Values.ofCalled(ProjectConfig.forDirectory(callee), kept)
+                .declared().parameters().stream().filter(each -> each.name().equals("name")).findFirst()
+                .orElseThrow();
+        try {
+            assertEquals(Optional.empty(), kept.write(name, "42", "edit"));
+
+            IOException refused = assertThrows(IOException.class, () -> runner(caller, registry()).prepare());
+
+            assertTrue(refused.getMessage().startsWith("callee: "), refused.getMessage());
+        } finally {
+            kept.forget(name.key(), "undo");
+        }
+    }
+
+    @Test
+    void theTreeIsBuiltBeforeTheStartAndACallReusesIt() throws Exception {
+        callee("");
+        TreeVariants tree = TreeVariants.of(caller("from-caller"), () -> true, BotFolders.places(root),
+                this::libraries, List.of());
+        tree.prepare();
+
+        RunVariants.Start first = tree.forCall(CALLEE, Map.of()).start();
+
+        assertEquals(first.variant(), tree.forCall(CALLEE, Map.of()).start().variant(), "built once, before the start");
+        assertEquals(List.of(CALLEE), tree.tree().nodes().stream().map(CallTree.Node::bot).toList());
     }
 
     @Test
@@ -197,7 +255,7 @@ class CallRunnerTest {
         callee("");
         List<TelemetryEvent.Status> card = new CopyOnWriteArrayList<>();
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of(), List.of()).json(), Optional.empty(), card::add, event -> { });
+                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), card::add, event -> { });
         assertEquals("done", answer.ending(), answer.why());
         assertEquals("waiting on callee", card.getFirst().headline());
         assertTrue(card.getLast().isNone(), "the card goes with the call");
@@ -214,7 +272,7 @@ class CallRunnerTest {
     void aBotItDoesNotLinkIsRefused() throws Exception {
         callee("");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(GROUP + ":stranger", List.of(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                new CallAsk(GROUP + ":stranger", List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals("failed", answer.ending());
         assertTrue(answer.why().contains("is not a bot this one links"), answer.why());
     }
@@ -234,7 +292,7 @@ class CallRunnerTest {
                 }
                 """.formatted(body));
         Path group = dir.resolve("src/main/java/com/callee/params/bot/Login.java");
-        Files.createDirectories(group.getParent());
+        BotFolders.marker(group, "NAME", "KEY");
         Files.writeString(group, """
                 package com.callee.params.bot;
 
@@ -243,10 +301,12 @@ class CallRunnerTest {
 
                 @Param
                 public class Login {
+                    @CalleeParam(CalleeParam.Id.NAME)
                     public String name() {
                         return "starter";
                     }
 
+                    @CalleeParam(CalleeParam.Id.KEY)
                     public Secret key() {
                         return Secret.of("own-key");
                     }

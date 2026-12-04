@@ -13,20 +13,13 @@ import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.RunAgent;
 import com.botmaker.core.run.agent.run.CallAsk;
-import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
 import com.botmaker.core.run.variant.RunVariants;
+import com.botmaker.core.run.variant.VariantSource;
 import com.botmaker.core.run.variant.Variants;
-import com.botmaker.core.services.MavenService;
-import com.botmaker.core.services.ProgressReporter;
-import com.botmaker.core.sharing.BmkOpen;
-import com.botmaker.core.sharing.CatalogIndex;
-import com.botmaker.core.sharing.UnpackedBots;
 import com.botmaker.plugin.api.TraceLine;
-import com.botmaker.plugin.api.source.ManagedParam;
-import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.shared.ipc.IpcEnv;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryServer;
@@ -38,6 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,8 +44,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Runs a call of another bot (spec {@code 2026-11-29-bot-contract-design.md} §5.5): always its own process, built from
- * the linked bot's folder or {@code .bmk} ({@link Variants#base}),
+ * Runs a call of another bot (spec {@code 2026-11-29-bot-contract-design.md} §5.5): always its own process, on the
+ * variant its tree built for it ({@link TreeVariants}: the values the top bot keeps for it, the call's sets over them),
  * live in the registry under its caller, whose claims it is lent. It ends with its caller: a caller's process that ends
  * stops it. Its own calls are served the same way, from its folder.
  *
@@ -64,29 +58,42 @@ public final class CallRunner implements CallHost {
     public static final String CARD = "botmaker:calls";
     private static final Set<Integer> SIGNALLED = Set.of(130, 137, 143);
 
-    private final Path caller;
-    private final Supplier<Boolean> devMode;
-    private final CalledBots.Places places;
-    private final Variants.Libraries libraries;
+    private final TreeVariants tree;
     private final RunRegistry registry;
 
-    /**
-     * Calls of the bot in {@code caller}, each found by {@link CalledBots#resolve} in {@code places} (dev mode read at
-     * each call), its libraries by {@code libraries}, and held in {@code registry}.
-     */
-    public CallRunner(Path caller, Supplier<Boolean> devMode, CalledBots.Places places,
-                      Variants.Libraries libraries, RunRegistry registry) {
-        this.caller = caller.toAbsolutePath().normalize();
-        this.devMode = devMode;
-        this.places = places;
-        this.libraries = libraries;
+    /** Calls of the bots of {@code tree}, held in {@code registry}: a top run's, and its calls' own calls. */
+    public CallRunner(TreeVariants tree, RunRegistry registry) {
+        this.tree = tree;
         this.registry = registry;
     }
 
-    /** The open bot's calls, as this PC finds and runs them. */
-    public static CallRunner of(Path caller) {
-        return new CallRunner(caller, () -> StudioProjectSettings.devModeIn(caller), CalledBots.Places.ofThisPc(),
-                Variants.Libraries.MAVEN, RunRegistry.ofThisPc());
+    /**
+     * Calls of the bot in {@code caller} as the top of its tree, each found by {@link CalledBots#resolve} in
+     * {@code places} (dev mode read at the first call), its libraries by {@code libraries}, and held in
+     * {@code registry}.
+     */
+    public CallRunner(Path caller, Supplier<Boolean> devMode, CalledBots.Places places,
+                      Variants.Libraries libraries, RunRegistry registry) {
+        this(TreeVariants.of(caller, devMode, places, libraries, List.of()), registry);
+    }
+
+    /**
+     * The calls of a run of the open bot in {@code caller}, as this PC finds and runs them, each called bot's variant
+     * over {@code shared} too (the run's pool row). {@link #prepare} it before the run starts.
+     */
+    public static CallRunner of(Path caller, List<VariantSource.Layer> shared) {
+        return new CallRunner(TreeVariants.of(caller, () -> StudioProjectSettings.devModeIn(caller),
+                CalledBots.Places.ofThisPc(), Variants.Libraries.MAVEN, shared), RunRegistry.ofThisPc());
+    }
+
+    /**
+     * Builds every bot the run may call, before it starts.
+     *
+     * @throws IOException naming the bot and the parameter whose value does not compile
+     */
+    public CallRunner prepare() throws IOException {
+        tree.prepare();
+        return this;
     }
 
     @Override
@@ -112,17 +119,6 @@ public final class CallRunner implements CallHost {
                     tracedAs(bot, trace)));
         } finally {
             card.accept(TelemetryEvent.Status.none(CARD));
-        }
-    }
-
-    /** The plugin parameters a called bot takes from its caller ({@code followsCaller}); none when no plugin loads. */
-    private static List<ManagedValue<?>> followed() {
-        try {
-            return PluginHost.managedValues().stream()
-                    .filter(value -> value instanceof ManagedParam<?> param && param.followsCaller())
-                    .toList();
-        } catch (RuntimeException | LinkageError e) {
-            return List.of();
         }
     }
 
@@ -152,31 +148,20 @@ public final class CallRunner implements CallHost {
 
     private CallResult run(CalledBot bot, CallAsk ask, String parent, Consumer<CoreEvent> events,
                            RunTelemetry.Listener trace) {
-        Path dir;
+        Map<String, String> sets = new LinkedHashMap<>();
+        for (CallAsk.Value set : ask.sets()) sets.put(set.group() + "#" + set.method(), set.java());
+        TreeVariants.Called called;
         try {
-            Optional<Path> found = folderOf(bot);
-            if (found.isEmpty()) return new CallResult.Failed(bot + " is not a bot this one links");
-            dir = found.get();
+            called = tree.forCall(bot, sets);
         } catch (IOException e) {
             return new CallResult.Failed(e.getMessage());
         }
-        RunVariants.Start build;
-        try {
-            Variants.Base base = Variants.base(dir, libraries);
-            build = RunVariants.start(base, RunVariants.Values.ofClosed(base.config()), List.of());
-        } catch (IOException e) {
-            String message = String.valueOf(e.getMessage());
-            String compile = "The bot does not compile: ";
-            return new CallResult.Failed(message.startsWith(compile)
-                    ? bot.artifactId() + " doesn't compile: " + message.substring(compile.length())
-                    : bot.artifactId() + " could not be built: " + message);
-        }
-        // TODO(params-variants phase 5): the call's sets become the called bot's variant; until then it runs on its
-        // compiled values.
+        Path dir = called.dir();
         Optional<HeldRun> opened = HeldRun.open(registry, SeveralRuns.bot(dir), parent);
         if (opened.isEmpty()) return new CallResult.Failed(bot.artifactId() + " could not be held with the runs");
         try (HeldRun held = opened.get()) {
-            return started(bot, dir, build, held, parent, events, trace, new AtomicReference<>(), new AtomicBoolean());
+            return started(bot, dir, called.start(), held, parent, events, trace, new AtomicReference<>(),
+                    new AtomicBoolean());
         }
     }
 
@@ -191,7 +176,7 @@ public final class CallRunner implements CallHost {
                        AtomicBoolean stopped) {
         Variants.Variant build = start.variant();
         Path endWords = held.forgetsAtEnd(build.classes().resolveSibling("end-" + held.runId() + ".txt"));
-        CallRunner itsCalls = new CallRunner(dir, devMode, places, libraries, registry);
+        CallRunner itsCalls = new CallRunner(tree, registry);
         ProcessBuilder channel = new ProcessBuilder();
         ProjectConfig config = build.base().config();
         RunVariants.Kept kept = RunVariants.Kept.factsOnly(config, start.facts());
@@ -261,35 +246,6 @@ public final class CallRunner implements CallHost {
             return Optional.of(new CoreEvent.RunStatus(parent, status.plugin(), status.status()));
         }
         return Optional.empty();
-    }
-
-    /** Where {@code bot}'s sources are: its linked folder, or its {@code .bmk} unpacked. */
-    private Optional<Path> folderOf(CalledBot bot) throws IOException {
-        return folderIn(CalledBots.resolve(caller, devMode.get(), places), bot);
-    }
-
-    /** Where {@code bot}'s sources are, a bot of {@code chain}: empty when the chain has none. */
-    static Optional<Path> folderIn(CalledBots.Chain chain, CalledBot bot) throws IOException {
-        Optional<CalledBots.Linked> linked = chain.bots().stream()
-                .filter(each -> each.bot().equals(bot)).findFirst();
-        if (linked.isEmpty()) return Optional.empty();
-        return Optional.of(switch (linked.get().source()) {
-            case CalledBots.Source.Folder folder -> folder.dir();
-            case CalledBots.Source.RunCopy copy -> unpacked(copy.bmk());
-            case CalledBots.Source.Bmk bmk -> unpacked(bmk.bmk());
-            case CalledBots.Source.Missing missing -> throw new IOException(missing.why());
-        });
-    }
-
-    /** {@code bmk} unpacked once under {@link UnpackedBots#root()}: the caller's pom linked it, which is its yes. */
-    private static Path unpacked(Path bmk) throws IOException {
-        BmkOpen.Result result = BmkOpen.open(bmk, CatalogIndex.EMPTY, Set.of(), true, UnpackedBots.root(),
-                coordinates -> MavenService.fetch(coordinates, ProgressReporter.NONE));
-        return switch (result) {
-            case BmkOpen.Opened opened -> opened.dir();
-            case BmkOpen.Refused refused -> throw new IOException(refused.why());
-            case BmkOpen.NeedsTrust ignored -> throw new IOException(bmk.getFileName() + " was not trusted");
-        };
     }
 
     /** The process of the caller's run, while it is live; empty once it ended. */

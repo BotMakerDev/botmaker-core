@@ -15,12 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class RunCallsTest {
 
     @Test
-    void anAskCarriesItsValuesAsJavaWithQualifiedGroups() throws Exception {
+    void anAskCarriesItsSetsAsJavaWithQualifiedGroups() throws Exception {
         CallAsk ask = new CallAsk("g:a", List.of(CallAsk.Value.of("a.b.Group#x", "5L")));
 
         CallAsk read = CallAsk.read(ask.json());
         assertEquals(ask, read);
-        assertEquals("a.b.Group", read.values().getFirst().group());
+        assertEquals("a.b.Group", read.sets().getFirst().group());
         assertThrows(IllegalArgumentException.class, () -> CallAsk.Value.of("x", "5L"));
     }
 

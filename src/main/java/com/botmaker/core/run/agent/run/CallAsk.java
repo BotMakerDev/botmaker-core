@@ -12,17 +12,16 @@ import java.util.Objects;
 
 /**
  * A call of another bot as the caller's run asks the host for it (spec {@code 2026-11-29-bot-contract-design.md}
- * §5.5): the bot, the called bot's parameters the call sets, and each value of the caller's own parameters this run
- * set, which a plugin parameter that follows its caller takes (spec {@code 2026-12-03-called-bot-takes-design.md}).
- * Every value is Java as the caller's grammar wrote it; the call knows no types. It crosses as the prompt of a
- * {@code call} ask, and its answer is a {@link Answer}.
+ * §5.5): the bot and the called bot's parameters the call sets, each Java as the caller's grammar wrote it; the call
+ * knows no types. The core compiles the sets into the called bot's variant (spec
+ * {@code 2026-12-04-params-variants-design.md} § Calls and the tree). It crosses as the prompt of a {@code call} ask,
+ * and its answer is a {@link Answer}.
  *
- * @param bot    the called bot, {@code groupId:artifactId}
- * @param values what this run set (or forgot) of the caller's own parameters
- * @param sets   the called bot's parameters the call sets ({@code Call.set}), each by its group's qualified name and
- *               its method
+ * @param bot  the called bot, {@code groupId:artifactId}
+ * @param sets the called bot's parameters the call sets ({@code Call.set}), each by its group's qualified name and its
+ *             method
  */
-public record CallAsk(String bot, List<Value> values, List<Value> sets) {
+public record CallAsk(String bot, List<Value> sets) {
 
     /** The ask kind a call goes as on the run's channel. */
     public static final String KIND = "call";
@@ -31,19 +30,13 @@ public record CallAsk(String bot, List<Value> values, List<Value> sets) {
 
     public CallAsk {
         Objects.requireNonNull(bot, "bot");
-        values = values == null ? List.of() : List.copyOf(values);
         sets = sets == null ? List.of() : List.copyOf(sets);
     }
 
-    /** A call that sets nothing of the called bot. */
-    public CallAsk(String bot, List<Value> values) {
-        this(bot, values, List.of());
-    }
-
     /**
-     * One value a caller set, by its group's qualified name ({@code pkg.Group}) and its method.
+     * One value a call sets, by its group's qualified name ({@code pkg.Group}) and its method.
      *
-     * @param java the value as a Java expression; empty for a parameter the caller forgot, back at its starting value
+     * @param java the value as a Java expression
      */
     public record Value(String group, String method, String java) {
 

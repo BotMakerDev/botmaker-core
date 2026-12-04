@@ -23,11 +23,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -70,6 +72,56 @@ public final class RunVariants {
             BotMarks.Declared declared = BotMarks.declared(config, values.map(BotValues::owners).orElse(Map.of()));
             return values.isEmpty() ? new Values(declared, new VariantSource.Layer(THIS_PC, Map.of()))
                     : of(config, declared);
+        }
+
+        /**
+         * The values of the bot in {@code config} as a tree's top calls it (spec § Calls and the tree): {@code stored},
+         * kept in the top's project ({@link BotValues#calls}), refitted first. Its plugins' marks are known by the
+         * markers its own values and these keep.
+         */
+        public static Values ofCalled(ProjectConfig config, BotValues stored) {
+            Map<String, String> owners = new LinkedHashMap<>(values(config).map(BotValues::owners).orElse(Map.of()));
+            owners.putAll(stored.owners());
+            BotMarks.Declared declared = BotMarks.declared(config, owners);
+            stored.refit(declared);
+            return new Values(declared, new VariantSource.Layer(THIS_PC, stored.bodies()));
+        }
+
+        /**
+         * {@code layer} with only the parameters this bot declares: a layer of the whole tree (its pool row) reaches
+         * a bot only through the plugin parameters it has too.
+         */
+        public VariantSource.Layer only(VariantSource.Layer layer) {
+            Set<ParamKey> keys = new HashSet<>();
+            for (ParamDeclaration each : declared.parameters()) keys.add(each.key());
+            Map<ParamKey, String> bodies = new LinkedHashMap<>(layer.bodies());
+            bodies.keySet().retainAll(keys);
+            Map<ParamKey, Instant> kept = new LinkedHashMap<>(layer.kept());
+            kept.keySet().retainAll(keys);
+            return new VariantSource.Layer(layer.name(), bodies, kept);
+        }
+
+        /**
+         * A call's sets as a layer: each by its group's qualified name and method, Java as the caller's grammar wrote
+         * it.
+         *
+         * @param bot what a refusal calls the bot
+         * @throws IOException naming the parameter when the bot has none of that group and name, or none with an id
+         */
+        public VariantSource.Layer sets(String bot, Map<String, String> sets) throws IOException {
+            Map<ParamKey, String> bodies = new LinkedHashMap<>();
+            for (Map.Entry<String, String> set : sets.entrySet()) {
+                int hash = set.getKey().indexOf('#');
+                String group = set.getKey().substring(0, Math.max(hash, 0)).replace('$', '.');
+                String method = set.getKey().substring(hash + 1);
+                Optional<ParamDeclaration> parameter = declared.parameters().stream()
+                        .filter(each -> each.group().equals(group) && each.name().equals(method)).findFirst();
+                if (parameter.isEmpty()) {
+                    throw new IOException(bot + " has no parameter " + simpleName(group) + "#" + method);
+                }
+                bodies.put(parameter.get().key(), set.getValue());
+            }
+            return new VariantSource.Layer("the call's sets", bodies);
         }
     }
 
