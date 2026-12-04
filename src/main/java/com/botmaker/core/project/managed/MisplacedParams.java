@@ -4,7 +4,6 @@
 package com.botmaker.core.project.managed;
 
 import com.botmaker.core.project.ProjectConfig;
-import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.BotParser;
@@ -22,8 +21,6 @@ import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;

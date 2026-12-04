@@ -11,7 +11,6 @@ import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.project.managed.BotMethods;
 import com.botmaker.core.project.managed.JavaManagedValues;
 import com.botmaker.core.project.managed.ManagedMethod;
-import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.project.vcs.Checkpoints;
 import com.botmaker.core.project.vcs.VersionOrigin;
 import com.botmaker.core.services.BotSources;

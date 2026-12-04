@@ -12,7 +12,6 @@ import com.botmaker.core.project.managed.ManagedHolders;
 import com.botmaker.core.project.managed.ManagedIds;
 import com.botmaker.core.project.managed.ManagedRepairs;
 import com.botmaker.core.project.managed.MisplacedParams;
-import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.services.BotSources;
 import com.botmaker.plugin.api.source.ManagedMethod;
 import com.botmaker.plugin.api.source.ManagedOpenSet;
