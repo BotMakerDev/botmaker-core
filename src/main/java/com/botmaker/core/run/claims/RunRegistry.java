@@ -3,6 +3,9 @@
 
 package com.botmaker.core.run.claims;
 
+import com.botmaker.core.run.locks.LockRegistry;
+import com.botmaker.core.run.locks.ScopeKey;
+import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.tools.UserDirs;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -111,35 +114,24 @@ public final class RunRegistry {
             return kind == other.kind && owner.equals(other.owner) && parameter.equals(other.parameter)
                     && element.equals(other.element);
         }
-
-        /**
-         * The element as a run-time claim names it, {@code owner/parameter/element}: a run that was dealt nothing and
-         * claims what it plays on (a plugin builds the same key for its own pool's element) is refused while another
-         * run holds it, and the other way round. Only a plugin's hold is claimed by its key: a bot's own pool is held
-         * under the bot, whose path could spell a coordinate.
-         */
-        public String key() {
-            return owner + "/" + parameter + "/" + element;
-        }
-
-        /** Whether a run-time claim of {@code key} names this hold's element. */
-        public boolean claimedBy(String key) {
-            return kind == Kind.PLUGIN && key().equals(key);
-        }
     }
 
     /**
      * One live run.
      *
      * @param startedMillis when its process started, epoch millis, 0 when unknown: a reused pid is not the run's
-     * @param claims        its run-time claims, each key as the run gave it to {@code Claims.claim}
+     * @param claims        the bot's own run-time claims, each key as the bot gave it to {@code Claims.claim}
+     * @param locks         the plugins' locks it holds (2026-12-04): what its row's candidates bring, what its plugins'
+     *                      start steps gave, and what its plugins took while it ran ({@code RunLocks})
+     * @param scope         whose data its facts are, as its plugins' start steps said; none for most
      * @param statuses      how it goes, one status per plugin coordinate, in the order first told (2026-11-29); an
      *                      entry an older BotMaker wrote has none
-     * @param parent        the run that called it, its run id (2026-11-29): its claims are lent to this one; empty for
-     *                      a run nobody called
+     * @param parent        the run that called it, its run id (2026-11-29): its claims and locks are lent to this one;
+     *                      empty for a run nobody called
      */
     public record LiveRun(String runId, String bot, long pid, long startedMillis, List<Hold> holds,
-                          List<String> claims, Map<String, StoredStatus> statuses, String parent) {
+                          List<String> claims, List<TakenLock> locks, ScopeKey scope,
+                          Map<String, StoredStatus> statuses, String parent) {
 
         public LiveRun {
             Objects.requireNonNull(bot, "bot");
@@ -148,19 +140,35 @@ public final class RunRegistry {
             }
             holds = List.copyOf(holds);
             claims = List.copyOf(claims);
+            locks = locks == null ? List.of() : List.copyOf(locks);
+            scope = scope == null ? ScopeKey.NONE : scope;
             statuses = statuses == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(statuses));
             parent = parent == null ? "" : parent;
         }
 
-        /** A run nobody called. */
+        /** A run nobody called, holding no lock. */
         public LiveRun(String runId, String bot, long pid, long startedMillis, List<Hold> holds, List<String> claims,
                        Map<String, StoredStatus> statuses) {
-            this(runId, bot, pid, startedMillis, holds, claims, statuses, "");
+            this(runId, bot, pid, startedMillis, holds, claims, List.of(), ScopeKey.NONE, statuses, "");
         }
 
-        /** This run with {@code claims} and {@code statuses}, the rest kept. */
-        LiveRun with(List<String> claims, Map<String, StoredStatus> statuses) {
-            return new LiveRun(runId, bot, pid, startedMillis, holds, claims, statuses, parent);
+        /** This run with {@code claims}, {@code locks} and {@code statuses}, the rest kept. */
+        LiveRun with(List<String> claims, List<TakenLock> locks, Map<String, StoredStatus> statuses) {
+            return new LiveRun(runId, bot, pid, startedMillis, holds, claims, locks, scope, statuses, parent);
+        }
+
+        /** What it holds beside its row's elements, in words to show: the bot's claims, then each lock. */
+        public List<String> heldWords() {
+            List<String> out = new ArrayList<>(claims);
+            locks.forEach(lock -> out.add(lock.words()));
+            return List.copyOf(out);
+        }
+
+        /** This run of {@code scope}, holding {@code more} locks beside its own: what its plugins' starts gave. */
+        public LiveRun starting(ScopeKey scope, List<TakenLock> more) {
+            List<TakenLock> all = new ArrayList<>(locks);
+            all.addAll(more);
+            return new LiveRun(runId, bot, pid, startedMillis, holds, claims, all, scope, statuses, parent);
         }
 
         /** Whether one of its plugins' statuses waits on its user. */
@@ -173,22 +181,23 @@ public final class RunRegistry {
             return ofThisProcess(runId, bot, holds, List.of());
         }
 
-        /** {@link #ofThisProcess(String, String, List)}, holding {@code claims} alone from its start. */
-        public static LiveRun ofThisProcess(String runId, String bot, List<Hold> holds, List<String> claims) {
-            return calledBy(runId, bot, holds, claims, "");
+        /** {@link #ofThisProcess(String, String, List)}, holding {@code locks} from its start. */
+        public static LiveRun ofThisProcess(String runId, String bot, List<Hold> holds, List<TakenLock> locks) {
+            return calledBy(runId, bot, holds, locks, "");
         }
 
         /** {@link #ofThisProcess(String, String, List, List)} for a run {@code parent} called. */
-        public static LiveRun calledBy(String runId, String bot, List<Hold> holds, List<String> claims,
+        public static LiveRun calledBy(String runId, String bot, List<Hold> holds, List<TakenLock> locks,
                                        String parent) {
             ProcessHandle self = ProcessHandle.current();
-            return new LiveRun(runId, bot, self.pid(), startOf(self), holds, claims, Map.of(), parent);
+            return new LiveRun(runId, bot, self.pid(), startOf(self), holds, List.of(), locks, ScopeKey.NONE, Map.of(),
+                    parent);
         }
     }
 
     /**
-     * Why a run was not held: {@code element} (an element as the grammar writes it, or a key the row holds alone) is
-     * already held by as many live runs as it allows, {@code by} among them.
+     * Why a run was not held: {@code element} (an element as the grammar writes it, or a lock in words) is already
+     * held by as many live runs as it allows, {@code by} among them.
      */
     public record Conflict(String element, Optional<LiveRun> by) {
 
@@ -219,6 +228,15 @@ public final class RunRegistry {
 
         /** {@link RunRegistry#unclaim}. */
         void unclaim(String runId, String key);
+
+        /**
+         * Takes {@code locks} for the live run {@code runId}, all or none: a lock it or a run that called it holds
+         * already is granted, one with no room is {@link LockRegistry.Busy}. A run that is not live takes nothing.
+         */
+        LockRegistry.Outcome take(String runId, List<TakenLock> locks);
+
+        /** Frees {@code runId}'s {@code lock}, if it holds it. */
+        void free(String runId, TakenLock lock);
 
         /** {@link RunRegistry#status}. */
         Optional<StoredStatus> status(String runId, String plugin, TelemetryEvent.Status status);
@@ -275,8 +293,9 @@ public final class RunRegistry {
     }
 
     /**
-     * Claims {@code key} for {@code runId} while it runs: false when another live run claims it or holds an element
-     * whose {@link Hold#key} it is, or {@code runId} is not live. Claiming a key the run holds already answers true.
+     * Claims the bot's own {@code key} for {@code runId} while it runs: false when another live run claims it, or
+     * {@code runId} is not live. Claiming a key the run holds already answers true. A plugin takes a typed lock instead
+     * ({@link Locked#take}).
      */
     public boolean claim(String runId, String key) {
         return locked(registry -> registry.claim(runId, key));
@@ -402,7 +421,7 @@ public final class RunRegistry {
                     kept = StoredStatus.of(status, shots);
                     statuses.put(plugin, kept);
                 }
-                write(run.with(run.claims(), statuses));
+                write(run.with(run.claims(), run.locks(), statuses));
             } catch (IOException | UncheckedIOException e) {
                 written.forEach(RunRegistry::deleteQuietly);
                 throw e instanceof UncheckedIOException unchecked ? unchecked
@@ -428,19 +447,19 @@ public final class RunRegistry {
                     return Optional.of(new Conflict(hold.element(), live.stream()
                             .filter(other -> other.holds().stream().anyMatch(hold::sameElement)).findFirst()));
                 }
-                // A run that was dealt nothing claimed it at its start: it plays there, so it is not free.
-                Optional<LiveRun> claimer = live.stream()
-                        .filter(other -> other.claims().stream().anyMatch(hold::claimedBy)).findFirst();
-                if (claimer.isPresent()) return Optional.of(new Conflict(hold.element(), claimer));
                 mine.add(hold);
             }
-            // What the row holds alone beside its elements (a taken-over mouse): no other live run's claim or hold.
+            // What the row holds beside its elements (a taken-over mouse, a world's session): room in every lock.
+            Set<String> lenders = callers(run, live);
+            List<TakenLock> own = run.locks().stream().filter(lock -> !lent(lock, lenders, live)).toList();
+            Optional<LockRegistry.Busy> busy = LockRegistry.busy(live, own, lenders);
+            if (busy.isPresent()) return Optional.of(new Conflict(busy.get().lock().words(), busy.get().holder()));
             for (String key : run.claims()) {
-                Optional<LiveRun> by = live.stream().filter(other -> other.claims().contains(key)
-                        || other.holds().stream().anyMatch(hold -> hold.claimedBy(key))).findFirst();
+                Optional<LiveRun> by = live.stream().filter(other -> other.claims().contains(key)).findFirst();
                 if (by.isPresent()) return Optional.of(new Conflict(key, by));
             }
-            write(run);
+            // A lent lock stays its caller's alone, as take keeps it, or the scope would count two holders.
+            write(own.size() == run.locks().size() ? run : run.with(run.claims(), own, run.statuses()));
             return Optional.empty();
         }
 
@@ -448,8 +467,44 @@ public final class RunRegistry {
         public boolean moveTo(String runId, ProcessHandle process) {
             Optional<LiveRun> run = find(runId);
             run.ifPresent(found -> write(new LiveRun(found.runId(), found.bot(), process.pid(), startOf(process),
-                    found.holds(), found.claims(), found.statuses(), found.parent())));
+                    found.holds(), found.claims(), found.locks(), found.scope(), found.statuses(), found.parent())));
             return run.isPresent();
+        }
+
+        @Override
+        public LockRegistry.Outcome take(String runId, List<TakenLock> locks) {
+            List<LiveRun> live = live();
+            Optional<LiveRun> run = live.stream().filter(other -> other.runId().equals(runId)).findFirst();
+            if (locks.isEmpty()) return new LockRegistry.Taken();
+            // Not live: nothing to hold it for, so nothing is granted.
+            if (run.isEmpty()) return new LockRegistry.Busy(locks.getFirst(), Optional.empty());
+            Set<String> lenders = callers(run.get(), live);
+            // Held already, or lent (2026-11-29): what a run's callers hold is its own for the call, and stays theirs.
+            List<TakenLock> more = locks.stream()
+                    .filter(lock -> run.get().locks().stream().noneMatch(lock::sameScope))
+                    .filter(lock -> !lent(lock, lenders, live)).toList();
+            if (more.isEmpty()) return new LockRegistry.Taken();
+            Set<String> skip = new HashSet<>(lenders);
+            skip.add(runId);
+            Optional<LockRegistry.Busy> busy = LockRegistry.busy(live, more, skip);
+            if (busy.isPresent()) return busy.get();
+            List<TakenLock> all = new ArrayList<>(run.get().locks());
+            all.addAll(more);
+            write(run.get().with(run.get().claims(), all, run.get().statuses()));
+            return new LockRegistry.Taken();
+        }
+
+        @Override
+        public void free(String runId, TakenLock lock) {
+            find(runId).filter(run -> run.locks().stream().anyMatch(lock::sameScope)).ifPresent(run -> write(
+                    run.with(run.claims(), run.locks().stream().filter(held -> !held.sameScope(lock)).toList(),
+                            run.statuses())));
+        }
+
+        /** Whether one of the runs {@code lenders} names holds {@code lock}'s scope. */
+        private static boolean lent(TakenLock lock, Set<String> lenders, List<LiveRun> live) {
+            return !LockRegistry.holders(live.stream().filter(run -> lenders.contains(run.runId())).toList(), lock,
+                    Set.of()).isEmpty();
         }
 
         @Override
@@ -477,16 +532,8 @@ public final class RunRegistry {
             // Lent (2026-11-29): what a run's callers hold is its own for the call, and stays theirs, never dealt.
             Set<String> callers = callers(run.get(), live);
             List<LiveRun> lenders = live.stream().filter(other -> callers.contains(other.runId())).toList();
-            if (lenders.stream().anyMatch(other -> other.claims().contains(key)
-                    || other.holds().stream().anyMatch(hold -> hold.claimedBy(key)))) {
-                return true;
-            }
+            if (lenders.stream().anyMatch(other -> other.claims().contains(key))) return true;
             if (live.stream().anyMatch(other -> other.claims().contains(key))) return false;
-            // A pooled row's element, or what setup work holds (an Apply's instance), by the key a claim gives it.
-            if (live.stream().filter(other -> !other.runId().equals(runId))
-                    .anyMatch(other -> other.holds().stream().anyMatch(hold -> hold.claimedBy(key)))) {
-                return false;
-            }
             List<String> claims = new ArrayList<>(run.get().claims());
             claims.add(key);
             write(withClaims(run.get(), claims));
@@ -507,7 +554,7 @@ public final class RunRegistry {
         }
 
         private LiveRun withClaims(LiveRun run, List<String> claims) {
-            return run.with(claims, run.statuses());
+            return run.with(claims, run.locks(), run.statuses());
         }
 
         /** The runs above {@code run}: who called it, who called that one, and so on; a loop ends it. */

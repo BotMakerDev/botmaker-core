@@ -5,6 +5,9 @@ package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.Hold;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.run.locks.LockRegistry;
+import com.botmaker.core.run.locks.ScopeKey;
+import com.botmaker.core.run.locks.TakenLock;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -78,13 +81,14 @@ public final class Dealer {
      * @param rotates   whether the element used least recently is dealt first, rather than the row's last one
      * @param shares    by element, how many live runs may hold that one at once, in place of {@code each}: what a
      *                  plugin's {@code PluginPool.sharing} answered (2026-11-27)
-     * @param claims    by element, the keys a run dealt it holds alone: no live run holds or claims one, and no two
-     *                  rows of a dealing take one; what a plugin's {@code PluginPool.claiming} answered (2026-11-27)
+     * @param locks     by element, the locks a run dealt it holds: no more live runs and rows of a dealing hold one
+     *                  than its capacity; what a plugin's {@code PluginPool.claiming} answered (2026-11-27, typed
+     *                  2026-12-04)
      * @param noting    what a dealt row is told about its element: a plugin's {@code PluginPool.noting} (2026-11-27)
      */
     public record Source(Hold.Kind kind, String owner, String parameter, String name, List<String> elements, int take,
                          int each, boolean rotates, Narrowing narrowing, Map<String, Integer> shares,
-                         Map<String, List<String>> claims, Noting noting) {
+                         Map<String, List<TakenLock>> locks, Noting noting) {
 
         public Source {
             Objects.requireNonNull(kind, "kind");
@@ -100,11 +104,11 @@ public final class Dealer {
             shares.forEach((element, n) -> {
                 if (n < 1) throw new IllegalArgumentException("share of " + element + " " + n + " < 1");
             });
-            Map<String, List<String>> keys = new HashMap<>();
-            Objects.requireNonNull(claims, "claims").forEach((element, held) -> {
-                if (!held.isEmpty()) keys.put(element, List.copyOf(new LinkedHashSet<>(held)));
+            Map<String, List<TakenLock>> byElement = new HashMap<>();
+            Objects.requireNonNull(locks, "locks").forEach((element, held) -> {
+                if (!held.isEmpty()) byElement.put(element, List.copyOf(new LinkedHashSet<>(held)));
             });
-            claims = Map.copyOf(keys);
+            locks = Map.copyOf(byElement);
         }
 
         /** A bot's own pool: one element a run, held by one run, sticky. */
@@ -121,48 +125,48 @@ public final class Dealer {
 
         /** This pool, each run taking {@code k} elements. */
         public Source taking(int k) {
-            return new Source(kind, owner, parameter, name, elements, k, each, rotates, narrowing, shares, claims,
+            return new Source(kind, owner, parameter, name, elements, k, each, rotates, narrowing, shares, locks,
                     noting);
         }
 
         /** This pool, {@code n} live runs sharing an element. */
         public Source sharedBy(int n) {
-            return new Source(kind, owner, parameter, name, elements, take, n, rotates, narrowing, shares, claims,
+            return new Source(kind, owner, parameter, name, elements, take, n, rotates, narrowing, shares, locks,
                     noting);
         }
 
         /** This pool, {@code byElement} live runs sharing each element it names, the others as {@link #each}. */
         public Source sharedBy(Map<String, Integer> byElement) {
             return new Source(kind, owner, parameter, name, elements, take, each, rotates, narrowing, byElement,
-                    claims, noting);
+                    locks, noting);
         }
 
-        /** This pool, a run dealt an element {@code byElement} names holding those keys alone beside it. */
-        public Source claiming(Map<String, List<String>> byElement) {
+        /** This pool, a run dealt an element {@code byElement} names holding those locks beside it. */
+        public Source locking(Map<String, List<TakenLock>> byElement) {
             return new Source(kind, owner, parameter, name, elements, take, each, rotates, narrowing, shares,
                     byElement, noting);
         }
 
         /** This pool, its least recently used element dealt first. */
         public Source rotating() {
-            return new Source(kind, owner, parameter, name, elements, take, each, true, narrowing, shares, claims,
+            return new Source(kind, owner, parameter, name, elements, take, each, true, narrowing, shares, locks,
                     noting);
         }
 
         /** This pool, its free elements narrowed by the row's earlier picks. */
         public Source narrowedBy(Narrowing by) {
-            return new Source(kind, owner, parameter, name, elements, take, each, rotates, by, shares, claims, noting);
+            return new Source(kind, owner, parameter, name, elements, take, each, rotates, by, shares, locks, noting);
         }
 
         /** This pool, a dealt row told what {@code by} says about its element. */
         public Source noting(Noting by) {
-            return new Source(kind, owner, parameter, name, elements, take, each, rotates, narrowing, shares, claims,
+            return new Source(kind, owner, parameter, name, elements, take, each, rotates, narrowing, shares, locks,
                     by);
         }
 
-        /** The keys a run dealt {@code element} holds alone; none for most. */
-        public List<String> claims(String element) {
-            return claims.getOrDefault(element, List.of());
+        /** The locks a run dealt {@code element} holds; none for most. */
+        public List<TakenLock> locks(String element) {
+            return locks.getOrDefault(element, List.of());
         }
 
         /** How many elements one run takes. */
@@ -212,11 +216,11 @@ public final class Dealer {
             return List.copyOf(out);
         }
 
-        /** The keys this row holds alone beside its elements, each once ({@link Source#claims}). */
-        public List<String> claims(List<Source> pools) {
-            Set<String> out = new LinkedHashSet<>();
+        /** The locks this row holds beside its elements, each once ({@link Source#locks}). */
+        public List<TakenLock> locks(List<Source> pools) {
+            Set<TakenLock> out = new LinkedHashSet<>();
             for (Source pool : pools) {
-                for (String element : picks.getOrDefault(pool.parameter(), List.of())) out.addAll(pool.claims(element));
+                for (String element : picks.getOrDefault(pool.parameter(), List.of())) out.addAll(pool.locks(element));
             }
             return List.copyOf(out);
         }
@@ -371,10 +375,10 @@ public final class Dealer {
         private final Set<Integer> fitting = new LinkedHashSet<>();
         /** Why the row being dealt could not take its pin, the first time it was found. */
         private Reason pinMissed;
-        /** The keys rows of this dealing hold alone ({@link Source#claims}): no other row may take one. */
-        private final Set<String> keysTaken = new HashSet<>();
-        /** By key: how many rows not dealt yet pin an element that holds it. */
-        private final Map<String, Integer> keysReserved = new HashMap<>();
+        /** By lock scope: how many rows of this dealing hold it ({@link Source#locks}). */
+        private final Map<ScopeKey, Integer> locksTaken = new HashMap<>();
+        /** By lock scope: how many rows not dealt yet pin an element that holds it. */
+        private final Map<ScopeKey, Integer> locksReserved = new HashMap<>();
 
         Table(Request request) {
             this.request = request;
@@ -423,7 +427,7 @@ public final class Dealer {
 
         private void take(List<Row> rows, int index, Map<String, List<String>> picks) {
             picks.forEach((pool, pick) -> pick.forEach(element -> count(taken, pool, element, 1)));
-            keysTaken.addAll(new Row(index, picks).claims(pools));
+            new Row(index, picks).locks(pools).forEach(lock -> locksTaken.merge(lock.scope(), 1, Integer::sum));
             rows.add(new Row(index, picks, notesOf(picks)));
         }
 
@@ -452,24 +456,33 @@ public final class Dealer {
             return notes;
         }
 
-        /** The keys the elements of {@code pick} in the pool filling {@code parameter} hold alone; none for no pool. */
-        private List<String> keysOf(String parameter, List<String> pick) {
+        /** The locks the elements of {@code pick} in the pool filling {@code parameter} hold; none for no pool. */
+        private List<TakenLock> locksOf(String parameter, List<String> pick) {
             return pools.stream().filter(pool -> pool.parameter().equals(parameter)).findFirst()
-                    .map(pool -> pick.stream().flatMap(element -> pool.claims(element).stream()).distinct().toList())
+                    .map(pool -> pick.stream().flatMap(element -> pool.locks(element).stream()).distinct().toList())
                     .orElse(List.of());
         }
 
-        /** The live run that holds or claimed {@code key}, if one does. */
-        private Optional<LiveRun> keyHolder(String key) {
-            // As RunRegistry.hold reads it: a key claimed, or the key of an element a live run holds.
-            return request.live().stream().filter(run -> run.claims().contains(key)
-                    || run.holds().stream().anyMatch(hold -> hold.claimedBy(key))).findFirst();
+        /** A live run that holds {@code lock}, if one does. */
+        private Optional<LiveRun> lockHolder(TakenLock lock) {
+            return LockRegistry.holders(request.live(), lock, Set.of()).stream().findFirst();
         }
 
-        /** Whether a row may take {@code key}: no live run holds it nor a dealt row; a pin ignores later rows' pins. */
-        private boolean keyFree(String key, boolean pinned) {
-            return keyHolder(key).isEmpty() && !keysTaken.contains(key)
-                    && (pinned || keysReserved.getOrDefault(key, 0) == 0);
+        /** Whether live runs alone fill {@code lock}, whatever this dealing does. */
+        private boolean fullLive(TakenLock lock) {
+            return LockRegistry.holders(request.live(), lock, Set.of()).size()
+                    >= LockRegistry.capacity(request.live(), lock);
+        }
+
+        /**
+         * Whether a row may take {@code lock}: the live runs holding it, the dealt rows and (unless pinned) the rows
+         * that pin it leave room under its capacity.
+         */
+        private boolean lockFree(TakenLock lock, boolean pinned) {
+            int held = LockRegistry.holders(request.live(), lock, Set.of()).size()
+                    + locksTaken.getOrDefault(lock.scope(), 0)
+                    + (pinned ? 0 : locksReserved.getOrDefault(lock.scope(), 0));
+            return held < LockRegistry.capacity(request.live(), lock);
         }
 
         private Map<String, List<String>> pinsOf(int row) {
@@ -480,7 +493,7 @@ public final class Dealer {
         private void reserve(int row, int by) {
             pinsOf(row).forEach((pool, pick) -> {
                 pick.forEach(element -> count(reserved, pool, element, by));
-                keysOf(pool, pick).forEach(key -> keysReserved.merge(key, by, Integer::sum));
+                locksOf(pool, pick).forEach(lock -> locksReserved.merge(lock.scope(), by, Integer::sum));
             });
         }
 
@@ -506,13 +519,16 @@ public final class Dealer {
                                 : pick.stream().filter(element -> !pool.get().elements().contains(element)).findFirst()
                                         .map(element -> element + " is not in " + pool.get().name())
                                         .orElseGet(() -> pick.stream()
-                                                .filter(element -> held(pool.get(), element) >= share(pool.get(), element))
+                                                .filter(element -> held(pool.get(), element)
+                                                        >= share(pool.get(), element))
                                                 .findFirst()
                                                 .map(element -> element + " is held by a run of " + holder(pool.get(),
                                                         element).map(LiveRun::bot).orElse("another bot"))
-                                                .orElseGet(() -> keysOf(pin.getKey(), pick).stream()
-                                                        .flatMap(key -> keyHolder(key).stream()
-                                                                .map(run -> key + " is held by a run of " + run.bot()))
+                                                .orElseGet(() -> locksOf(pin.getKey(), pick).stream()
+                                                        .filter(this::fullLive)
+                                                        .flatMap(lock -> lockHolder(lock).stream()
+                                                                .map(run -> lock.words() + " is held by a run of "
+                                                                        + run.bot()))
                                                         .findFirst().orElse(null)));
                 if (why != null) {
                     return Optional.of(new Reason(Reason.Kind.PIN, pin.getKey(), pick, 1,
@@ -583,33 +599,25 @@ public final class Dealer {
         }
 
         /**
-         * How many more rows may take {@code element}: none while a key it holds alone is not free; a pin ignores what
+         * How many more rows may take {@code element}: none while a lock it brings has no room; a pin ignores what
          * later rows pin.
          */
         private int slots(Source pool, String element, boolean pinned) {
-            if (!pool.claims(element).stream().allMatch(key -> keyFree(key, pinned))) return 0;
+            if (!pool.locks(element).stream().allMatch(lock -> lockFree(lock, pinned))) return 0;
             return roomFor(pool, element, pinned);
         }
 
-        /** {@link #slots} as the element's own holds count it, its keys aside. */
+        /** {@link #slots} as the element's own holds count it, its locks aside. */
         private int roomFor(Source pool, String element, boolean pinned) {
             return share(pool, element) - held(pool, element) - counted(taken, pool.parameter(), element)
                     - (pinned ? 0 : counted(reserved, pool.parameter(), element));
         }
 
-        /**
-         * How many live runs hold {@code element}. A run that claimed it while it ran ({@link Hold#key()}) holds it
-         * whole: the registry refuses its hold to any other run.
-         */
+        /** How many live runs hold {@code element}. */
         private int held(Source pool, String element) {
             Hold asked = pool.hold(element);
-            int holds = (int) request.live().stream().flatMap(run -> run.holds().stream()).filter(asked::sameElement)
+            return (int) request.live().stream().flatMap(run -> run.holds().stream()).filter(asked::sameElement)
                     .count();
-            return claimer(asked).isPresent() ? Math.max(holds, share(pool, element)) : holds;
-        }
-
-        private Optional<LiveRun> claimer(Hold asked) {
-            return request.live().stream().filter(run -> run.claims().stream().anyMatch(asked::claimedBy)).findFirst();
         }
 
         /** How many runs may hold {@code element} at once: the least any hold of it allows, as the registry counts. */
@@ -622,7 +630,7 @@ public final class Dealer {
         private Optional<LiveRun> holder(Source pool, String element) {
             Hold asked = pool.hold(element);
             return request.live().stream().filter(run -> run.holds().stream().anyMatch(asked::sameElement))
-                    .findFirst().or(() -> claimer(asked));
+                    .findFirst();
         }
 
         /**
@@ -697,7 +705,7 @@ public final class Dealer {
                             missing + " more of " + pool.name() + (missing == 1 ? " is" : " are") + " needed"));
                 }
             }
-            explainKeys();
+            explainLocks();
             Source first = pools.isEmpty() ? null : pools.getFirst();
             stuck.forEach((parameter, without) -> {
                 Source pool = pools.stream().filter(one -> one.parameter().equals(parameter)).findFirst()
@@ -719,25 +727,25 @@ public final class Dealer {
         }
 
         /**
-         * Each key that closes an element with room left ({@link Source#claims}), once: held by a live run, or taken
-         * by a row of this dealing.
+         * Each lock that closes an element with room left ({@link Source#locks}), once: full with live runs, or with
+         * them and the rows of this dealing.
          */
-        private void explainKeys() {
-            Set<String> told = new HashSet<>();
+        private void explainLocks() {
+            Set<ScopeKey> told = new HashSet<>();
             for (Source pool : pools) {
                 for (String element : pool.elements()) {
                     if (roomFor(pool, element, false) <= 0) continue;
-                    for (String key : pool.claims(element)) {
-                        if (!told.add(key)) continue;
-                        Optional<LiveRun> by = keyHolder(key);
-                        if (by.isPresent()) {
+                    for (TakenLock lock : pool.locks(element)) {
+                        if (lockFree(lock, true) || !told.add(lock.scope())) continue;
+                        Optional<LiveRun> by = lockHolder(lock);
+                        if (fullLive(lock) && by.isPresent()) {
                             reasons.add(new Reason(Reason.Kind.HELD, pool.parameter(), List.of(element), 1,
-                                    key + " is held by a run of " + by.get().bot()));
-                        } else if (keysTaken.contains(key)) {
-                            reasons.add(new Reason(Reason.Kind.INCOMPLETE, pool.parameter(), List.of(element), 1,
-                                    key + " is held by one run at a time"));
+                                    lock.words() + " is held by a run of " + by.get().bot()));
                         } else {
-                            told.remove(key);
+                            int capacity = LockRegistry.capacity(request.live(), lock);
+                            reasons.add(new Reason(Reason.Kind.INCOMPLETE, pool.parameter(), List.of(element), 1,
+                                    lock.words() + " is held by " + (capacity == 1 ? "one run"
+                                            : capacity + " runs") + " at a time"));
                         }
                     }
                 }

@@ -69,7 +69,8 @@ public record LiveRunsView(List<Group> groups) {
      * One live run.
      *
      * @param holds    what its row holds, in the row's order
-     * @param claims   its run-time claims, decided while running
+     * @param claims   what it holds beside its row, in words: the bot's run-time claims and the plugins' locks
+     *                 ({@link LiveRun#heldWords})
      * @param lastLine the last line it printed; empty when it printed none, or keeps no output this PC reads
      * @param statuses how it goes, one status per plugin coordinate (2026-11-29); a picture's file is found by
      *                 {@link StoredStatus.Shot#in} the registry's folder
@@ -126,7 +127,7 @@ public record LiveRunsView(List<Group> groups) {
             Kind kind = dir.isEmpty() ? Kind.SIDE : UnpackedBots.isUnpacked(dir.get()) ? Kind.RUN_COPY : Kind.MY_BOT;
             String name = dir.map(UnpackedBots::nameOf).orElse(bot);
             groups.add(new Group(bot, name, kind, dir, runs.stream().map(run -> new Live(run.runId(),
-                    run.startedMillis(), run.holds(), run.claims(),
+                    run.startedMillis(), run.holds(), run.heldWords(),
                     dir.map(d -> lastLine.apply(new Placed(d, run.runId()))).orElse(""), run.statuses(),
                     run.parent())).toList()));
         });

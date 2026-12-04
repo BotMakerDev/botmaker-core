@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Typed locks (2026-12-04, plan `2026-12-04-params-variants.md` phase 5c): `run.locks.LockRegistry` counts the
+  plugins' `Lock`s of every live run of this PC, every bot's, value by value and up to each lock's capacity, kept in
+  the run registry's entries (`LiveRun.locks`, `LiveRun.scope`), so they go with the run's process. A pool's
+  candidate brings its locks to the dealing (`Dealer.Source.locks`), a plugin's start step gives a pooled row its
+  scope and session locks at the hold, setup holds take the pool's locks too (`RegistryHolds`), and a run's agent
+  serves `RunLocks` (`RunLocksService`). A bot's own `Claims` key conflicts only with another claim; no element is
+  claimed by its text key any more.
 - Typed values path (2026-12-04, plan `2026-12-04-params-variants.md` phase 5b): a bot is a `Coordinate`, a group a
   `GroupName`, a fact folder a `FactKey`, a parameter a `ParamKey` from a run's change to a call's sets
   (`RunKept.Change`, `CallAsk.Value`, `TreeVariants.forCall`, `RunVariants.keep`). No `pkg.Group#method` key is left

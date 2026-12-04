@@ -10,6 +10,7 @@ import com.botmaker.core.run.agent.RunAgent;
 import com.botmaker.core.run.agent.run.AgentRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.StoredStatus;
+import com.botmaker.core.run.locks.LockRegistry;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,6 +64,8 @@ public final class RunAgentJar {
             new Tree(AgentRun.class, "com/botmaker/core/run/agent/run/"),
             // The live runs a run's claims are checked against (RunClaims); not the rest of its package (JDT, grammar).
             Tree.onlyClass(RunRegistry.class),
+            // The typed locks its entries keep and a run takes (RunLocks), counted as the host counts them.
+            new Tree(LockRegistry.class, "com/botmaker/core/run/locks/"),
             // What a live run's entry keeps of each plugin's status, which a run with no host writes itself.
             Tree.onlyClass(StoredStatus.class),
             new Tree(TelemetryClient.class, "com/botmaker/shared/ipc/"),

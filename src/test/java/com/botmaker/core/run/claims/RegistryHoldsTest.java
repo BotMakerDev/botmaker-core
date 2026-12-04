@@ -42,13 +42,15 @@ class RegistryHoldsTest {
 
     private RegistryHolds holds(RunRegistry registry) {
         return new RegistryHolds(registry, ValueGrammar::empty,
-                id -> id.equals(SETUP.id()) ? Optional.of(SDK) : Optional.empty());
+                id -> id.equals(SETUP.id()) ? Optional.of(new RegistryHolds.Owner(SDK, SETUPS)) : Optional.empty(),
+                null);
     }
+
+    private static final PluginPool<Boolean> SETUPS = PluginPool.fills(SETUP).from(services -> List.of(true, false));
 
     /** The hold a dealing of the plugin's pool counts for {@code element}. */
     private static Hold dealt(String element) {
-        PluginPool<Boolean> setups = PluginPool.fills(SETUP).from(services -> List.of(true, false));
-        PoolSources.Read read = PoolSources.of(List.of(new PoolSources.Declared(SDK, List.of(setups))),
+        PoolSources.Read read = PoolSources.of(List.of(new PoolSources.Declared(SDK, List.of(SETUPS))),
                 id -> Optional.of(new PoolSources.Target("com.bot.params.sdk.SdkParams", "doSetup", "()Z", "")),
                 type -> List.of(), ValueGrammar.empty(), null, "farm", List.of());
         return read.pools().getFirst().hold(element);
@@ -86,7 +88,7 @@ class RegistryHoldsTest {
     @Test
     void aParameterNoPoolFillsHoldsNothing() throws LiveRuns.Taken {
         RunRegistry registry = registry();
-        RegistryHolds none = new RegistryHolds(registry, ValueGrammar::empty, id -> Optional.empty());
+        RegistryHolds none = new RegistryHolds(registry, ValueGrammar::empty, id -> Optional.empty(), null);
         try (LiveRuns.Held held = none.hold(SETUP, true, "the Emulators window")) {
             assertTrue(registry.live().isEmpty());
         }

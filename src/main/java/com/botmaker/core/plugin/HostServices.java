@@ -242,7 +242,9 @@ public final class HostServices implements StudioServices {
     @Override
     public LiveRuns liveRuns() {
         // A hold reads this project's pools and grammar, whichever thread holds (plan phase 1, 2026-11-29).
-        return bound(LiveRuns.class, liveRuns, LiveRuns.NONE);
+        // Asked with this project's services: what a pool says a holder of its value locks reads its settings.
+        LiveRuns served = liveRuns instanceof ProjectLiveRuns holds ? holds.servedBy(this) : liveRuns;
+        return bound(LiveRuns.class, served, LiveRuns.NONE);
     }
 
     /**

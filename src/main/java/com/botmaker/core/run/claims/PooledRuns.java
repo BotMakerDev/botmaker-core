@@ -153,8 +153,16 @@ public final class PooledRuns {
             if (allOrNone && !dealt.complete()) return dealt;
             for (Dealer.Row row : dealt.rows()) {
                 String runId = RunRegistry.newRunId();
+                // What the plugins say the run is (its scope, its world's session lock): taken with its row.
+                PoolSources.Start start;
+                try {
+                    start = read.start(row.picks());
+                } catch (Dealer.Failed e) {
+                    failed.add("run " + (row.index() + 1) + ": " + e.getMessage());
+                    continue;
+                }
                 Optional<RunRegistry.Conflict> conflict = locked.hold(LiveRun.ofThisProcess(runId, bot,
-                        row.holds(read.pools()), row.claims(read.pools())));
+                        row.holds(read.pools()), row.locks(read.pools())).starting(start.scope(), start.locks()));
                 if (conflict.isPresent()) failed.add("run " + (row.index() + 1) + ": " + conflict.get().words());
                 else held.add(new Held(row, runId));
             }

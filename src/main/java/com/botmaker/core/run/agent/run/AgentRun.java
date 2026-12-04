@@ -121,6 +121,10 @@ public final class AgentRun implements RunLines {
             RunRegistry registry = new RunRegistry(live, RunRegistry.Alive.PROCESSES);
             // A bot without bot-api can claim nothing: naming Claims.Service would fail the run's whole start.
             if (botHas(ClassLoader.getSystemClassLoader(), CLAIMS_SERVICE)) RunClaims.serve(registry, plan.runId().get());
+            // Likewise a bot without the contract takes no plugin's lock.
+            if (botHas(ClassLoader.getSystemClassLoader(), LOCKS_SERVICE)) {
+                RunLocksService.serve(registry, plan.runId().get());
+            }
             held = new Held(registry, plan.runId().get());
         }
         plan.hostValues().ifPresent(AgentRun::serveHostValues);
@@ -150,6 +154,7 @@ public final class AgentRun implements RunLines {
     }
 
     static final String CLAIMS_SERVICE = "com.botmaker.bot.pools.Claims$Service";
+    static final String LOCKS_SERVICE = "com.botmaker.plugin.api.run.RunLocks$Service";
     static final String CALLS_SERVICE = "com.botmaker.bot.calls.Calls$Service";
     static final String KEPT_SERVICE = "com.botmaker.bot.params.ParamsMemory$Kept";
 

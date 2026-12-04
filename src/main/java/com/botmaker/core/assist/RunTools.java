@@ -164,8 +164,8 @@ final class RunTools {
     static String state(BotRuns runs, RunLog log, String runId) {
         if (present(runId)) {
             return SeveralRuns.find(runs.registry(), project(runs), runId)
-                    .map(run -> "Run " + run.runId() + " goes" + (run.claims().isEmpty() ? "."
-                            : ", claiming " + String.join(", ", run.claims()) + "."))
+                    .map(run -> "Run " + run.runId() + " goes" + (run.heldWords().isEmpty() ? "."
+                            : ", holding " + String.join(", ", run.heldWords()) + "."))
                     .orElse("Run " + runId + " does not go: it ended, or is no run of this bot.");
         }
         // The run log hears only open bots' runs.

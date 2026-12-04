@@ -52,7 +52,9 @@ class RunAgentJarTest {
             "com.fasterxml.jackson.", "com.botmaker.plugin.host.", "com.botmaker.plugin.api.",
             // bot-api is the bot's own, loaded from its class path: the inner loader holds none of it.
             "com.botmaker.bot.",
-            "com.botmaker.core.run.agent.", "com.botmaker.core.run.claims.RunRegistry");
+            "com.botmaker.core.run.agent.", "com.botmaker.core.run.claims.RunRegistry",
+            // The typed locks, whole (2026-12-04).
+            "com.botmaker.core.run.locks.");
     /** The one class of the claims package in the inner jar. */
     private static final Path REGISTRY_SOURCE = Path.of("src/main/java/com/botmaker/core/run/claims/RunRegistry.java");
     /** Named by {@code RunRegistry.ofThisPc} alone, which only the core calls: the inner half is given the folder. */
@@ -110,6 +112,12 @@ class RunAgentJarTest {
             }
         }
         try (Stream<Path> files = Files.list(AGENT_SOURCES.resolve("run"))) {
+            for (Path file : files.toList()) {
+                imports(file).forEach(named -> assertTrue(INNER_NAMES.stream().anyMatch(named::startsWith),
+                        file.getFileName() + " imports " + named));
+            }
+        }
+        try (Stream<Path> files = Files.list(REGISTRY_SOURCE.getParent().resolveSibling("locks"))) {
             for (Path file : files.toList()) {
                 imports(file).forEach(named -> assertTrue(INNER_NAMES.stream().anyMatch(named::startsWith),
                         file.getFileName() + " imports " + named));

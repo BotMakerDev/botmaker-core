@@ -3,12 +3,16 @@
 
 package com.botmaker.core.run.claims;
 
+import com.botmaker.core.run.locks.ContractLocks;
+import com.botmaker.core.run.locks.ScopeKey;
+import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.index.PoolReader;
 import com.botmaker.plugin.api.StudioServices;
 import com.botmaker.plugin.api.run.PluginPool;
 import com.botmaker.plugin.api.run.PoolOffer;
+import com.botmaker.plugin.api.run.RunStart;
 import com.botmaker.plugin.api.source.ManagedParam;
 
 import java.lang.reflect.Type;
@@ -62,26 +66,67 @@ public final class PoolSources {
      *                 into the first, and so on: each own parameter of the type a different element
      */
     public record Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings,
-                       Map<String, List<Target>> spread) {
+                       Map<String, List<Target>> spread, Function<Map<String, List<String>>, Start> starts) {
 
         public Read {
             pools = List.copyOf(pools);
             targets = Map.copyOf(targets);
             warnings = List.copyOf(warnings);
             spread = Map.copyOf(spread);
+            Objects.requireNonNull(starts, "starts");
         }
 
-        /** Pools that each fill one method. */
+        /** Pools that each fill one method, no plugin saying what a run starts as. */
         public Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings) {
-            this(pools, targets, warnings, Map.of());
+            this(pools, targets, warnings, Map.of(), picks -> Start.NONE);
+        }
+
+        /**
+         * What the plugins say of the run a row with {@code picks} starts (2026-12-04).
+         *
+         * @throws Dealer.Failed when a plugin's start step throws
+         */
+        public Start start(Map<String, List<String>> picks) {
+            return starts.apply(picks);
         }
     }
 
-    /** One plugin's pools, as the host loaded it. */
-    public record Declared(String coordinate, List<PluginPool<?>> pools) {
+    /**
+     * What the plugins say of a run about to start, every plugin's in the host's order: its scope, the parts of
+     * each, and the locks it holds for its whole life ({@code RunStart}).
+     */
+    public record Start(ScopeKey scope, List<TakenLock> locks) {
+
+        /** Nothing said. */
+        public static final Start NONE = new Start(ScopeKey.NONE, List.of());
+
+        public Start {
+            Objects.requireNonNull(scope, "scope");
+            locks = List.copyOf(locks);
+        }
+    }
+
+    /** What a plugin says of a run about to start, given what it was dealt: {@code StudioPlugin.runStarts}. */
+    @FunctionalInterface
+    public interface Starts {
+
+        /** A plugin with no start step. */
+        Starts NONE = (picks, services) -> List.of();
+
+        List<RunStart> of(PluginPool.Picks picks, StudioServices services);
+    }
+
+    /** One plugin's pools and start step, as the host loaded it. */
+    public record Declared(String coordinate, List<PluginPool<?>> pools, Starts starts) {
 
         public Declared {
             pools = List.copyOf(pools);
+            Objects.requireNonNull(starts, "starts");
+        }
+
+        /** Pools with no start step. */
+        public Declared(String coordinate, List<PluginPool<?>> pools) {
+            this(coordinate, pools, Starts.NONE);
         }
     }
 
@@ -148,7 +193,36 @@ public final class PoolSources {
         }
         pools.addAll(own.pools());
         targets.putAll(own.targets());
-        return new Read(pools, targets, own.warnings(), spread);
+        return new Read(pools, targets, own.warnings(), spread, picks -> start(plugins, picks, typed, services));
+    }
+
+    /** Each plugin's start step asked with the row's {@code picks}, their scopes' parts and locks together. */
+    private static Start start(List<Declared> plugins, Map<String, List<String>> picks,
+                               Map<String, Map<String, Object>> typed, StudioServices services) {
+        List<ScopeKey.Part> parts = new ArrayList<>();
+        List<TakenLock> locks = new ArrayList<>();
+        PluginPool.Picks given = picksOf(picks, typed);
+        for (Declared plugin : plugins) {
+            try {
+                List<RunStart> said = plugin.starts().of(given, services);
+                for (RunStart start : said == null ? List.<RunStart>of() : said) {
+                    if (start == null) continue;
+                    for (ScopeKey.Part part : ContractLocks.scope(start.scope()).parts()) {
+                        // Two starts may both say an axis: once if they agree, refused if not.
+                        if (parts.contains(part)) continue;
+                        if (parts.stream().anyMatch(had -> had.axisType().equals(part.axisType())
+                                && had.axis().equals(part.axis()))) {
+                            throw new IllegalStateException("two values on " + part.axis());
+                        }
+                        parts.add(part);
+                    }
+                    start.locks().forEach(lock -> locks.add(ContractLocks.lock(lock)));
+                }
+            } catch (RuntimeException | LinkageError e) {
+                throw new Dealer.Failed(plugin.coordinate(), "failed while saying what a run starts as", e);
+            }
+        }
+        return new Start(new ScopeKey(parts), locks);
     }
 
     /**
@@ -255,16 +329,16 @@ public final class PoolSources {
             int share = pool.sharedBy(candidate);
             if (share > 1) shares.put(element, share);
         });
-        // What a run dealt each element holds alone beside it (PluginPool.claiming): a desktop's taken-over mouse.
-        Map<String, List<String>> claims = new HashMap<>();
+        // What a run dealt each element holds beside it (PluginPool.claiming): a desktop's taken-over mouse.
+        Map<String, List<TakenLock>> locks = new HashMap<>();
         values.forEach((element, candidate) -> {
-            List<String> keys;
+            List<TakenLock> held;
             try {
-                keys = pool.claimedWith(candidate, services);
+                held = pool.locksWith(candidate, services).stream().map(ContractLocks::lock).toList();
             } catch (RuntimeException | LinkageError e) {
-                throw new Dealer.Failed(coordinate, "failed while giving what a run of " + method + " claims", e);
+                throw new Dealer.Failed(coordinate, "failed while giving what a run of " + method + " locks", e);
             }
-            if (!keys.isEmpty()) claims.put(element, keys);
+            if (!held.isEmpty()) locks.put(element, held);
         });
         Dealer.Narrowing narrowing = (free, picks) -> {
             List<T> given = free.stream().map(values::get).toList();
@@ -277,7 +351,7 @@ public final class PoolSources {
             return candidate == null ? Optional.empty() : pool.noteOn(candidate, picksOf(picks, typed), services);
         };
         return Dealer.Source.plugin(coordinate, key, method, List.copyOf(values.keySet()))
-                .narrowedBy(narrowing).sharedBy(shares).claiming(claims).noting(noting);
+                .narrowedBy(narrowing).sharedBy(shares).locking(locks).noting(noting);
     }
 
     /** The row's picks as a plugin reads them: its own parameters' and other plugins', each its typed value. */

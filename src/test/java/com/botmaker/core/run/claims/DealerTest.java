@@ -11,6 +11,8 @@ import com.botmaker.core.run.claims.Dealer.Row;
 import com.botmaker.core.run.claims.Dealer.Source;
 import com.botmaker.core.run.claims.RunRegistry.Hold;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.run.locks.ScopeKey;
+import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.index.PoolReader;
@@ -133,14 +135,19 @@ class DealerTest {
         assertEquals("2 of 3 can run: 1 more of place is needed", short_.words());
     }
 
-    private static final String POINTER = "pointer:this-pc/desktop";
+    /** A lock of the SDK's kind, alone or shared by {@code capacity} runs. */
+    static TakenLock lock(String axis, String value, int capacity) {
+        return new TakenLock(new ScopeKey(List.of(new ScopeKey.Part("sdk.HostAxis", axis, value))), capacity);
+    }
+
+    private static final TakenLock POINTER = lock("POINTER", "this-pc", 1);
 
     /** This desktop, shared by any number of runs; a run dealt it holds the pointer alone when {@code takesOver}. */
     private static Source desktop(boolean takesOver, String... others) {
         List<String> elements = new ArrayList<>(List.of(others));
         elements.add("desktop");
         Source places = Source.plugin(SDK, INSTANCE, "place", elements).sharedBy(Map.of("desktop", Integer.MAX_VALUE));
-        return takesOver ? places.claiming(Map.of("desktop", List.of(POINTER))) : places;
+        return takesOver ? places.locking(Map.of("desktop", List.of(POINTER))) : places;
     }
 
     @Test
@@ -148,8 +155,8 @@ class DealerTest {
         Dealing dealing = Dealer.deal(Request.of(List.of(desktop(true)), 2, List.of()));
 
         assertEquals(1, dealing.capacity());
-        assertEquals(List.of(POINTER), dealing.rows().getFirst().claims(List.of(desktop(true))));
-        assertEquals("1 of 2 can run: " + POINTER + " is held by one run at a time", dealing.words());
+        assertEquals(List.of(POINTER), dealing.rows().getFirst().locks(List.of(desktop(true))));
+        assertEquals("1 of 2 can run: (POINTER=this-pc) is held by one run at a time", dealing.words());
 
         Dealing elsewhere = Dealer.deal(Request.of(List.of(desktop(true, "display-1")), 2, List.of()));
         assertTrue(elsewhere.complete(), elsewhere.words());
@@ -167,23 +174,31 @@ class DealerTest {
 
         Dealing second = Dealer.deal(Request.of(List.of(taking), 1, List.of(firestone)));
         assertEquals(0, second.capacity());
-        assertEquals("0 of 1 can run: " + POINTER + " is held by a run of Firestone", second.words());
+        assertEquals("0 of 1 can run: (POINTER=this-pc) is held by a run of Firestone", second.words());
 
         Dealing pinned = Dealer.deal(Request.of(List.of(taking), 1, List.of(firestone))
                 .pinned(Map.of(0, Map.of(INSTANCE, List.of("desktop")))));
-        assertTrue(pinned.words().startsWith("0 of 1 can run: Run 1's pin: " + POINTER
+        assertTrue(pinned.words().startsWith("0 of 1 can run: Run 1's pin: (POINTER=this-pc)"
                 + " is held by a run of Firestone"), pinned.words());
 
-        LiveRun claimedWhileRunning = new LiveRun("r2", "Arena bot", 1, 0, List.of(), List.of(POINTER), Map.of());
-        assertEquals(0, Dealer.deal(Request.of(List.of(taking), 1, List.of(claimedWhileRunning))).capacity(),
+        LiveRun tookWhileRunning = LiveRun.ofThisProcess("r2", "Arena bot", List.of(), List.of(POINTER));
+        assertEquals(0, Dealer.deal(Request.of(List.of(taking), 1, List.of(tookWhileRunning))).capacity(),
                 "a run that took over during its run holds the pointer too");
+    }
 
-        // A key spelled as another pool's element: the run holding that element holds the key, as the registry reads it.
-        Hold element = Hold.plugin(SDK, INSTANCE, "i1");
-        Source keyed = desktop(false).claiming(Map.of("desktop", List.of(element.key())));
-        LiveRun holder = LiveRun.ofThisProcess("r3", "Arena bot", List.of(element));
-        assertEquals(0, Dealer.deal(Request.of(List.of(keyed), 1, List.of(holder))).capacity(),
-                "the registry would refuse it, so it is not dealt");
+    @Test
+    void aLockOfCapacityTwoDealsTwoRowsAndThenNone() {
+        TakenLock world = lock("WORLD", "w1", 2);
+        Source places = Source.plugin(SDK, INSTANCE, "place", List.of("i1", "i2", "i3"))
+                .locking(Map.of("i1", List.of(world), "i2", List.of(world), "i3", List.of(world)));
+
+        Dealing dealing = Dealer.deal(Request.of(List.of(places), 3, List.of()));
+        assertEquals(2, dealing.capacity());
+        assertEquals("2 of 3 can run: (WORLD=w1) is held by 2 runs at a time", dealing.words());
+
+        LiveRun one = LiveRun.ofThisProcess("r1", "Arena bot", List.of(), List.of(world));
+        assertEquals(1, Dealer.deal(Request.of(List.of(places), 3, List.of(one))).capacity(),
+                "a live run of another bot fills one of its two");
     }
 
     @Test
@@ -204,13 +219,14 @@ class DealerTest {
     }
 
     @Test
-    void anInstanceALoneRunClaimedIsNotDealt() {
-        LiveRun lone = new LiveRun("r1", "Arena bot", ProcessHandle.current().pid(), 0, List.of(),
-                List.of(Hold.plugin(SDK, INSTANCE, "i1").key()), Map.of());
-        Dealing dealing = Dealer.deal(Request.of(List.of(instances(3)), 3, List.of(lone)));
+    void anInstanceALoneRunLockedIsNotDealt() {
+        LiveRun lone = LiveRun.ofThisProcess("r1", "Arena bot", List.of(), List.of(lock("INSTANCE", "i1", 1)));
+        Source instances = instances(3).locking(Map.of("i1", List.of(lock("INSTANCE", "i1", 1)),
+                "i2", List.of(lock("INSTANCE", "i2", 1)), "i3", List.of(lock("INSTANCE", "i3", 1))));
+        Dealing dealing = Dealer.deal(Request.of(List.of(instances), 3, List.of(lone)));
 
         assertEquals(List.of("i2", "i3"), picked(dealing, INSTANCE));
-        assertEquals("2 of 3 can run: i1 is held by a run of Arena bot", dealing.words());
+        assertEquals("2 of 3 can run: (INSTANCE=i1) is held by a run of Arena bot", dealing.words());
     }
 
     @Test

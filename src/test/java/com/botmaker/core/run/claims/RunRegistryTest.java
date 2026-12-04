@@ -5,6 +5,8 @@ package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.Hold;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.run.locks.LockRegistry;
+import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +25,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,23 +63,25 @@ class RunRegistryTest {
     }
 
     @Test
-    void aKeyARowHoldsAloneIsRefusedToAnotherRowAndGrantedToItsOwnClaim() {
+    void aLockARowHoldsIsRefusedToAnotherRowAndGrantedToItsOwnTake() {
         RunRegistry registry = registry();
-        String pointer = "pointer:this-pc/desktop";
+        TakenLock pointer = DealerTest.lock("POINTER", "this-pc", 1);
         Hold desktop = Hold.plugin(SDK, INSTANCE, "Place.desktop()").sharedBy(Integer.MAX_VALUE);
         assertTrue(registry.hold(LiveRun.ofThisProcess("r1", "Firestone", List.of(desktop), List.of(pointer)))
                 .isEmpty());
 
         var conflict = registry.hold(LiveRun.ofThisProcess("r2", "Arena", List.of(desktop), List.of(pointer)));
-        assertEquals(pointer + " is held by a run of Firestone (r1)", conflict.orElseThrow().words());
+        assertEquals("(POINTER=this-pc) is held by a run of Firestone (r1)", conflict.orElseThrow().words());
         assertTrue(registry.hold(run("r3", "Arena", desktop)).isEmpty(), "a run that posts its input shares it");
-        assertTrue(registry.claim("r1", pointer), "the run's own claim of what it was dealt");
-        assertFalse(registry.claim("r3", pointer), "another run's escalation is refused");
+        LockRegistry locks = new LockRegistry(registry);
+        assertInstanceOf(LockRegistry.Taken.class, locks.take("r1", List.of(pointer)), "what it was dealt");
+        assertInstanceOf(LockRegistry.Busy.class, locks.take("r3", List.of(pointer)),
+                "another run's take-over is refused");
 
         registry.release("r1");
-        assertTrue(registry.claim("r3", pointer));
+        assertInstanceOf(LockRegistry.Taken.class, locks.take("r3", List.of(pointer)));
         assertTrue(registry.hold(LiveRun.ofThisProcess("r4", "Firestone", List.of(desktop), List.of(pointer)))
-                .isPresent(), "a key claimed while running is held too");
+                .isPresent(), "a lock taken while running is held too");
     }
 
     @Test
@@ -135,28 +140,6 @@ class RunRegistryTest {
         assertEquals("farm", conflict.get().by().orElseThrow().bot());
         assertTrue(registry.hold(run("r3", "arena", Hold.plugin(SDK, INSTANCE, "Instances.LDPLAYER_2"),
                 Hold.bot("arena", ACCOUNT, "\"main\""))).isEmpty());
-    }
-
-    @Test
-    void aClaimOfAPooledElementIsRefusedWhileItIsHeldAndAHoldWhileItIsClaimed() {
-        RunRegistry registry = registry();
-        // As the SDK pool's hold of a Pixel is written; the SDK's PlaceClaimsTest pins its side of the same key.
-        String id = "com.botmaker.sdk.api.bot.SdkValue$Id.PLACE";
-        Hold pixel = Hold.plugin(SDK, id, "com.botmaker.sdk.api.capture.Place.android(\"Pixel 10\")");
-        assertEquals("com.github.BotMakerDev:botmaker-sdk/" + id + "/com.botmaker.sdk.api.capture.Place"
-                + ".android(\"Pixel 10\")", pixel.key());
-        registry.hold(run("pooled", "farm", pixel));
-        registry.hold(run("alone", "arena"));
-
-        assertFalse(registry.claim("alone", pixel.key()), "a pooled run plays there");
-        assertTrue(registry.claim("pooled", pixel.key()), "its own hold is no other run's");
-        registry.release("pooled");
-        assertTrue(registry.claim("alone", pixel.key()));
-
-        var conflict = registry.hold(run("dealt", "farm", pixel));
-        assertTrue(conflict.isPresent(), "a run dealt nothing claimed it");
-        assertEquals("arena", conflict.get().by().orElseThrow().bot());
-        assertTrue(registry.hold(run("other", "farm", Hold.plugin(SDK, id, "x"))).isEmpty());
     }
 
     @Test

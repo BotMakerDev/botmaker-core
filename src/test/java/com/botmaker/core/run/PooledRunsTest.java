@@ -10,6 +10,8 @@ import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
+import com.botmaker.core.run.locks.ScopeKey;
+import com.botmaker.core.run.locks.TakenLock;
 import com.botmaker.core.run.pooled.PooledBot;
 import com.botmaker.core.run.pooled.PooledParams;
 import com.botmaker.core.run.pooled.PooledPools;
@@ -58,6 +60,35 @@ class PooledRunsTest {
         assertEquals(2, outcome.started().size(), outcome.words());
         assertEquals(2, registry.live().size(), "held while they run");
         for (PooledRuns.Started run : outcome.started()) assertEquals(0, finished(run.process()).exit());
+        awaitEmpty(registry);
+    }
+
+    @Test
+    void aSessionLockTheStartStepGivesAdmitsOneRunOfTwo(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        PoolSources.Read base = read(FIRST, SECOND);
+        TakenLock world = new TakenLock(new ScopeKey(List.of(new ScopeKey.Part("sdk.Axis", "WORLD", "w1"))), 1);
+        ScopeKey scope = new ScopeKey(List.of(new ScopeKey.Part("sdk.Axis", "SERVER", "eu-3")));
+        PoolSources.Read locked = new PoolSources.Read(base.pools(), base.targets(), base.warnings(), base.spread(),
+                picks -> new PoolSources.Start(scope, List.of(world)));
+        List<Process> launched = new ArrayList<>();
+        List<RunRegistry.LiveRun> atLaunch = new ArrayList<>();
+        PooledRuns.Launcher quick = (runId, row) -> {
+            // The second row was refused at its hold, before any launch: only the first comes here.
+            atLaunch.addAll(registry.live());
+            Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-version").start();
+            launched.add(process);
+            return process;
+        };
+
+        PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), locked, SeveralAsk.of(2), registry,
+                quick);
+        assertEquals(1, launched.size(), outcome.words());
+        assertTrue(outcome.words().contains("run 2: (WORLD=w1) is held by a run of bot"), outcome.words());
+        assertEquals(List.of(world), atLaunch.getFirst().locks());
+        assertEquals(scope, atLaunch.getFirst().scope());
+        for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
         awaitEmpty(registry);
     }
 

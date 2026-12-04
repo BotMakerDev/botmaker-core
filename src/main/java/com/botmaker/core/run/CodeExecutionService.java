@@ -743,15 +743,17 @@ public class CodeExecutionService {
         }
     }
 
-    /** Each loaded plugin's pools, a plugin after those it depends on as the host loaded them. */
+    /**
+     * Each loaded plugin's pools and start step, a plugin after those it depends on as the host loaded them: one with
+     * neither deals nothing, but its start step may still say a run's scope and session locks.
+     */
     private static List<PoolSources.Declared> declaredPools() throws PooledRuns.Refused {
         List<PoolSources.Declared> plugins = new ArrayList<>();
         try {
             for (LoadedPlugin plugin : PluginHost.plugins()) {
                 List<PluginPool<?>> pools = plugin.plugin().pools();
-                if (pools != null && !pools.isEmpty()) {
-                    plugins.add(new PoolSources.Declared(plugin.coordinate().toString(), pools));
-                }
+                plugins.add(new PoolSources.Declared(plugin.coordinate().toString(),
+                        pools == null ? List.of() : pools, plugin.plugin()::runStarts));
             }
         } catch (RuntimeException | LinkageError e) {
             throw new PooledRuns.Refused("The plugins' pools could not be read: " + e);
