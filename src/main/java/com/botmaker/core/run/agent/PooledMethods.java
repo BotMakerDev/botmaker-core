@@ -160,7 +160,7 @@ public final class PooledMethods implements ClassFileTransformer {
         }
     }
 
-    private static ClassDesc box(TypeKind kind) {
+    static ClassDesc box(TypeKind kind) {
         return switch (kind) {
             case BOOLEAN -> ConstantDescs.CD_Boolean;
             case BYTE -> ConstantDescs.CD_Byte;
@@ -174,7 +174,7 @@ public final class PooledMethods implements ClassFileTransformer {
         };
     }
 
-    private static String primitiveName(TypeKind kind) {
+    static String primitiveName(TypeKind kind) {
         return switch (kind) {
             case BOOLEAN -> "boolean";
             case BYTE -> "byte";

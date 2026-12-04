@@ -67,6 +67,16 @@ public final class RunAgent {
                 return;
             }
         }
+        if (plan.values().isPresent()) {
+            // Before any group loads: every parameter asks the run's values first, so no class is rewritten for a value.
+            try {
+                ParamServe.load(plan.values().get());
+            } catch (IOException | RuntimeException e) {
+                MainStop.install(instrumentation, "this run's values could not be read: " + e.getMessage());
+                return;
+            }
+            instrumentation.addTransformer(new ParamAdvice());
+        }
         RunLines lines = plan.inner().map(jar -> inner(jar, plan)).orElse(null);
         if (plan.runId().isPresent() && plan.several() && lines == null) {
             // Its claims would all be granted, and two runs would take one key. One run dealt nothing goes on with
