@@ -24,6 +24,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RunOnVariantTest {
 
     private static final String GROUP = "com.refbot.params.bot.RunChoices";
+    private static final Instant NOW = Instant.parse("2026-12-04T10:00:00Z");
 
     @TempDir
     Path root;
@@ -106,7 +108,7 @@ class RunOnVariantTest {
         String before = Files.readString(declaration);
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
 
-        Optional<String> kept = RunVariants.keep(config, declared, Map.of(), GROUP, "tries", "11",
+        Optional<String> kept = RunVariants.keep(config, declared, Map.of(), Map.of(), GROUP, "tries", "11", NOW,
                 "Changed during run r1");
 
         assertEquals(Optional.empty(), kept);
@@ -114,7 +116,7 @@ class RunOnVariantTest {
         assertEquals(before, Files.readString(declaration), "the bot's folder is not touched");
 
         assertEquals(Optional.empty(),
-                RunVariants.keep(config, declared, Map.of(), GROUP, "tries", "", "Forgot during run r1"));
+                RunVariants.keep(config, declared, Map.of(), Map.of(), GROUP, "tries", "", NOW, "Forgot during run r1"));
         assertEquals(Optional.empty(), values().body(key()));
     }
 
@@ -124,9 +126,9 @@ class RunOnVariantTest {
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
         Map<ParamKey, String> started = Map.of(key(), "5");
 
-        RunVariants.keep(config, declared, started, GROUP, "tries", "11", "Changed during run r1");
+        RunVariants.keep(config, declared, started, Map.of(), GROUP, "tries", "11", NOW, "Changed during run r1");
         assertEquals(Optional.empty(),
-                RunVariants.keep(config, declared, started, GROUP, "tries", "", "Forgot during run r1"));
+                RunVariants.keep(config, declared, started, Map.of(), GROUP, "tries", "", NOW, "Forgot during run r1"));
 
         assertEquals(Optional.of("5"), values().body(key()), "the run's forget is not the user's");
     }

@@ -203,13 +203,20 @@ per user.
 - The agent answers no parameter (2026-12-04, plan `2026-12-04-params-variants.md`): the `class#method` value path
   (`RunValues`, `ParamAdvice`, `RunPlan.Pooled`, stored values and facts) is deleted; a run's values are compiled into
   it as a variant (`run.variant.RunVariants`: the values on this PC, then a pool row, over the base; every start path
-  builds its classpath there). Until phases 4–5 land, a call's sets and kept facts reach no run.
+  builds its classpath there). Until phase 5 lands, a call's sets reach no run.
   `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`, the owner of the bot's `ParamKey`s.
 - The user's values live in `run.values.BotValues`, the Parameters window reads and writes them through
   `project.params.ThisPcValues`; a group method's body in the bot is the author's default only. A bot that is not
   open runs on `run.variant.Variants` (a base per source hash, a variant of changed groups over it, below
   `target/botmaker-variants/`), never `target/classes`; the open bot's base is its own compile (`Variants.over`). A
   run's change of a `DURING_RUN` parameter comes back as a `RunKept.KIND` ask, kept by the run's `RunTelemetry.Keeper`.
+  A fact (a group whose annotation is `@Param.WrittenByRun`) is kept too, in `BotValues`' `facts/<key>/` with its read
+  time (`@Param.Kept`), the key a `FactKey` hash of the starting values of the parameters its `@Param.KeyedBy` names
+  (`run.variant.FactGroups` reads both marks off the base's classes by name); written at once, committed at the run's
+  end or the next start (`RunVariants.Start.facts`, `RunVariants.Kept`). A run's end is its channel's close, always
+  through `RunTelemetry.close`: the keeper's `ended` runs after the changes already heard, and commits only when no
+  other run of the bot is keeping facts; a start commits leftovers only then too. A called run keeps its facts only
+  (`Kept.factsOnly`); a side or Home run opens no channel and keeps none.
 
 ## Rules
 

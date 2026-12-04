@@ -58,16 +58,6 @@ public record CallAsk(String bot, List<Value> values, List<Value> sets) {
          *
          * @throws IllegalArgumentException for a key that is not {@code pkg.Group#method}
          */
-        /** This value as the prompt of a {@link RunKept#KIND} ask. */
-        public String json() {
-            return write(this);
-        }
-
-        /** The value {@code json} carries. */
-        public static Value read(String json) throws JsonProcessingException {
-            return JSON.readValue(json, Value.class);
-        }
-
         public static Value of(String key, String java) {
             int hash = key.indexOf('#');
             if (hash <= 0 || hash == key.length() - 1) {

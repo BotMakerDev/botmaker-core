@@ -19,6 +19,7 @@ import com.botmaker.core.run.debug.DebugSnapshot;
 import com.botmaker.core.run.debug.DebugTargets;
 import com.botmaker.core.run.debug.DebugView;
 import com.botmaker.core.run.debug.FollowPacer;
+import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.Variants;
 import com.sun.jdi.*;
 import com.sun.jdi.connect.AttachingConnector;
@@ -181,14 +182,15 @@ public class DebuggingService {
                 // Suspend=y waits for us to attach before running main()
                 String debugAgent = String.format("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=%d", freePort);
                 // The run's own classpath: the values on this PC, the classes, the resources, the jars.
-                Variants.Variant variant;
+                RunVariants.Start start;
                 try {
-                    variant = codeExecutionService.variant(snapshot);
+                    start = codeExecutionService.start(snapshot);
                 } catch (IOException e) {
                     status("Debug refused: " + e.getMessage());
                     finished.set(true);
                     return;
                 }
+                Variants.Variant variant = start.variant();
                 String fullClassPath = String.join(java.io.File.pathSeparator, variant.classpath());
 
                 // Use the full classpath here. Run from the project root (like CodeExecutionService) so the
@@ -199,7 +201,7 @@ public class DebuggingService {
                 command.addAll(BotJvm.runAgent(config, state.getSettings()));
                 command.addAll(List.of(debugAgent, "-cp", RunWriterJar.after(fullClassPath), className));
                 ProcessBuilder pb = new ProcessBuilder(command).directory(config.projectPath().toFile());
-                startTelemetry(pb);
+                startTelemetry(pb, start.facts());
                 this.currentProcess = pb.start();
                 Variants.use(variant, currentProcess.onExit());
                 // A stop that landed between that check and the start found no process to kill.
@@ -393,17 +395,17 @@ public class DebuggingService {
     // --- process plumbing ------------------------------------------------------------------------------------
 
     /** Starts the loopback telemetry server (the Trace tab, plugins' listeners) and tells the debuggee. */
-    private void startTelemetry(ProcessBuilder pb) {
+    private void startTelemetry(ProcessBuilder pb, Map<String, String> facts) {
         stopTelemetry();
-        // A debug run is a run: what it changes during it is kept for the next ones.
+        // A debug run is a run: what it changes during it, and the facts it reads, are kept for the next ones.
         this.telemetryServer = RunTelemetry.start(events, telemetry, pb, Optional.empty(), CallHost.NONE,
-                codeExecutionService.keeper(""));
+                codeExecutionService.keeper("", facts));
     }
 
     private void stopTelemetry() {
         TelemetryServer server = telemetryServer;
         if (server != null) {
-            server.close();
+            RunTelemetry.close(server);
             telemetryServer = null;
         }
     }

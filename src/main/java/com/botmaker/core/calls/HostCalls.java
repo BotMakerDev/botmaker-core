@@ -85,10 +85,10 @@ public final class HostCalls implements BotCalls {
         }
         Path dir = CallRunner.folderIn(CalledBots.chainOf(jar, links, true, places), bot)
                 .orElseThrow(() -> new IOException("BotMaker has no " + bot + " to run"));
-        Variants.Variant build;
+        RunVariants.Start build;
         try {
             Variants.Base base = Variants.base(dir, libraries);
-            build = RunVariants.forRun(base, RunVariants.Values.ofClosed(base.config()));
+            build = RunVariants.start(base, RunVariants.Values.ofClosed(base.config()), List.of());
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";

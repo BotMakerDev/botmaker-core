@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +26,7 @@ import java.util.TreeMap;
 /**
  * The sources of a run's variant (spec {@code 2026-12-04-params-variants-design.md} § Variant): each parameter group a
  * layer changes, as the bot declares it with those methods' bodies replaced. The layers go in order, the last one's body
- * winning for a key: the user's edits, then a pool row's, then a call's sets. A group no layer touches is left out, so
+ * winning for a key: the user's edits, then a pool row's, then the facts kept for the run, then a call's sets. A group no layer touches is left out, so
  * the base's class stands; every body is Java text as the grammar wrote it, and nothing converts a value.
  */
 public final class VariantSource {
@@ -35,11 +36,18 @@ public final class VariantSource {
      *
      * @param name   what the layer is, for a message: {@code this PC}, {@code pool row 2}, {@code call from Farm}
      * @param bodies each changed parameter's Java, by key
+     * @param kept   when a fact's value was read, by key: the method carries it as {@code @Param.Kept(at = …)}
      */
-    public record Layer(String name, Map<ParamKey, String> bodies) {
+    public record Layer(String name, Map<ParamKey, String> bodies, Map<ParamKey, Instant> kept) {
 
         public Layer {
             bodies = Map.copyOf(bodies);
+            kept = Map.copyOf(kept);
+        }
+
+        /** A layer of values no run read. */
+        public Layer(String name, Map<ParamKey, String> bodies) {
+            this(name, bodies, Map.of());
         }
     }
 
@@ -57,6 +65,7 @@ public final class VariantSource {
         for (ParamDeclaration each : declared.parameters()) byKey.putIfAbsent(each.key(), each);
         Map<ParamKey, String> wins = new LinkedHashMap<>();
         Map<ParamKey, String> from = new LinkedHashMap<>();
+        Map<ParamKey, Instant> at = new LinkedHashMap<>();
         for (Layer layer : layers) {
             layer.bodies().forEach((key, java) -> {
                 if (!byKey.containsKey(key)) {
@@ -65,6 +74,9 @@ public final class VariantSource {
                 }
                 wins.put(key, java);
                 from.put(key, layer.name());
+                // A later layer's value was not read when the earlier one's was: its time goes with it.
+                if (layer.kept().containsKey(key)) at.put(key, layer.kept().get(key));
+                else at.remove(key);
             });
         }
         JavaLevel level = JavacRelease.level(bot.projectPath());
@@ -74,8 +86,9 @@ public final class VariantSource {
             String group = parameter.group();
             String source = sources.computeIfAbsent(group, any -> read(bot, group));
             Optional<JavaValue> value = JavaValue.parse(java);
-            Optional<String> changed = value.flatMap(each -> ParamValues.withReturned(level, source,
-                    simpleName(group), parameter.name(), each));
+            Optional<String> changed = value.flatMap(each -> at.containsKey(key)
+                    ? ParamValues.withReturned(level, source, simpleName(group), parameter.name(), each, at.get(key))
+                    : ParamValues.withReturned(level, source, simpleName(group), parameter.name(), each));
             if (changed.isEmpty()) {
                 throw new IllegalArgumentException(from.get(key) + " gives " + simpleName(group) + "#"
                         + parameter.name() + " “" + java + "”, which is not a value Java reads.");

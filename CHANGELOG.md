@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Facts in the private project (2026-12-04, plan `2026-12-04-params-variants.md` phase 4): a fact a run reads is kept
+  in `BotValues` under `facts/<key>/` with its read time (`@Param.Kept`), written at once and committed once at the
+  run's end (or at the next run's start, after a core that stopped mid-run). The key is a `FactKey` hash of the
+  starting values of the parameters the group's `@Param.KeyedBy` names, `default` with none, so no value is in a path;
+  `run.variant.FactGroups` reads both marks off the base's classes. A run starts with its key's facts compiled into its
+  variant (`RunVariants.start`, whose `Start.facts` its keeper files facts by); a fact whose parameter is gone or
+  changed type is left on disk and not answered. The run's change goes as `RunKept.Change`, its time included
+  (`CallAsk.Value` lost `json`/`read`). The commit waits for the changes already heard (`RunTelemetry.close`, the
+  keeper's `ended`) and for the bot's last run keeping facts (`RunVariants.Kept`); a called run keeps its facts too. A
+  key value is written one way, and one equal to its declared default counts as none.
 - Parameter ids (2026-12-04, plan `2026-12-04-params-variants.md` phase 0): `ParamIds` reads each parameter's
   `ParamKey` off its one mark and refuses an unmarked parameter, two marks, two parameters of one id and a bot whose
   coordinate is a plugin's. `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`.

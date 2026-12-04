@@ -6,6 +6,7 @@ package com.botmaker.core.calls;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.run.CallHost;
 import com.botmaker.core.run.RunTelemetry;
@@ -35,6 +36,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -158,10 +160,10 @@ public final class CallRunner implements CallHost {
         } catch (IOException e) {
             return new CallResult.Failed(e.getMessage());
         }
-        Variants.Variant build;
+        RunVariants.Start build;
         try {
             Variants.Base base = Variants.base(dir, libraries);
-            build = RunVariants.forRun(base, RunVariants.Values.ofClosed(base.config()));
+            build = RunVariants.start(base, RunVariants.Values.ofClosed(base.config()), List.of());
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";
@@ -181,16 +183,24 @@ public final class CallRunner implements CallHost {
     /**
      * Runs {@code bot}'s {@code build} as {@code held} until it ends: its process in {@code live} while it lives, and
      * {@code stopped} set by whoever stops it (its caller's end, a plugin's stop), which then ends it {@code Stopped}.
-     * Its lines go to {@code trace}, its calls' lines too.
+     * Its lines go to {@code trace}, its calls' lines too. It keeps its facts, committed at its end; any other change
+     * lasts the run.
      */
-    CallResult started(CalledBot bot, Path dir, Variants.Variant build, HeldRun held, String parent,
+    CallResult started(CalledBot bot, Path dir, RunVariants.Start start, HeldRun held, String parent,
                        Consumer<CoreEvent> events, RunTelemetry.Listener trace, AtomicReference<Process> live,
                        AtomicBoolean stopped) {
+        Variants.Variant build = start.variant();
         Path endWords = held.forgetsAtEnd(build.classes().resolveSibling("end-" + held.runId() + ".txt"));
         CallRunner itsCalls = new CallRunner(dir, devMode, places, libraries, registry);
         ProcessBuilder channel = new ProcessBuilder();
+        ProjectConfig config = build.base().config();
+        RunVariants.Kept kept = RunVariants.Kept.factsOnly(config, start.facts());
+        String label = "Changed during called run " + held.runId();
         TelemetryServer server = RunTelemetry.start(event -> forwarded(event, parent).ifPresent(events),
-                trace, channel, Optional.of(held), itsCalls);
+                trace, channel, Optional.of(held), itsCalls, RunTelemetry.Keeper.of(
+                        change -> kept.keep(RunVariants.Values.ofClosed(config).declared(), Map.of(), change.group(),
+                                change.method(), change.java(), Instant.ofEpochMilli(change.atMillis()), label),
+                        () -> kept.ended("Facts of called run " + held.runId())));
         Map<String, String> environment = new HashMap<>();
         for (String name : List.of(IpcEnv.PORT, IpcEnv.TOKEN)) {
             String value = channel.environment().get(name);
@@ -226,7 +236,7 @@ public final class CallRunner implements CallHost {
             if (call != null) stop(call);
             return new CallResult.Stopped();
         } finally {
-            if (server != null) server.close();
+            RunTelemetry.close(server);
         }
     }
 

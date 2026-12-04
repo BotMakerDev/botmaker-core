@@ -49,6 +49,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -248,13 +249,14 @@ public class CodeExecutionService {
                     status("Stopped before it started.");
                     return;
                 }
-                Variants.Variant variant;
+                RunVariants.Start start;
                 try {
-                    variant = variant(snapshot);
+                    start = start(snapshot);
                 } catch (IOException e) {
                     status((trial == null ? "Run" : "Try") + " refused: " + e.getMessage());
                     return;
                 }
+                Variants.Variant variant = start.variant();
                 if (trial != null) {
                     Path classes = compileTrial(snapshot, trial);
                     if (classes == null) {
@@ -316,7 +318,7 @@ public class CodeExecutionService {
                 ProcessBuilder pb = new ProcessBuilder(command)
                         .directory(config.projectPath().toFile());
 
-                startTelemetry(pb, held);
+                startTelemetry(pb, held, start.facts());
                 readyHostValues();
                 currentRunningProcess = pb.start();
                 Variants.use(variant, currentRunningProcess.onExit());
@@ -426,12 +428,12 @@ public class CodeExecutionService {
     }
 
     /**
-     * What a run of the compiled project starts on: its compile with the values on this PC over it.
+     * What a run of the compiled project starts on: its compile with the values on this PC and its facts over it.
      *
      * @throws IOException naming the parameter when a value does not compile
      */
-    public Variants.Variant variant(ProjectState.Snapshot snapshot) throws IOException {
-        return RunVariants.forRun(base(snapshot), values());
+    public RunVariants.Start start(ProjectState.Snapshot snapshot) throws IOException {
+        return RunVariants.start(base(snapshot), values(), List.of());
     }
 
     /** The project's compile as the base its runs' variants go over. */
@@ -778,8 +780,9 @@ public class CodeExecutionService {
         PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask, registry,
                 (runId, row) -> {
                     // Each run's row is its own variant: two runs dealt one row share it.
-                    Variants.Variant variant = RunVariants.forRun(base, values,
+                    RunVariants.Start start = RunVariants.start(base, values,
                             List.of(RunVariants.row(row, read, values.declared())));
+                    Variants.Variant variant = start.variant();
                     String classpath = String.join(java.io.File.pathSeparator, variant.classpath());
                     BotJvm.Agent agent = BotJvm.pooledAgent(config, state.getSettings(), runId, registry.folder());
                     List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
@@ -795,18 +798,19 @@ public class CodeExecutionService {
                     // its trace stays in its log, out of the one run's view.
                     TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
                             Optional.of(HeldRun.dealt(registry, runId)), CallRunner.of(config.projectPath()),
-                            keeper(runId));
+                            keeper(runId, start.facts()));
                     Process process;
                     try {
                         process = builder.start();
                     } catch (IOException | RuntimeException notStarted) {
-                        if (channel != null) channel.close();
+                        RunTelemetry.close(channel);
                         throw notStarted;
                     }
                     several.add(process);
                     Variants.use(variant, process.onExit());
                     process.onExit().thenRun(() -> {
-                        if (channel != null) channel.close();
+                        // Its facts are committed once the changes it sent before its end are kept.
+                        RunTelemetry.close(channel);
                         several.remove(process);
                         commitHostValues("Run " + runId + " of " + config.projectPath().getFileName());
                         try {
@@ -885,28 +889,32 @@ public class CodeExecutionService {
      * Starts the loopback telemetry server (the Trace tab, and plugins' {@code Runs} listeners) and passes its
      * port and a random token to the bot. Best-effort: if it fails to bind, the bot still runs, untraced.
      */
-    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held) {
+    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<String, String> facts) {
         stopTelemetry();
         this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, CallRunner.of(config.projectPath()),
-                keeper(held.map(HeldRun::runId).orElse("")));
+                keeper(held.map(HeldRun::runId).orElse(""), facts));
     }
 
     /**
      * What keeps the changes the run {@code runId} makes during it: the values on this PC, for the next runs, read as
-     * they are when it starts (what a forget puts back). The parameters are read at each change, so one the user marks
-     * meanwhile is found.
+     * they are when it starts (what a forget puts back), and its facts under the keys it started with ({@code facts},
+     * {@link RunVariants.Start#facts}). The parameters are read at each change, so one the user marks meanwhile is
+     * found.
      */
-    RunTelemetry.Keeper keeper(String runId) {
+    RunTelemetry.Keeper keeper(String runId, Map<String, String> facts) {
         Map<ParamKey, String> started = RunVariants.values(config).map(BotValues::bodies).orElse(Map.of());
         String label = runId.isEmpty() ? "Changed during a run" : "Changed during run " + runId;
-        return value -> RunVariants.keep(config, BotMarks.declared(config, state, PluginHost.plugins()), started,
-                value.group(), value.method(), value.java(), label);
+        RunVariants.Kept kept = RunVariants.Kept.all(config, facts);
+        return RunTelemetry.Keeper.of(
+                change -> kept.keep(BotMarks.declared(config, state, PluginHost.plugins()), started, change.group(),
+                        change.method(), change.java(), Instant.ofEpochMilli(change.atMillis()), label),
+                () -> kept.ended(runId.isEmpty() ? "Facts of a run" : "Facts of run " + runId));
     }
 
     private void stopTelemetry() {
         TelemetryServer server = telemetryServer;
         if (server != null) {
-            server.close();
+            RunTelemetry.close(server);
             telemetryServer = null;
         }
     }

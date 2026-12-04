@@ -31,6 +31,7 @@ import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * A run's telemetry channel, as Studio listens to it: the one place a Run and a Debug start the loopback server
@@ -76,10 +77,42 @@ public final class RunTelemetry {
     @FunctionalInterface
     public interface Keeper {
         /** Changes nothing: the change lasts the run, and the core's error stream says so. */
-        Keeper NONE = value -> Optional.of("this run keeps no change for the next runs");
+        Keeper NONE = change -> Optional.of("this run keeps no change for the next runs");
 
-        /** Keeps {@code value}, an empty {@code java} its forget; empty when kept, else why not. */
-        Optional<String> keep(CallAsk.Value value);
+        /** Keeps {@code change}, an empty {@code java} its forget; empty when kept, else why not. */
+        Optional<String> keep(RunKept.Change change);
+
+        /** The run's channel closed ({@link #close}): called once, after every change it kept. */
+        default void ended() {}
+
+        /** {@code keep} for each change, then {@code ended} once the run's channel closed. */
+        static Keeper of(Function<RunKept.Change, Optional<String>> keep, Runnable ended) {
+            return new Keeper() {
+                @Override
+                public Optional<String> keep(RunKept.Change change) {
+                    return keep.apply(change);
+                }
+
+                @Override
+                public void ended() {
+                    ended.run();
+                }
+            };
+        }
+    }
+
+    /** Each open channel whose run keeps its changes, to its relay: what {@link #close} tells the end. */
+    private static final Map<TelemetryServer, Relay> KEEPING = new ConcurrentHashMap<>();
+
+    /**
+     * Closes {@code server}, a run's channel {@link #start} opened, and tells its keeper the run ended once the changes
+     * already heard are kept. Every run with a keeper closes its channel here; nothing when {@code server} is null.
+     */
+    public static void close(TelemetryServer server) {
+        if (server == null) return;
+        server.close();
+        Relay relay = KEEPING.remove(server);
+        if (relay != null) relay.end();
     }
 
     /** A listener that tells each line and frame as the protocol's event, what the core's clients hear. */
@@ -133,6 +166,7 @@ public final class RunTelemetry {
             TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, relay, frame),
                     null);
             relay.server.set(server);
+            if (kept != Keeper.NONE) KEEPING.put(server, relay);
             pb.environment().put(IpcEnv.PORT, String.valueOf(server.port()));
             pb.environment().put(IpcEnv.TOKEN, token);
             return server;
@@ -212,13 +246,24 @@ public final class RunTelemetry {
             keeping.execute(() -> {
                 String why;
                 try {
-                    why = kept.keep(CallAsk.Value.read(ask.prompt())).orElse("");
+                    why = kept.keep(RunKept.Change.read(ask.prompt())).orElse("");
                 } catch (IOException | RuntimeException e) {
                     why = "it could not be read: " + e.getMessage();
                 }
                 if (!why.isEmpty()) System.err.println("[BotMaker] A change of the run is not kept: " + why);
                 TelemetryServer to = server.get();
                 if (to != null) to.reply(new TelemetryEvent.Answer(ask.id(), why));
+            });
+        }
+
+        /** Tells the keeper the run ended, after the changes queued before it. */
+        void end() {
+            keeping.execute(() -> {
+                try {
+                    kept.ended();
+                } catch (RuntimeException e) {
+                    System.err.println("[BotMaker] The run's end could not be kept: " + e.getMessage());
+                }
             });
         }
 

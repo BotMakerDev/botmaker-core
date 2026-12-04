@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run.values;
 
+import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.HostFolderHistory;
 import com.botmaker.core.plugin.ValueProject;
@@ -26,10 +27,13 @@ import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
+import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.NormalAnnotation;
 import org.eclipse.jdt.core.dom.PackageDeclaration;
 import org.eclipse.jdt.core.dom.ReturnStatement;
+import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 
 import java.io.IOException;
@@ -42,6 +46,8 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -56,6 +62,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -73,6 +80,10 @@ import java.util.stream.Stream;
  *
  * <p>Which owner each marker is ({@value #OWNERS}) is written beside the sources, so a mark is read back as the same
  * key whatever plugins are bound.
+ *
+ * <p><b>Facts</b> (§ Facts): what runs read of the game is kept under {@code facts/<key>/}, the key a hash of what its
+ * group is keyed by ({@link FactKey}), each fact a method of its group's name carrying its read time
+ * ({@code @Param.Kept}). A fact is written at once and committed once per run ({@link #commitFacts}).
  */
 public final class BotValues {
 
@@ -174,6 +185,123 @@ public final class BotValues {
             return load().orphans().stream().map(Entry::orphan).toList();
         }
     }
+
+    // ── facts ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** A fact a run read: its value's Java and when it was read. */
+    public record Fact(String java, Instant at) {}
+
+    /**
+     * The facts kept under {@code key} ({@link FactKey}) that a parameter {@code declared} has still takes, by key: one
+     * whose id is gone, or whose type changed, is left on disk and not answered, so a run starts not knowing it.
+     */
+    public Map<ParamKey, Fact> facts(String key, BotMarks.Declared declared) {
+        Map<ParamKey, ParamDeclaration> byKey = new LinkedHashMap<>();
+        for (ParamDeclaration each : declared.parameters()) byKey.putIfAbsent(each.key(), each);
+        Map<ParamKey, Fact> out = new LinkedHashMap<>();
+        synchronized (lock) {
+            for (Entry entry : read(factsRoot(key), known(readOwners()), Reason.NO_KEY)) {
+                ParamDeclaration now = byKey.get(entry.key());
+                Optional<Instant> at = keptAt(entry.method());
+                if (now == null || at.isEmpty() || entry.value() == null
+                        || !TypeNodes.same(entry.method().getReturnType2(), now.type())) {
+                    continue;
+                }
+                out.putIfAbsent(entry.key(), new Fact(entry.java(), at.get()));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Keeps {@code fact}'s value {@code java}, read at {@code at}, under {@code key}: written at once, so a crash loses
+     * little, and committed by {@link #commitFacts} at the run's end. Empty when written, else why not.
+     */
+    public Optional<String> keepFact(String key, ParamDeclaration fact, String java, Instant at) {
+        Expression value = SourceParser.expression(JavaLevel.LATEST, java);
+        if (value == null) return Optional.of("“" + java + "” is not a value Java reads.");
+        return changeFacts(key, (entries, owners) -> {
+            entries.removeIf(entry -> entry.key().equals(fact.key()));
+            entries.add(Entry.of(fact, value).kept(at));
+            owners.put(fact.marker(), fact.key().owner());
+        });
+    }
+
+    /** Lets {@code fact} be unknown again under {@code key}, uncommitted as {@link #keepFact} is. */
+    public Optional<String> forgetFact(String key, ParamKey fact) {
+        return changeFacts(key, (entries, owners) -> entries.removeIf(entry -> entry.key().equals(fact)));
+    }
+
+    /** Commits what {@link #keepFact} and {@link #forgetFact} wrote, one version labelled {@code label}; empty when done. */
+    public Optional<String> commitFacts(String label) {
+        return locked(() -> {
+            if (!project.isProject()) return Optional.empty();
+            Optional<String> committed = project.commit(VersionOrigin.SAVE, label);
+            history.changed();
+            return committed;
+        });
+    }
+
+    /** The facts under {@code key}, changed by {@code change} and written back without a commit. */
+    private Optional<String> changeFacts(String key, BiConsumer<List<Entry>, Map<String, String>> change) {
+        Path root = factsRoot(key);
+        return locked(() -> {
+            Map<String, String> owners = readOwners();
+            List<Entry> entries = new ArrayList<>(read(root, known(owners), Reason.NO_KEY));
+            Map<Path, String> before = new TreeMap<>();
+            layOut(root, entries, before);
+            change.accept(entries, owners);
+            Map<Path, String> after = new TreeMap<>();
+            layOut(root, entries, after);
+            if (before.equals(after) && owners.equals(readOwners())) return Optional.empty();
+            Optional<String> made = project.ready(this::writePom, IGNORED);
+            if (made.isPresent()) return made;
+            try {
+                for (Path gone : before.keySet()) {
+                    if (!after.containsKey(gone)) Files.deleteIfExists(gone);
+                }
+                for (Map.Entry<Path, String> each : after.entrySet()) {
+                    if (each.getValue().equals(before.get(each.getKey()))) continue;
+                    Files.createDirectories(each.getKey().getParent());
+                    Files.writeString(each.getKey(), each.getValue());
+                }
+                writeOwners(owners);
+            } catch (IOException | UncheckedIOException e) {
+                return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
+            }
+            return Optional.empty();
+        });
+    }
+
+    /** {@code facts/<key>/}: a key is a hash or {@code default}, never a value. */
+    private Path factsRoot(String key) {
+        if (!FactKey.valid(key)) throw new IllegalArgumentException("not a facts key: " + key);
+        return project.folder().resolve("facts").resolve(key);
+    }
+
+    /** When {@code method}'s value was read, {@code @Param.Kept(at = …)}. */
+    private static Optional<Instant> keptAt(MethodDeclaration method) {
+        for (Object modifier : method.modifiers()) {
+            if (!(modifier instanceof NormalAnnotation kept)
+                    || !SourceNames.refersTo(kept.getTypeName(), KEPT)) {
+                continue;
+            }
+            for (Object each : kept.values()) {
+                if (each instanceof MemberValuePair pair && pair.getName().getIdentifier().equals("at")
+                        && pair.getValue() instanceof StringLiteral time) {
+                    try {
+                        return Optional.of(Instant.parse(time.getLiteralValue()));
+                    } catch (DateTimeParseException garbled) {
+                        return Optional.empty();
+                    }
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** {@code @Param.Kept}'s canonical name, which a facts file spells in full. */
+    private static final String KEPT = Param.Kept.class.getCanonicalName();
 
     // ── writing ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -335,6 +463,22 @@ public final class BotValues {
             return new Entry(key, group, method, all, reason);
         }
 
+        /** The same, carrying the time {@code at} its value was read: {@code @Param.Kept(at = …)}, spelled in full. */
+        @SuppressWarnings("unchecked")
+        Entry kept(Instant at) {
+            AST ast = method.getAST();
+            StringLiteral time = ast.newStringLiteral();
+            time.setLiteralValue(at.toString());
+            MemberValuePair pair = ast.newMemberValuePair();
+            pair.setName(ast.newSimpleName("at"));
+            pair.setValue(time);
+            NormalAnnotation kept = ast.newNormalAnnotation();
+            kept.setTypeName(ast.newName(KEPT));
+            kept.values().add(pair);
+            method.modifiers().add(0, kept);
+            return this;
+        }
+
         Entry asOrphan(Reason why) {
             return new Entry(key, group, method, imports, why);
         }
@@ -378,16 +522,21 @@ public final class BotValues {
     private Stored load() {
         Map<String, String> owners = readOwners();
         if (!project.isProject()) return new Stored(false, new ArrayList<>(), new ArrayList<>(), owners);
+        ParamIds.Owners known = known(owners);
+        List<Entry> orphans = new ArrayList<>();
+        for (Reason reason : Reason.values()) orphans.addAll(read(orphansRoot(reason), known, reason));
+        return new Stored(true, read(project.sourceRoot(), known, Reason.NO_KEY), orphans, owners);
+    }
+
+    /** Who owns each marker {@code owners} names: the bot, or a plugin. */
+    private ParamIds.Owners known(Map<String, String> owners) {
         Set<String> botMarkers = new LinkedHashSet<>();
         Map<String, String> pluginMarkers = new LinkedHashMap<>();
         owners.forEach((marker, owner) -> {
             if (owner.equals(bot)) botMarkers.add(marker);
             else pluginMarkers.put(marker, owner);
         });
-        ParamIds.Owners known = new ParamIds.Owners(bot, botMarkers, pluginMarkers);
-        List<Entry> orphans = new ArrayList<>();
-        for (Reason reason : Reason.values()) orphans.addAll(read(orphansRoot(reason), known, reason));
-        return new Stored(true, read(project.sourceRoot(), known, Reason.NO_KEY), orphans, owners);
+        return new ParamIds.Owners(bot, botMarkers, pluginMarkers);
     }
 
     /** The methods under {@code root} that carry a known mark; {@code reason} is an orphan's, unused for a live edit. */
