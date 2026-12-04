@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A call's sets are the last layer of the called run's values (`RunValues`, served by one agent advice over every
+  `@Param` method) instead of class rewrites; a set of a missing parameter or to nothing refuses the call naming the
+  key. A called bot's inputs are read off its declarations (`CalledInputs`), so `calls/Takes.java`, `TakesFile`,
+  `TakesRead` and `CallInputs` are gone.
+
 ### Added
 
 - **Every run can write a value** (2026-12-03): a bot whose classpath brings no `ParamsWriter` (one without the SDK)

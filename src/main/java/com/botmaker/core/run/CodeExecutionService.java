@@ -4,12 +4,11 @@
 package com.botmaker.core.run;
 
 import com.botmaker.core.calls.CallRunner;
-import com.botmaker.core.calls.TakesFile;
+import com.botmaker.core.calls.CalledInputs;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
 import com.botmaker.java.edit.BotsWriter;
-import com.botmaker.java.edit.TakesWriter;
 import com.botmaker.java.grammar.ParamsFitter;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.project.ProjectConfig;
@@ -516,7 +515,6 @@ public class CodeExecutionService {
      */
     public void fitParams() {
         fitBots();
-        fitTakes();
         Path params = config.parametersPackageDir().toAbsolutePath().normalize();
         List<ParamsFitter.Fitted> fitted;
         try {
@@ -538,8 +536,8 @@ public class CodeExecutionService {
     private void fitBots() {
         Path file = config.mainPackageDir().resolve(BotsWriter.PACKAGE).resolve(BotsWriter.CLASS + ".java");
         try {
-            List<BotsWriter.Pinned> links = TakesFile.linked(state.level(), config.projectPath(),
-                    StudioProjectSettings.devModeIn(config.projectPath()));
+            List<BotsWriter.Pinned> links = CalledInputs.linked(state.level(), config.projectPath(),
+                    StudioProjectSettings.devModeIn(config.projectPath()), PluginHost.grammar());
             if (links.isEmpty() && !Files.exists(file)) return;
             String source = BotsWriter.source(state.level(), config.mainPackage(), links);
             if (Files.isRegularFile(file) && Files.readString(file).equals(source)) return;
@@ -547,22 +545,6 @@ public class CodeExecutionService {
             Files.writeString(file, source);
         } catch (IOException | RuntimeException e) {
             warn("WARN the names of the bots this bot calls could not be written: " + e.getMessage());
-            return;
-        }
-        sourcesWritten.run();
-    }
-
-    /**
-     * Writes {@code <base>.calls.Takes} from the bot's {@code starting-params/} when it differs (spec 2026-12-03):
-     * what a caller can set of this bot. A bot with no parameters and no such file gets none. Never throws.
-     */
-    private void fitTakes() {
-        Path file = config.mainPackageDir().resolve(TakesWriter.PACKAGE).resolve(TakesWriter.CLASS + ".java");
-        try {
-            if (!TakesFile.write(state.level(), config.mainPackage(), file,
-                    TakesFile.parameters(state.level(), config.projectPath(), PluginHost.grammar()))) return;
-        } catch (IOException | RuntimeException e) {
-            warn("WARN what a caller can set of this bot could not be written: " + e.getMessage());
             return;
         }
         sourcesWritten.run();
