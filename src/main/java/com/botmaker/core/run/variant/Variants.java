@@ -141,6 +141,21 @@ public final class Variants {
     }
 
     /**
+     * The open project's own compile as a base: {@code classes}, compiled by the core's run from the bot's sources
+     * against {@code jars}. Its hash follows the sources and jars as {@link #base}'s does, so a variant over it is
+     * compiled again once a source changes.
+     */
+    public static Base over(ProjectConfig config, Path classes, List<String> jars) throws IOException {
+        List<String> deps = new ArrayList<>(List.of(config.resourcesRoot().toString()));
+        deps.addAll(jars);
+        String hash = hash(classes.toAbsolutePath() + "\n" + config.javacExecutable() + ' '
+                + JavacRelease.args(config.projectPath()) + '\n' + stamp(sources(config), deps));
+        List<String> classpath = new ArrayList<>(List.of(classes.toString()));
+        classpath.addAll(deps);
+        return new Base(config, classes, classpath, hash);
+    }
+
+    /**
      * {@code sources} (binary name to Java, {@link VariantSource#merge}) compiled against {@code base}; {@code base}
      * itself when there is none. The same sources over the same base compile once.
      *

@@ -15,6 +15,7 @@ import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.util.ClassPathManager;
@@ -70,9 +71,9 @@ public final class HomeRuns {
     public CoreEvent.RunsStarted start(Path bot, SeveralAsk ask, String token) throws PooledRuns.Refused {
         Path dir = bot.toAbsolutePath().normalize();
         String name = dir.getFileName().toString();
-        Variants.Variant build;
+        Variants.Base build;
         try {
-            build = Variants.variant(Variants.base(dir, libraries), Map.of());
+            build = Variants.base(dir, libraries);
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";
@@ -81,21 +82,21 @@ public final class HomeRuns {
                     : name + " could not be built: " + message);
         }
         JavaLevel level = JavacRelease.level(dir);
-        // TODO(params-variants phase 3): each row's dealt values become its run's variant; until then every run
-        // takes the compiled values.
         PoolSources.Read read = pools(build, level);
+        RunVariants.Values values = RunVariants.Values.ofClosed(build.config());
         if (ask.how() != SeveralAsk.How.COUNT) {
             for (String said : HostFolders.readyForRun()) System.err.println("[BotMaker] " + said);
         }
         PooledRuns.Outcome outcome = PooledRuns.start(SeveralRuns.bot(dir), dir, read, ask, registry,
-                runId -> SideRunner.startHome(build, runId, registry.folder(),
+                (runId, row) -> SideRunner.startHome(RunVariants.forRun(build, values,
+                                List.of(RunVariants.row(row, read, values.declared()))), runId, registry.folder(),
                         () -> {
                             for (String said : HostFolders.afterRun("Run " + runId + " of " + name)) {
                                 System.err.println("[BotMaker] " + said);
                             }
                         }));
         try {
-            outcome = outcome.claiming(ClaimCalls.in(build.base().classes()));
+            outcome = outcome.claiming(ClaimCalls.in(build.classes()));
         } catch (RuntimeException e) {
             // Only words: each run's claims are checked as it makes them.
         }
@@ -120,8 +121,8 @@ public final class HomeRuns {
     /**
      * The bot's own pools, read from its sources: its {@code params/}.
      */
-    private static PoolSources.Read pools(Variants.Variant build, JavaLevel level) {
-        ProjectConfig config = build.base().config();
+    private static PoolSources.Read pools(Variants.Base build, JavaLevel level) {
+        ProjectConfig config = build.config();
         Map<Path, String> sources = new LinkedHashMap<>();
         List<String> files = new ArrayList<>(ClassPathManager.findJavaFiles(config.sourceRoot()));
         for (String file : files) {

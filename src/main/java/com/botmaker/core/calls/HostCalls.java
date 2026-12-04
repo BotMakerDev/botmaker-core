@@ -10,6 +10,7 @@ import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.plugin.api.run.BotCalls;
 import com.botmaker.plugin.api.run.CallHandle;
@@ -86,7 +87,8 @@ public final class HostCalls implements BotCalls {
                 .orElseThrow(() -> new IOException("BotMaker has no " + bot + " to run"));
         Variants.Variant build;
         try {
-            build = Variants.variant(Variants.base(dir, libraries), Map.of());
+            Variants.Base base = Variants.base(dir, libraries);
+            build = RunVariants.forRun(base, RunVariants.Values.ofClosed(base.config()));
         } catch (IOException e) {
             String message = String.valueOf(e.getMessage());
             String compile = "The bot does not compile: ";

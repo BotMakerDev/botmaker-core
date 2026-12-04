@@ -142,6 +142,8 @@ public final class AgentRun implements RunLines {
         if (client != null && botHas(ClassLoader.getSystemClassLoader(), CALLS_SERVICE)) {
             RunCalls.serve(client);
         }
+        // A change during the run is the core's to keep for the next runs.
+        if (client != null && botHas(ClassLoader.getSystemClassLoader(), KEPT_SERVICE)) RunKept.serve(client);
         run.diag = DiagBridge.attach(run);
         BotPlugins.start(run);
         return run;
@@ -149,6 +151,7 @@ public final class AgentRun implements RunLines {
 
     static final String CLAIMS_SERVICE = "com.botmaker.bot.pools.Claims$Service";
     static final String CALLS_SERVICE = "com.botmaker.bot.calls.Calls$Service";
+    static final String KEPT_SERVICE = "com.botmaker.bot.params.ParamsMemory$Kept";
 
     /** Whether the bot's own classpath has {@code type}: bot-api is the bot's, and a bot may name none of it. */
     static boolean botHas(ClassLoader bot, String type) {

@@ -8,6 +8,7 @@ import com.botmaker.core.run.agent.RunEnd;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.core.services.ProgressReporter;
@@ -95,13 +96,14 @@ public final class SideRunner implements SideRuns {
         }
         Variants.Base base = Variants.base(dir, any -> resolved.jars());
         ProjectConfig config = base.config();
+        Variants.Variant build = RunVariants.forRun(base, RunVariants.Values.ofClosed(config));
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(properties));
         // Live in the registry while it runs, holding nothing: the host that started it for an instance holds that
         // instance, and what the run plays on otherwise it claims itself, against every other run.
         Optional<HeldRun> held = HeldRun.open(RunRegistry.ofThisPc(), SeveralRuns.bot(dir));
         command.addAll(BotJvm.sideAgent(config, base.classes(), held));
-        command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(base.classpath())),
+        command.addAll(List.of("-cp", String.join(File.pathSeparator, RunWriterJar.after(build.classpath())),
                 config.entryClassName()));
         Files.createDirectories(config.compiledOutputPath().getParent());
         ProcessBuilder builder = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true)
@@ -116,7 +118,7 @@ public final class SideRunner implements SideRuns {
         held.ifPresent(run -> told.started(run.runId(), SeveralRuns.bot(dir),
                 properties == null ? Map.of() : properties, process.onExit()));
         LIVE.add(process);
-        Variants.use(base.folder(), process.onExit());
+        Variants.use(build, process.onExit());
         process.onExit().thenRun(() -> {
             LIVE.remove(process);
             held.ifPresent(HeldRun::close);

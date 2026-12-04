@@ -19,6 +19,7 @@ import com.botmaker.core.run.debug.DebugSnapshot;
 import com.botmaker.core.run.debug.DebugTargets;
 import com.botmaker.core.run.debug.DebugView;
 import com.botmaker.core.run.debug.FollowPacer;
+import com.botmaker.core.run.variant.Variants;
 import com.sun.jdi.*;
 import com.sun.jdi.connect.AttachingConnector;
 import com.sun.jdi.connect.Connector;
@@ -179,17 +180,16 @@ public class DebuggingService {
 
                 // Suspend=y waits for us to attach before running main()
                 String debugAgent = String.format("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=%d", freePort);
-                StringBuilder fullClassPath = new StringBuilder();
-                fullClassPath.append(config.compiledOutputPath().toString());
-
-                // src/main/resources on the classpath, as CodeExecutionService does and for the same reason:
-                // a bot reads its own resources — a plugin's data, its image templates — from there.
-                fullClassPath.append(java.io.File.pathSeparator).append(config.resourcesRoot().toString());
-
-                // Add all resolved dependency JARs — from the same snapshot the code was compiled from
-                for (String jarPath : snapshot.resolvedClasspath()) {
-                    fullClassPath.append(java.io.File.pathSeparator).append(jarPath);
+                // The run's own classpath: the values on this PC, the classes, the resources, the jars.
+                Variants.Variant variant;
+                try {
+                    variant = codeExecutionService.variant(snapshot);
+                } catch (IOException e) {
+                    status("Debug refused: " + e.getMessage());
+                    finished.set(true);
+                    return;
                 }
+                String fullClassPath = String.join(java.io.File.pathSeparator, variant.classpath());
 
                 // Use the full classpath here. Run from the project root (like CodeExecutionService) so the
                 // bot's relative resource paths — e.g. src/main/resources/images/*.png passed to OpenCV
@@ -197,10 +197,11 @@ public class DebuggingService {
                 List<String> command = new ArrayList<>(List.of(javaExecutable));
                 command.addAll(BotJvm.options(state.getSettings()));
                 command.addAll(BotJvm.runAgent(config, state.getSettings()));
-                command.addAll(List.of(debugAgent, "-cp", RunWriterJar.after(fullClassPath.toString()), className));
+                command.addAll(List.of(debugAgent, "-cp", RunWriterJar.after(fullClassPath), className));
                 ProcessBuilder pb = new ProcessBuilder(command).directory(config.projectPath().toFile());
                 startTelemetry(pb);
                 this.currentProcess = pb.start();
+                Variants.use(variant, currentProcess.onExit());
                 // A stop that landed between that check and the start found no process to kill.
                 if (session.get() != id) {
                     currentProcess.destroyForcibly();
@@ -394,7 +395,9 @@ public class DebuggingService {
     /** Starts the loopback telemetry server (the Trace tab, plugins' listeners) and tells the debuggee. */
     private void startTelemetry(ProcessBuilder pb) {
         stopTelemetry();
-        this.telemetryServer = RunTelemetry.start(events, telemetry, pb);
+        // A debug run is a run: what it changes during it is kept for the next ones.
+        this.telemetryServer = RunTelemetry.start(events, telemetry, pb, Optional.empty(), CallHost.NONE,
+                codeExecutionService.keeper(""));
     }
 
     private void stopTelemetry() {

@@ -41,6 +41,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   group's Java from its declaration and the layers of values, the last winning, refusing a key no parameter has.
   `SideRunner.buildForCall` and `CallBuild` are gone: a call, a run of a bot that is not open and a side run start on
   a `Variants.Variant` or `Base` (a side run no longer compiles into `target/classes`).
+- Runs start on variants (phase 3): `run.variant.RunVariants` lays the values on this PC, refitted first, then a pool
+  row over the bot's base, and every start compiles its variant there: the open bot's run, ▶ Try, Debug, several runs
+  (one variant per row), Home's runs, a side run and a call. The open bot's base is its own compile
+  (`Variants.over`). A value that does not compile refuses the run, naming the group. `PooledRuns.Launcher` takes the
+  run's row. A change during a run (`Params.set`, `Params.forget` of a `DURING_RUN` parameter) goes to the core as a
+  `kept` ask (`run.agent.run.RunKept`) and into the values on this PC, labelled with the run (`RunTelemetry.Keeper`,
+  on a thread of its own, so a commit never stalls the run's frames); a run's forget puts back the value it started
+  on. The bot's folder is not touched. Debug keeps its changes too; Home's runs, side runs and calls keep none yet:
+  they have no channel.
 - Removed, before release, the per-run value path (`ParamAdvice`, `ParamServe`, `PooledMethods`, `PooledValues`,
   `WrittenValues`, `RunPlan.Pooled`, `StoredValues`, `StoredParameters`, `ValueLayers`, `FactStore`, `FactKeeper`,
   `FactWriter`, `RunRow`, `CallValues`, `DealtValues`, `ParamsMigration`): until the variants plan's phases 3–5, a

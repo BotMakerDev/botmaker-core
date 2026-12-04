@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -149,13 +150,36 @@ public final class BotMarks {
      * when the pom names no coordinate. A parameter with no mark or two is left out: {@link #check} refuses it.
      */
     public static Declared declared(ProjectConfig config, ProjectState state, Collection<LoadedPlugin> plugins) {
-        Optional<BotIdentity> identity = MavenService.readIdentity(config.projectPath());
-        if (identity.isEmpty()) return new Declared(List.of(), Map.of());
+        return declared(config, state, units -> ParamIds.Owners.of(bot(config), units, plugins));
+    }
+
+    /**
+     * {@link #declared(ProjectConfig, ProjectState, Collection)} of a bot whose plugins are not loaded, read from its
+     * files: a plugin's mark is known by {@code pluginMarkers} (marker's canonical name to its plugin's coordinate),
+     * what the bot's values of this PC keep beside them ({@code BotValues.owners}).
+     */
+    public static Declared declared(ProjectConfig config, Map<String, String> pluginMarkers) {
+        return declared(config, null, units -> {
+            Set<String> own = ParamIds.botMarkers(units);
+            Map<String, String> plugins = new LinkedHashMap<>(pluginMarkers);
+            // The values keep the bot's own marker too: as a plugin's it would mark each parameter twice.
+            plugins.keySet().removeAll(own);
+            return new ParamIds.Owners(bot(config), own, plugins);
+        });
+    }
+
+    private static String bot(ProjectConfig config) {
+        return MavenService.readIdentity(config.projectPath()).map(BotIdentity::toString).orElse("");
+    }
+
+    private static Declared declared(ProjectConfig config, ProjectState state,
+                                     Function<List<CompilationUnit>, ParamIds.Owners> ownersOf) {
+        if (MavenService.readIdentity(config.projectPath()).isEmpty()) return new Declared(List.of(), Map.of());
         List<CompilationUnit> units = new ArrayList<>();
         for (Path file : files(config.parametersPackageDir())) {
             source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
         }
-        ParamIds.Owners owners = ParamIds.Owners.of(identity.get().toString(), units, plugins);
+        ParamIds.Owners owners = ownersOf.apply(units);
         List<ParamDeclaration> out = new ArrayList<>();
         for (CompilationUnit unit : units) {
             for (Object each : unit.types()) {

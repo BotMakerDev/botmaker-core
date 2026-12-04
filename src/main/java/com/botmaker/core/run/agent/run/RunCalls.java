@@ -72,16 +72,28 @@ final class RunCalls implements Calls.Service {
     }
 
     /** {@code value} as Java, by the run's speller; empty when none spells it. */
-    private static Optional<String> written(Object value) {
-        try {
-            for (ValueSpeller speller : ServiceLoader.load(ValueSpeller.class)) {
-                Optional<String> java = speller.java(value);
-                if (java.isPresent()) return java;
-            }
-        } catch (ServiceConfigurationError | LinkageError unloaded) {
-            // A speller that does not load: nothing spells it.
+    static Optional<String> written(Object value) {
+        for (ValueSpeller speller : spellers()) {
+            Optional<String> java = speller.java(value);
+            if (java.isPresent()) return java;
         }
         return Optional.empty();
+    }
+
+    private static volatile List<ValueSpeller> spellers;
+
+    /** The run's spellers, found once: a run that keeps its changes spells at each set. */
+    private static List<ValueSpeller> spellers() {
+        List<ValueSpeller> found = spellers;
+        if (found != null) return found;
+        List<ValueSpeller> loaded = new ArrayList<>();
+        try {
+            for (ValueSpeller speller : ServiceLoader.load(ValueSpeller.class)) loaded.add(speller);
+        } catch (ServiceConfigurationError | LinkageError unloaded) {
+            // A speller that does not load: nothing it would spell is spelled.
+        }
+        spellers = List.copyOf(loaded);
+        return spellers;
     }
 
     /** What this run set or forgot of its own parameters, each by its group's qualified name. */

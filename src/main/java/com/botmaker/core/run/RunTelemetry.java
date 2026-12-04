@@ -10,6 +10,7 @@ import com.botmaker.shared.ipc.TelemetryFrame;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.run.agent.run.CallAsk;
+import com.botmaker.core.run.agent.run.RunKept;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.StoredStatus;
 
@@ -22,6 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -64,6 +69,19 @@ public final class RunTelemetry {
         void frame(byte[] payload);
     }
 
+    /**
+     * Keeps a run's change of a parameter for the next runs ({@link RunKept#KIND}): the bot's values on this PC. Called
+     * on the server's thread, in the order the run made them.
+     */
+    @FunctionalInterface
+    public interface Keeper {
+        /** Changes nothing: the change lasts the run, and the core's error stream says so. */
+        Keeper NONE = value -> Optional.of("this run keeps no change for the next runs");
+
+        /** Keeps {@code value}, an empty {@code java} its forget; empty when kept, else why not. */
+        Optional<String> keep(CallAsk.Value value);
+    }
+
     /** A listener that tells each line and frame as the protocol's event, what the core's clients hear. */
     public static Listener told(Consumer<CoreEvent> events) {
         return new Listener() {
@@ -103,7 +121,13 @@ public final class RunTelemetry {
      */
     public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
                                         Optional<HeldRun> held, CallHost calls) {
-        Relay relay = new Relay(held, calls);
+        return start(events, listener, pb, held, calls, Keeper.NONE);
+    }
+
+    /** {@link #start(Consumer, Listener, ProcessBuilder, Optional, CallHost)} whose changes {@code kept} keeps. */
+    public static TelemetryServer start(Consumer<CoreEvent> events, Listener listener, ProcessBuilder pb,
+                                        Optional<HeldRun> held, CallHost calls, Keeper kept) {
+        Relay relay = new Relay(held, calls, kept);
         try {
             String token = UUID.randomUUID().toString();
             TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, relay, frame),
@@ -136,6 +160,10 @@ public final class RunTelemetry {
                 relay.call(question, events, listener);
                 return;
             }
+            if (RunKept.KIND.equals(question.kind())) {
+                relay.kept(question);
+                return;
+            }
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
                     question.choices(), question.line(), relay.runId(), question.plugin(),
                     relay.card(question.plugin())));
@@ -158,17 +186,40 @@ public final class RunTelemetry {
     static final class Relay {
         private final Optional<HeldRun> held;
         private final CallHost calls;
+        private final Keeper kept;
+        /** One keeping thread at most, gone once idle: the changes are kept in the order the run made them. */
+        private final ExecutorService keeping = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), Thread.ofVirtual().name("run-kept").factory());
         private final Map<String, StoredStatus> last = new ConcurrentHashMap<>();
         /** The run's server, to answer a call on; set once it is bound. */
         final AtomicReference<TelemetryServer> server = new AtomicReference<>();
 
         Relay(Optional<HeldRun> held) {
-            this(held, CallHost.NONE);
+            this(held, CallHost.NONE, Keeper.NONE);
         }
 
-        Relay(Optional<HeldRun> held, CallHost calls) {
+        Relay(Optional<HeldRun> held, CallHost calls, Keeper kept) {
             this.held = held;
             this.calls = calls;
+            this.kept = kept;
+        }
+
+        /**
+         * Keeps the change {@code ask} carries, then answers it, so the run holds no open ask. On a thread of its own,
+         * one change at a time in the run's order: a keep is a commit, and the run's frames go on meanwhile.
+         */
+        void kept(TelemetryEvent.Ask ask) {
+            keeping.execute(() -> {
+                String why;
+                try {
+                    why = kept.keep(CallAsk.Value.read(ask.prompt())).orElse("");
+                } catch (IOException | RuntimeException e) {
+                    why = "it could not be read: " + e.getMessage();
+                }
+                if (!why.isEmpty()) System.err.println("[BotMaker] A change of the run is not kept: " + why);
+                TelemetryServer to = server.get();
+                if (to != null) to.reply(new TelemetryEvent.Answer(ask.id(), why));
+            });
         }
 
         /**

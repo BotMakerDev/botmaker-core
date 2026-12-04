@@ -158,6 +158,16 @@ public final class BotValues {
         }
     }
 
+    /**
+     * Each marker a stored value carries, by canonical name, to its owner's coordinate: what reads a plugin's marks of
+     * a bot whose plugins are not loaded (a bot a call or Home starts).
+     */
+    public Map<String, String> owners() {
+        synchronized (lock) {
+            return Map.copyOf(readOwners());
+        }
+    }
+
     /** Every edit no parameter takes, by the reason of the last refit. */
     public List<Orphan> orphans() {
         synchronized (lock) {

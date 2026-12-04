@@ -202,12 +202,14 @@ per user.
   call path. `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ValueSpeller`.
 - The agent answers no parameter (2026-12-04, plan `2026-12-04-params-variants.md`): the `class#method` value path
   (`RunValues`, `ParamAdvice`, `RunPlan.Pooled`, stored values and facts) is deleted; a run's values are compiled into
-  it as a variant. Until phases 3–5 land, pools deal claims only, a call's sets and kept facts reach no run.
+  it as a variant (`run.variant.RunVariants`: the values on this PC, then a pool row, over the base; every start path
+  builds its classpath there). Until phases 4–5 land, a call's sets and kept facts reach no run.
   `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`, the owner of the bot's `ParamKey`s.
 - The user's values live in `run.values.BotValues`, the Parameters window reads and writes them through
   `project.params.ThisPcValues`; a group method's body in the bot is the author's default only. A bot that is not
   open runs on `run.variant.Variants` (a base per source hash, a variant of changed groups over it, below
-  `target/botmaker-variants/`), never `target/classes`.
+  `target/botmaker-variants/`), never `target/classes`; the open bot's base is its own compile (`Variants.over`). A
+  run's change of a `DURING_RUN` parameter comes back as a `RunKept.KIND` ask, kept by the run's `RunTelemetry.Keeper`.
 
 ## Rules
 

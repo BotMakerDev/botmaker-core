@@ -32,10 +32,10 @@ public final class PooledRuns {
         }
     }
 
-    /** Starts one run's JVM: the agent given {@code runId} in its plan. */
+    /** Starts one run's JVM: the agent given {@code runId} in its plan, the classes compiled with {@code row}'s picks. */
     @FunctionalInterface
     public interface Launcher {
-        Process launch(String runId) throws IOException;
+        Process launch(String runId, Dealer.Row row) throws IOException;
     }
 
     /**
@@ -176,7 +176,7 @@ public final class PooledRuns {
                 Held one = held.get(next);
                 Process process;
                 try {
-                    process = launcher.launch(one.runId());
+                    process = launcher.launch(one.runId(), one.row());
                 } catch (IOException | RuntimeException e) {
                     registry.release(one.runId());
                     failed.add("run " + (one.row().index() + 1) + " did not start: " + e.getMessage());

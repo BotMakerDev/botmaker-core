@@ -64,7 +64,7 @@ class PooledRunsTest {
     @Test
     void aCountAndAnAllOrNoneThatFallsShortHoldAndStartNothing(@TempDir Path dir) {
         RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
-        PooledRuns.Launcher never = runId -> {
+        PooledRuns.Launcher never = (runId, row) -> {
             throw new AssertionError("nothing starts");
         };
 
@@ -89,10 +89,10 @@ class PooledRunsTest {
         RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
         PooledRuns.Launcher real = launcher(dir, registry);
         List<String> launched = new ArrayList<>();
-        PooledRuns.Launcher secondFails = runId -> {
+        PooledRuns.Launcher secondFails = (runId, row) -> {
             launched.add(runId);
             if (launched.size() == 2) throw new IOException("no JVM");
-            return real.launch(runId);
+            return real.launch(runId, row);
         };
 
         PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), read(FIRST, SECOND),
@@ -190,7 +190,7 @@ class PooledRunsTest {
 
     /** Starts {@link PooledBot} in a JVM of its own with the run agent, as {@code CodeExecutionService} does. */
     private static PooledRuns.Launcher launcher(Path dir, RunRegistry registry, String... args) {
-        return runId -> {
+        return (runId, row) -> {
             try {
                 RunAgentJar.Jars jars = RunAgentJar.jars();
                 Path tests = location(PooledBot.class);
