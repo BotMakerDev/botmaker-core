@@ -3,9 +3,11 @@
 
 package com.botmaker.core.calls;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.core.run.RunTelemetry;
@@ -53,7 +55,9 @@ class CallRunnerTest {
     /** A groupId of this class's own: the caller's values are kept under the fork's config, shared by its tests. */
     private static final String GROUP = "com.github.x" + System.nanoTime();
     private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee");
-    private static final String LOGIN = "com.callee.params.bot.Login";
+    private static final ParamKey NAME = new ParamKey(CALLEE.coordinate(), "NAME");
+    private static final CallAsk.Answer.Ending DONE = CallAsk.Answer.Ending.DONE;
+    private static final CallAsk.Answer.Ending FAILED = CallAsk.Answer.Ending.FAILED;
 
     @TempDir
     Path root;
@@ -108,15 +112,15 @@ class CallRunnerTest {
         Path caller = caller("from-caller");
         CallRunner runner = runner(caller, registry());
 
-        CallAsk.Answer set = runner.call(new CallAsk(CALLEE.coordinate(),
-                        List.of(CallAsk.Value.of(LOGIN + "#name", "\"set \\\"now\\\"\""))).json(),
+        CallAsk.Answer set = runner.call(CallAsk.of(CALLEE,
+                        List.of(CallAsk.Value.of(NAME, "\"set \\\"now\\\"\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
-        assertEquals("done", set.ending(), set.why());
+        assertEquals(DONE, set.ending(), set.why());
         assertEquals("set \"now\"", Files.readString(callee.resolve("seen.txt")));
 
-        CallAsk.Answer again = runner.call(new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(),
+        CallAsk.Answer again = runner.call(CallAsk.of(CALLEE, List.of()).json(), Optional.empty(),
                 status -> { }, event -> { });
-        assertEquals("done", again.ending(), again.why());
+        assertEquals(DONE, again.ending(), again.why());
         assertEquals("starter", Files.readString(callee.resolve("seen.txt")),
                 "the set went with its call; the bot runs on its own starting value");
     }
@@ -124,10 +128,10 @@ class CallRunnerTest {
     @Test
     void aSetOfAParameterTheBotLacksFailsTheCall() throws Exception {
         callee("");
-        CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
-                        List.of(CallAsk.Value.of(LOGIN + "#nothing", "\"x\""))).json(),
+        CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(CallAsk.of(CALLEE,
+                        List.of(CallAsk.Value.of(new ParamKey(CALLEE.coordinate(), "NOTHING"), "\"x\""))).json(),
                 Optional.empty(), status -> { }, event -> { });
-        assertEquals("failed", answer.ending(), answer.why());
+        assertEquals(FAILED, answer.ending(), answer.why());
         assertTrue(answer.why().contains("has no parameter"), answer.why());
     }
 
@@ -142,12 +146,12 @@ class CallRunnerTest {
         held.movedTo(parent.toHandle());
         assertTrue(registry.claim(held.runId(), "desk:1"));
         CompletableFuture<CallAsk.Answer> call = CompletableFuture.supplyAsync(() -> runner(caller, registry)
-                .call(new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.of(held), status -> { },
+                .call(CallAsk.of(CALLEE, List.of()).json(), Optional.of(held), status -> { },
                         event -> { }));
         awaitChild(registry, held.runId());
         parent.destroyForcibly();
         CallAsk.Answer answer = call.get(15, TimeUnit.SECONDS);
-        assertEquals("stopped", answer.ending(), answer.why());
+        assertEquals(CallAsk.Answer.Ending.STOPPED, answer.ending(), answer.why());
         held.close();
         assertTrue(registry.live().isEmpty(), "neither run nor its claim stays: " + registry.live());
     }
@@ -156,8 +160,8 @@ class CallRunnerTest {
     void aCallOfAFolderThatDoesNotCompileFails() throws Exception {
         callee("this is not Java;\n");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
-        assertEquals("failed", answer.ending());
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), status -> { }, event -> { });
+        assertEquals(FAILED, answer.ending());
         assertTrue(answer.why().startsWith("callee doesn't compile: "), answer.why());
     }
 
@@ -165,7 +169,7 @@ class CallRunnerTest {
     void endingFailSaysWhy() throws Exception {
         callee("com.botmaker.bot.calls.Ending.fail(\"no account\");\n");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals(new CallResult.Failed("no account"), answer.result());
     }
 
@@ -173,7 +177,7 @@ class CallRunnerTest {
     void anExceptionSaysWhatItWas() throws Exception {
         callee("throw new IllegalStateException(\"the door is shut\");\n");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals(new CallResult.Failed("IllegalStateException: the door is shut"), answer.result());
     }
 
@@ -182,10 +186,10 @@ class CallRunnerTest {
         Path callee = callee("""
                 java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
                 """);
-        CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(new CallAsk(CALLEE.coordinate(),
-                        List.of(CallAsk.Value.of(LOGIN + "#name", "42"))).json(),
+        CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(CallAsk.of(CALLEE,
+                        List.of(CallAsk.Value.of(NAME, "42"))).json(),
                 Optional.empty(), status -> { }, event -> { });
-        assertEquals("failed", answer.ending(), answer.why());
+        assertEquals(FAILED, answer.ending(), answer.why());
         assertTrue(answer.why().startsWith("callee was not called: "), answer.why());
         assertTrue(Files.notExists(callee.resolve("seen.txt")), "the bot never ran");
     }
@@ -197,7 +201,7 @@ class CallRunnerTest {
                 """);
         Path caller = caller("from-caller");
         BotValues top = RunVariants.values(ProjectConfig.forDirectory(caller)).orElseThrow();
-        BotValues kept = top.calls(GROUP, "callee");
+        BotValues kept = top.calls(CALLEE.coordinate());
         BotValues own = RunVariants.values(ProjectConfig.forDirectory(callee)).orElseThrow();
         ParamDeclaration name = RunVariants.Values.ofCalled(ProjectConfig.forDirectory(callee), kept).declared()
                 .parameters().stream().filter(each -> each.name().equals("name")).findFirst().orElseThrow();
@@ -205,10 +209,10 @@ class CallRunnerTest {
             assertEquals(Optional.empty(), kept.write(name, "\"kept by the caller\"", "edit"));
             CallRunner runner = runner(caller, registry());
 
-            CallAsk.Answer answer = runner.call(new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(),
+            CallAsk.Answer answer = runner.call(CallAsk.of(CALLEE, List.of()).json(), Optional.empty(),
                     status -> { }, event -> { });
 
-            assertEquals("done", answer.ending(), answer.why());
+            assertEquals(DONE, answer.ending(), answer.why());
             assertEquals("kept by the caller", Files.readString(callee.resolve("seen.txt")));
             assertEquals(Optional.empty(), own.body(name.key()), "the bot's own values are not the caller's");
             assertTrue(Files.isRegularFile(top.folder().resolve("calls").resolve(GROUP).resolve("callee")
@@ -222,7 +226,7 @@ class CallRunnerTest {
     void aCalledValueThatDoesNotCompileRefusesTheTopsStart() throws Exception {
         Path callee = callee("");
         Path caller = caller("from-caller");
-        BotValues kept = RunVariants.values(ProjectConfig.forDirectory(caller)).orElseThrow().calls(GROUP, "callee");
+        BotValues kept = RunVariants.values(ProjectConfig.forDirectory(caller)).orElseThrow().calls(CALLEE.coordinate());
         ParamDeclaration name = RunVariants.Values.ofCalled(ProjectConfig.forDirectory(callee), kept)
                 .declared().parameters().stream().filter(each -> each.name().equals("name")).findFirst()
                 .orElseThrow();
@@ -255,8 +259,8 @@ class CallRunnerTest {
         callee("");
         List<TelemetryEvent.Status> card = new CopyOnWriteArrayList<>();
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(CALLEE.coordinate(), List.of()).json(), Optional.empty(), card::add, event -> { });
-        assertEquals("done", answer.ending(), answer.why());
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), card::add, event -> { });
+        assertEquals(DONE, answer.ending(), answer.why());
         assertEquals("waiting on callee", card.getFirst().headline());
         assertTrue(card.getLast().isNone(), "the card goes with the call");
 
@@ -272,8 +276,8 @@ class CallRunnerTest {
     void aBotItDoesNotLinkIsRefused() throws Exception {
         callee("");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                new CallAsk(GROUP + ":stranger", List.of()).json(), Optional.empty(), status -> { }, event -> { });
-        assertEquals("failed", answer.ending());
+                CallAsk.of(CalledBot.of(Coordinate.of(GROUP, "stranger")), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+        assertEquals(FAILED, answer.ending());
         assertTrue(answer.why().contains("is not a bot this one links"), answer.why());
     }
 

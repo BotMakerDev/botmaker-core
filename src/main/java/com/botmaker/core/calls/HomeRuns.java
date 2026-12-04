@@ -74,12 +74,10 @@ public final class HomeRuns {
         Variants.Base build;
         try {
             build = Variants.base(dir, libraries);
+        } catch (Variants.NotCompiled e) {
+            throw new PooledRuns.Refused(name + " doesn't compile: " + e.firstError());
         } catch (IOException e) {
-            String message = String.valueOf(e.getMessage());
-            String compile = "The bot does not compile: ";
-            throw new PooledRuns.Refused(message.startsWith(compile)
-                    ? name + " doesn't compile: " + message.substring(compile.length())
-                    : name + " could not be built: " + message);
+            throw new PooledRuns.Refused(name + " could not be built: " + e.getMessage());
         }
         JavaLevel level = JavacRelease.level(dir);
         PoolSources.Read read = pools(build, level);

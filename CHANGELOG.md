@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Typed values path (2026-12-04, plan `2026-12-04-params-variants.md` phase 5b): a bot is a `Coordinate`, a group a
+  `GroupName`, a fact folder a `FactKey`, a parameter a `ParamKey` from a run's change to a call's sets
+  (`RunKept.Change`, `CallAsk.Value`, `TreeVariants.forCall`, `RunVariants.keep`). No `pkg.Group#method` key is left
+  in the values path. A run's change of a parameter with no id lasts the run, saying so. A build javac refuses is
+  `Variants.NotCompiled`; `CallAsk.Answer`'s ending is an enum.
 - Call trees (2026-12-04, plan `2026-12-04-params-variants.md` phase 5): a called bot's values are the top bot's, kept
   in its private project under `calls/<groupId>/<artifactId>/` (`BotValues.calls`). Before a run starts, its links are
   flattened into a `CallTree` (one entry per coordinate) and each bot's variant is compiled (`TreeVariants`): those

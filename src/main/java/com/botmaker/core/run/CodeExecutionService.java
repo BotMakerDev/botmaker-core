@@ -23,7 +23,9 @@ import com.botmaker.core.plugin.HostParamScope;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.run.values.BotValues;
+import com.botmaker.core.run.values.FactKey;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.VariantSource;
@@ -895,7 +897,7 @@ public class CodeExecutionService {
      * Starts the loopback telemetry server (the Trace tab, and plugins' {@code Runs} listeners) and passes its
      * port and a random token to the bot. Best-effort: if it fails to bind, the bot still runs, untraced.
      */
-    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<String, String> facts,
+    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<GroupName, FactKey> facts,
                                 CallHost calls) {
         stopTelemetry();
         this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, calls,
@@ -908,13 +910,13 @@ public class CodeExecutionService {
      * {@link RunVariants.Start#facts}). The parameters are read at each change, so one the user marks meanwhile is
      * found.
      */
-    RunTelemetry.Keeper keeper(String runId, Map<String, String> facts) {
+    RunTelemetry.Keeper keeper(String runId, Map<GroupName, FactKey> facts) {
         Map<ParamKey, String> started = RunVariants.values(config).map(BotValues::bodies).orElse(Map.of());
         String label = runId.isEmpty() ? "Changed during a run" : "Changed during run " + runId;
         RunVariants.Kept kept = RunVariants.Kept.all(config, facts);
         return RunTelemetry.Keeper.of(
-                change -> kept.keep(BotMarks.declared(config, state, PluginHost.plugins()), started, change.group(),
-                        change.method(), change.java(), Instant.ofEpochMilli(change.atMillis()), label),
+                change -> kept.keep(BotMarks.declared(config, state, PluginHost.plugins()), started, change.key(),
+                        change.java(), Instant.ofEpochMilli(change.atMillis()), label),
                 () -> kept.ended(runId.isEmpty() ? "Facts of a run" : "Facts of run " + runId));
     }
 

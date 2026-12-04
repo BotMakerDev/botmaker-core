@@ -3,10 +3,12 @@
 
 package com.botmaker.core.run.variant;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.project.params.TestValues;
 import com.botmaker.java.grammar.JavaValue;
@@ -27,9 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** A variant's sources: each changed group as declared, its bodies replaced, the last layer winning. */
 class VariantSourceTest {
 
-    private static final ParamKey TRIES = new ParamKey("com.example:refbot", "TRIES");
-    private static final ParamKey REST = new ParamKey("com.example:refbot", "REST");
-    private static final String GROUP = "com.refbot.params.bot.RunChoices";
+    private static final ParamKey TRIES = new ParamKey(Coordinate.of("com.example", "refbot"), "TRIES");
+    private static final ParamKey REST = new ParamKey(Coordinate.of("com.example", "refbot"), "REST");
+    private static final GroupName GROUP = new GroupName(List.of("com", "refbot", "params", "bot"), "RunChoices");
 
     @TempDir
     Path root;
@@ -38,7 +40,7 @@ class VariantSourceTest {
     void lastLayerWins() throws IOException {
         ProjectConfig config = project("tries");
 
-        Map<String, String> sources = VariantSource.merge(config, declared(config), List.of(
+        Map<GroupName, String> sources = VariantSource.merge(config, declared(config), List.of(
                 new VariantSource.Layer("this PC", Map.of(TRIES, "7")),
                 new VariantSource.Layer("pool row 1", Map.of(TRIES, "9"))));
 
@@ -61,7 +63,7 @@ class VariantSourceTest {
     void untouchedKeepsDefault() throws IOException {
         ProjectConfig config = project("tries", "rest");
 
-        Map<String, String> sources = VariantSource.merge(config, declared(config),
+        Map<GroupName, String> sources = VariantSource.merge(config, declared(config),
                 List.of(new VariantSource.Layer("this PC", Map.of(TRIES, "7"))));
 
         String group = sources.get(GROUP);
@@ -77,7 +79,7 @@ class VariantSourceTest {
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> VariantSource.merge(
                 config, declared(config), List.of(new VariantSource.Layer("this PC", Map.of(TRIES, "1 +")))));
 
-        assertTrue(refused.getMessage().contains("RunChoices#tries"), refused.getMessage());
+        assertTrue(refused.getMessage().contains("RunChoices.tries()"), refused.getMessage());
         assertFalse(refused.getMessage().contains("RunChoices.java"), refused.getMessage());
     }
 

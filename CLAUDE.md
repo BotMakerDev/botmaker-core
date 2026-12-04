@@ -198,15 +198,18 @@ per user.
   load plugins and values with: keep those public. `parser.EditorFixture` is the core's own: a `CodeEditor` over a source
   string with no block drawn; `TestSources` gives the classpath and source root a test parses against.
 
-- A call's values are Java (2026-12-03): `CallAsk.Value` is `group`, `method`, `java`. Write no per-type code in the
-  call path. `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ValueSpeller`.
+- A call's values are Java (2026-12-03), keyed by `ParamKey` (2026-12-04, phase 5b): `CallAsk.Value` carries the
+  key's parts and `java`, read through `key()`. Write no per-type code in the call path. Core code is as typed as the
+  contract: a group is a `GroupName`, a bot a `Coordinate`, a fact folder a `FactKey`; text only at a true edge (a
+  file name, javac's input, a run channel's JSON fields read through one accessor, a refusal's words). A build javac
+  refuses is `Variants.NotCompiled`: branch on the type, never on `getMessage()`. `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ValueSpeller`.
 - The agent answers no parameter (2026-12-04, plan `2026-12-04-params-variants.md`): the `class#method` value path
   (`RunValues`, `ParamAdvice`, `RunPlan.Pooled`, stored values and facts) is deleted; a run's values are compiled into
   it as a variant (`run.variant.RunVariants`: the values on this PC, then a pool row, over the base; every start path
   builds its classpath there).
 - A call tree's values are the top bot's (2026-12-04, phase 5): `calls.CallTree` flattens the top's links (one per
   coordinate), `calls.TreeVariants` compiles each called bot's variant before the top starts (its values in the top's
-  `BotValues.calls(g, a)`, then the shared pool row filtered to its own keys, then its own facts) and derives a call's
+  `BotValues.calls(coordinate)`, then the shared pool row filtered to its own keys, then its own facts) and derives a call's
   sets at the call. `CallRunner.prepare()` is that compile; a start path that gives a run a call channel prepares it
   first. Never read a called bot's values from the called bot's own project.
   `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`, the owner of the bot's `ParamKey`s.

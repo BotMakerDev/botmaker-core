@@ -4,6 +4,7 @@
 package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.run.variant.RunVariants;
@@ -91,12 +92,12 @@ public final class TreeVariants {
 
     /**
      * What {@code bot} starts on for one call: its ready variant, or one derived from it with {@code sets} (each by
-     * {@code pkg.Group#method}, Java) laid last.
+     * its key, Java) laid last.
      *
      * @throws IOException saying why, naming the bot (and the parameter for a value): it is not in the tree, it does
      *                     not compile, or a set is not one of its parameters or does not compile
      */
-    public Called forCall(CalledBot bot, Map<String, String> sets) throws IOException {
+    public Called forCall(CalledBot bot, Map<ParamKey, String> sets) throws IOException {
         CallTree.Node node = tree().node(bot)
                 .orElseThrow(() -> new IOException(bot + " is not a bot this one links"));
         Ready built = ready(node);
@@ -118,14 +119,17 @@ public final class TreeVariants {
         Variants.Base base;
         try {
             base = Variants.base(dir, libraries);
+        } catch (Variants.NotCompiled e) {
+            throw new IOException(bot.artifactId() + " doesn't compile: " + e.firstError(), e);
         } catch (IOException e) {
-            String message = String.valueOf(e.getMessage());
-            String compile = "The bot does not compile: ";
-            throw new IOException(message.startsWith(compile)
-                    ? bot.artifactId() + " doesn't compile: " + message.substring(compile.length())
-                    : bot.artifactId() + " could not be built: " + message, e);
+            throw new IOException(bot.artifactId() + " could not be built: " + e.getMessage(), e);
         }
-        RunVariants.Values values = valuesOf(base.config(), bot);
+        RunVariants.Values values;
+        try {
+            values = valuesOf(base.config(), bot);
+        } catch (IllegalArgumentException e) {
+            throw new IOException(bot.artifactId() + " could not be built: " + e.getMessage(), e);
+        }
         try {
             RunVariants.start(base, values, layers(values));
         } catch (IOException e) {
@@ -139,7 +143,7 @@ public final class TreeVariants {
     /** {@code bot}'s values as the top keeps them; its own when the top's pom names no coordinate. */
     private RunVariants.Values valuesOf(ProjectConfig called, CalledBot bot) {
         Optional<BotValues> stored = RunVariants.values(ProjectConfig.forDirectory(top));
-        return stored.map(values -> RunVariants.Values.ofCalled(called, values.calls(bot.groupId(), bot.artifactId())))
+        return stored.map(values -> RunVariants.Values.ofCalled(called, values.calls(bot.coordinate())))
                 .orElseGet(() -> RunVariants.Values.ofClosed(called));
     }
 

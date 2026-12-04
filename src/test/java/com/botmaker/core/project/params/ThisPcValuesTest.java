@@ -3,6 +3,7 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.HostFolders;
@@ -75,11 +76,11 @@ class ThisPcValuesTest {
     }
 
     private ParamKey key() {
-        return new ParamKey(groupId + ":refbot", "TRIES");
+        return new ParamKey(Coordinate.of(groupId, "refbot"), "TRIES");
     }
 
     private BotValues values() {
-        return BotValues.of(HostFolders.root(), groupId, "refbot");
+        return BotValues.of(HostFolders.root(), Coordinate.of(groupId, "refbot"));
     }
 
     private static JavaParameter only(ProjectConfig config) {

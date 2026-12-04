@@ -6,6 +6,7 @@ package com.botmaker.core.run.variant;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.ParamDeclaration;
 
 import java.io.IOException;
@@ -41,24 +42,24 @@ final class FactGroups {
     private FactGroups() {}
 
     /**
-     * Each facts group of {@code declared}, by canonical name, to the parameters, none of them facts, whose type its
+     * Each facts group of {@code declared} to the parameters, none of them facts, whose type its
      * {@code @Param.KeyedBy} names.
      *
      * @throws IOException when the base's classpath cannot be opened
      */
-    static Map<String, List<ParamKey>> of(List<String> classpath, BotMarks.Declared declared) throws IOException {
-        Set<String> groups = new LinkedHashSet<>();
+    static Map<GroupName, List<ParamKey>> of(List<String> classpath, BotMarks.Declared declared) throws IOException {
+        Set<GroupName> groups = new LinkedHashSet<>();
         for (ParamDeclaration each : declared.parameters()) groups.add(each.group());
         try (URLClassLoader loader = new URLClassLoader(urls(classpath), ClassLoader.getPlatformClassLoader())) {
-            Map<String, Set<String>> keyedBy = new LinkedHashMap<>();
-            for (String group : groups) {
+            Map<GroupName, Set<String>> keyedBy = new LinkedHashMap<>();
+            for (GroupName group : groups) {
                 try {
                     load(group, loader).flatMap(FactGroups::keyedBy).ifPresent(types -> keyedBy.put(group, types));
                 } catch (RuntimeException | AnnotationFormatError | LinkageError unread) {
                     // A group whose marks do not read is no facts group: its values are its declaration's.
                 }
             }
-            Map<String, List<ParamKey>> out = new LinkedHashMap<>();
+            Map<GroupName, List<ParamKey>> out = new LinkedHashMap<>();
             keyedBy.forEach((group, types) -> {
                 List<ParamKey> keys = new ArrayList<>();
                 for (ParamDeclaration each : declared.parameters()) {
@@ -111,9 +112,10 @@ final class FactGroups {
         });
     }
 
-    private static Optional<Class<?>> load(String canonical, ClassLoader loader) {
+    /** A group is a top-level class, so its canonical name is its binary name. */
+    private static Optional<Class<?>> load(GroupName group, ClassLoader loader) {
         try {
-            return Optional.of(Class.forName(canonical, false, loader));
+            return Optional.of(Class.forName(group.canonical(), false, loader));
         } catch (ClassNotFoundException | LinkageError gone) {
             return Optional.empty();
         }

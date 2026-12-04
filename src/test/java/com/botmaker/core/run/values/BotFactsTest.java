@@ -3,10 +3,13 @@
 
 package com.botmaker.core.run.values;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.project.params.TestValues;
@@ -41,7 +44,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class BotFactsTest {
 
-    private static final String SEEN = "com.refbot.params.bot.Seen";
+    private static final List<String> PARAMS = List.of("com", "refbot", "params", "bot");
+    private static final GroupName SEEN = new GroupName(PARAMS, "Seen");
+    private static final GroupName CHOICES = new GroupName(PARAMS, "Choices");
     private static final Instant READ = Instant.parse("2026-12-04T10:15:30Z");
 
     @TempDir
@@ -148,7 +153,8 @@ class BotFactsTest {
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
 
         keepGold(config, called, "5");
-        assertTrue(called.keep(declared, Map.of(), "com.refbot.params.bot.Choices", "login", "\"eve\"", READ, "unused").isPresent());
+        assertTrue(called.keep(declared, Map.of(), key(declared, CHOICES, "login"), "\"eve\"", READ, "unused")
+                .isPresent());
     }
 
     @Test
@@ -174,9 +180,9 @@ class BotFactsTest {
         RunVariants.Start first = RunVariants.start(base(config), RunVariants.Values.ofClosed(config), List.of());
         keepGold(config, first, "42");
 
-        String key = first.facts().get(SEEN);
-        assertTrue(key.matches("[0-9a-f]{16}"), key);
-        assertTrue(Files.isDirectory(values().folder().resolve("facts").resolve(key)));
+        FactKey key = first.facts().get(SEEN);
+        assertNotEquals(FactKey.DEFAULT, key);
+        assertTrue(Files.isDirectory(values().folder().resolve("facts").resolve(key.folderName())));
         try (Stream<Path> all = Files.walk(values().folder())) {
             all.forEach(path -> assertFalse(path.toString().contains("secret-ann"), path.toString()));
         }
@@ -184,14 +190,18 @@ class BotFactsTest {
 
     private void keepGold(ProjectConfig config, RunVariants.Kept run, String gold) {
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
-        assertEquals(Optional.empty(), run.keep(declared, Map.of(), SEEN, "gold", gold, READ, "unused"));
+        assertEquals(Optional.empty(), run.keep(declared, Map.of(), key(declared, SEEN, "gold"), gold, READ, "unused"));
+    }
+
+    private static ParamKey key(BotMarks.Declared declared, GroupName group, String method) {
+        return declared.at(group, method).orElseThrow().key();
     }
 
     /** A fact kept by a run this core does not know: one a core that stopped mid-run left. */
     private void keepGold(ProjectConfig config, RunVariants.Start start, String gold) {
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
-        assertEquals(Optional.empty(), RunVariants.keep(config, declared, Map.of(), start.facts(), SEEN, "gold", gold,
-                READ, "unused"));
+        assertEquals(Optional.empty(), RunVariants.keep(config, declared, Map.of(), start.facts(),
+                key(declared, SEEN, "gold"), gold, READ, "unused"));
     }
 
     private void login(ProjectConfig config, String java) {
@@ -210,7 +220,7 @@ class BotFactsTest {
     }
 
     private BotValues values() {
-        return BotValues.of(HostFolders.root(), groupId, "refbot");
+        return BotValues.of(HostFolders.root(), Coordinate.of(groupId, "refbot"));
     }
 
     private static Variants.Base base(ProjectConfig config) throws IOException {

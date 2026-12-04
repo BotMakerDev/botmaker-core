@@ -3,11 +3,16 @@
 
 package com.botmaker.core.calls;
 
+import com.botmaker.bot.Coordinate;
+import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.core.project.params.ParamIds;
 import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.java.edit.DeclaredInputs;
 import com.botmaker.java.edit.DeclaredInputs.Input;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.JavaLevel;
+import com.botmaker.java.grammar.SourceParser;
+import org.eclipse.jdt.core.dom.CompilationUnit;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,21 +37,29 @@ public final class CalledInputs {
 
     private CalledInputs() {}
 
-    /** Every parameter {@code source} declares, each settable or said why not. */
-    public static List<Input> of(JavaLevel level, CalledBots.Source source, ValueGrammar grammar) throws IOException {
+    /**
+     * Every parameter {@code source} declares, each settable or said why not, keyed as {@code bot} owns its own marks
+     * and the plugins bound now own theirs: a parameter with no key cannot be set.
+     */
+    public static List<Input> of(JavaLevel level, Coordinate bot, CalledBots.Source source, ValueGrammar grammar)
+            throws IOException {
         List<String> texts = switch (source) {
             case CalledBots.Source.Folder folder -> inFolder(folder.dir());
             case CalledBots.Source.RunCopy copy -> inZip(copy.bmk());
             case CalledBots.Source.Bmk bmk -> inZip(bmk.bmk());
             case CalledBots.Source.Missing ignored -> List.of();
         };
+        List<CompilationUnit> units = texts.stream().map(text -> SourceParser.parse(level, text)).toList();
+        ParamIds.Owners owners = new ParamIds.Owners(bot, ParamIds.botMarkers(units),
+                ParamIds.Owners.pluginMarkers(PluginHost.plugins()));
         Predicate<String> known = name -> grammar.named(name).isPresent() || ofThisProcess(name);
-        return DeclaredInputs.read(level, texts, known);
+        return DeclaredInputs.read(level, texts, known, method -> ParamIds.keyOf(method, owners));
     }
 
-    /** Every parameter of the groups in {@code project}'s own params package. */
-    public static List<Input> ofFolder(JavaLevel level, Path project, ValueGrammar grammar) throws IOException {
-        return of(level, new CalledBots.Source.Folder(project), grammar);
+    /** Every parameter of the groups in {@code project}'s own params package, {@code bot} its coordinate. */
+    public static List<Input> ofFolder(JavaLevel level, Coordinate bot, Path project, ValueGrammar grammar)
+            throws IOException {
+        return of(level, bot, new CalledBots.Source.Folder(project), grammar);
     }
 
     /**
@@ -58,7 +71,7 @@ public final class CalledInputs {
         for (CalledBots.Link link : CalledBots.links(project)) {
             List<DeclaredInputs.Setter> setters;
             try {
-                setters = DeclaredInputs.setters(of(level, CalledBots.find(project, link.bot(), link.version(), devMode,
+                setters = DeclaredInputs.setters(of(level, link.bot().coordinate(), CalledBots.find(project, link.bot(), link.version(), devMode,
                         CalledBots.Places.ofThisPcOffline()), grammar));
             } catch (IOException | RuntimeException e) {
                 setters = List.of();

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run.variant;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.HostFolders;
@@ -108,7 +109,7 @@ class RunOnVariantTest {
         String before = Files.readString(declaration);
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
 
-        Optional<String> kept = RunVariants.keep(config, declared, Map.of(), Map.of(), GROUP, "tries", "11", NOW,
+        Optional<String> kept = RunVariants.keep(config, declared, Map.of(), Map.of(), key(), "11", NOW,
                 "Changed during run r1");
 
         assertEquals(Optional.empty(), kept);
@@ -116,7 +117,7 @@ class RunOnVariantTest {
         assertEquals(before, Files.readString(declaration), "the bot's folder is not touched");
 
         assertEquals(Optional.empty(),
-                RunVariants.keep(config, declared, Map.of(), Map.of(), GROUP, "tries", "", NOW, "Forgot during run r1"));
+                RunVariants.keep(config, declared, Map.of(), Map.of(), key(), "", NOW, "Forgot during run r1"));
         assertEquals(Optional.empty(), values().body(key()));
     }
 
@@ -126,9 +127,9 @@ class RunOnVariantTest {
         BotMarks.Declared declared = RunVariants.Values.ofClosed(config).declared();
         Map<ParamKey, String> started = Map.of(key(), "5");
 
-        RunVariants.keep(config, declared, started, Map.of(), GROUP, "tries", "11", NOW, "Changed during run r1");
+        RunVariants.keep(config, declared, started, Map.of(), key(), "11", NOW, "Changed during run r1");
         assertEquals(Optional.empty(),
-                RunVariants.keep(config, declared, started, Map.of(), GROUP, "tries", "", NOW, "Forgot during run r1"));
+                RunVariants.keep(config, declared, started, Map.of(), key(), "", NOW, "Forgot during run r1"));
 
         assertEquals(Optional.of("5"), values().body(key()), "the run's forget is not the user's");
     }
@@ -155,7 +156,7 @@ class RunOnVariantTest {
         IOException refused = assertThrows(IOException.class, () -> RunVariants.row(
                 new Dealer.Row(0, Map.of("p", List.of("1"))), read, values.declared()));
 
-        assertTrue(refused.getMessage().contains("RunChoices#gone"), refused.getMessage());
+        assertTrue(refused.getMessage().contains("gone() of com.refbot.params.bot.RunChoices"), refused.getMessage());
     }
 
     private static VariantSource.Layer row(int index, String pick, RunVariants.Values values) throws IOException {
@@ -174,11 +175,11 @@ class RunOnVariantTest {
     }
 
     private ParamKey key() {
-        return new ParamKey(groupId + ":refbot", "TRIES");
+        return new ParamKey(Coordinate.of(groupId, "refbot"), "TRIES");
     }
 
     private BotValues values() {
-        return BotValues.of(HostFolders.root(), groupId, "refbot");
+        return BotValues.of(HostFolders.root(), Coordinate.of(groupId, "refbot"));
     }
 
     private static JavaParameter only(ProjectConfig config) {

@@ -3,10 +3,12 @@
 
 package com.botmaker.core.run.values;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.JavaParameterSource;
 import com.botmaker.core.project.params.JavaParameters;
@@ -30,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** A bot's values on this PC: only what the user changed, by id, each change a commit, refitted without loss. */
 class BotValuesTest {
 
-    private static final ParamKey TRIES = new ParamKey("com.example:refbot", "TRIES");
+    private static final ParamKey TRIES = new ParamKey(Coordinate.of("com.example", "refbot"), "TRIES");
 
     @TempDir
     Path root;
@@ -102,7 +104,8 @@ class BotValuesTest {
 
         assertEquals(List.of(TRIES), refit.orphaned());
         assertEquals(Optional.empty(), values.body(TRIES));
-        assertEquals(List.of(new BotValues.Orphan(TRIES, "com.refbot.params.bot.RunChoices", "tries", "7",
+        assertEquals(List.of(new BotValues.Orphan(TRIES,
+                new GroupName(List.of("com", "refbot", "params", "bot"), "RunChoices"), "tries", "7",
                 BotValues.Reason.NO_KEY)), values.orphans());
     }
 
@@ -194,7 +197,7 @@ class BotValuesTest {
     }
 
     private BotValues values() {
-        return BotValues.of(root.resolve("config"), "com.example", "refbot");
+        return BotValues.of(root.resolve("config"), TRIES.owner());
     }
 
     private static ParamDeclaration declared(ProjectConfig config, ParamKey key) {

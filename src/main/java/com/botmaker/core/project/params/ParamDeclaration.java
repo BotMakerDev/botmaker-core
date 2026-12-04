@@ -14,10 +14,10 @@ import org.eclipse.jdt.core.dom.Type;
  *
  * @param key    its id
  * @param marker the canonical name of the marker its one mark names
- * @param group  the canonical name of its group class
+ * @param group  its group class
  * @param method its declaration, in its group's parsed unit
  */
-public record ParamDeclaration(ParamKey key, String marker, String group, MethodDeclaration method) {
+public record ParamDeclaration(ParamKey key, String marker, GroupName group, MethodDeclaration method) {
 
     /** The method's name. */
     public String name() {

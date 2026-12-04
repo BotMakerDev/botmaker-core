@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run.values;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
@@ -27,9 +28,9 @@ public final class BotValuesFit {
 
     /** Refits; answers what it did, a line each, or nothing. */
     public static List<String> fit(ProjectConfig config, ProjectState state, Collection<LoadedPlugin> plugins) {
-        Optional<BotIdentity> identity = MavenService.readIdentity(config.projectPath());
-        if (identity.isEmpty()) return List.of();
-        BotValues values = BotValues.of(HostFolders.root(), identity.get().groupId(), identity.get().artifactId());
+        Optional<Coordinate> bot = MavenService.readIdentity(config.projectPath()).flatMap(BotIdentity::toCoordinate);
+        if (bot.isEmpty()) return List.of();
+        BotValues values = BotValues.of(HostFolders.root(), bot.get());
         List<String> said = new ArrayList<>();
         try {
             BotValues.Refit refit = values.refit(BotMarks.declared(config, state, plugins));

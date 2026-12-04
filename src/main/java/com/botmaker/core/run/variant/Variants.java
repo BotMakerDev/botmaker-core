@@ -4,6 +4,7 @@
 package com.botmaker.core.run.variant;
 
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.run.TreeCompile;
 import com.botmaker.core.services.MavenService;
@@ -116,7 +117,8 @@ public final class Variants {
     /**
      * {@code bot} compiled whole. Two starts of one folder compile once, one at a time.
      *
-     * @throws IOException with {@code "The bot does not compile: <first error>"} when javac refuses it
+     * @throws NotCompiled when javac refuses it
+     * @throws IOException when it cannot be built otherwise
      */
     public static Base base(Path bot, Libraries libraries) throws IOException {
         Path dir = bot.toAbsolutePath().normalize();
@@ -156,15 +158,15 @@ public final class Variants {
     }
 
     /**
-     * {@code sources} (binary name to Java, {@link VariantSource#merge}) compiled against {@code base}; {@code base}
+     * {@code sources} (each group's Java, {@link VariantSource#merge}) compiled against {@code base}; {@code base}
      * itself when there is none. The same sources over the same base compile once.
      *
      * @throws IOException naming the bot and the group when javac refuses a source
      */
-    public static Variant variant(Base base, Map<String, String> sources) throws IOException {
+    public static Variant variant(Base base, Map<GroupName, String> sources) throws IOException {
         if (sources.isEmpty()) return new Variant(base, base.classes(), base.classpath(), base.hash());
         StringBuilder stamped = new StringBuilder(base.hash()).append('\n');
-        new TreeMap<>(sources).forEach((name, java) -> stamped.append(name).append('\n').append(java)
+        new TreeMap<>(sources).forEach((group, java) -> stamped.append(group.canonical()).append('\n').append(java)
                 .append('\n'));
         String hash = hash(stamped.toString());
         Path build = folder(base.config()).resolve("var-" + hash);
@@ -172,8 +174,8 @@ public final class Variants {
         compiled(build, stamped.toString(), () -> {
             Path root = build.resolve("src");
             List<Path> files = new ArrayList<>();
-            for (Map.Entry<String, String> each : sources.entrySet()) {
-                Path file = root.resolve(each.getKey().replace('.', File.separatorChar) + ".java");
+            for (Map.Entry<GroupName, String> each : sources.entrySet()) {
+                Path file = each.getKey().file(root);
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, each.getValue());
                 files.add(file);
@@ -254,8 +256,21 @@ public final class Variants {
         String output = new String(javac.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         if (javac.waitFor() != 0) {
             List<String> errors = TreeCompile.errorLines(output, config.projectPath());
-            throw new IOException("The bot does not compile: "
-                    + (errors.isEmpty() ? output.strip() : errors.getFirst()));
+            throw new NotCompiled(errors.isEmpty() ? output.strip() : errors.getFirst());
+        }
+    }
+
+    /** javac refused the bot's own sources: {@link #firstError} is its first error line, as javac said it. */
+    public static final class NotCompiled extends IOException {
+        private final String firstError;
+
+        NotCompiled(String firstError) {
+            super("The bot does not compile: " + firstError);
+            this.firstError = firstError;
+        }
+
+        public String firstError() {
+            return firstError;
         }
     }
 

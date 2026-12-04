@@ -5,6 +5,7 @@ package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.StudioProjectSettings;
@@ -109,7 +110,7 @@ public final class CallRunner implements CallHost {
         CalledBot bot;
         try {
             read = CallAsk.read(ask);
-            bot = CalledBot.from(read.bot());
+            bot = read.called();
         } catch (JsonProcessingException | RuntimeException e) {
             return CallAsk.Answer.of(new CallResult.Failed("the call could not be read: " + e.getMessage()));
         }
@@ -148,8 +149,8 @@ public final class CallRunner implements CallHost {
 
     private CallResult run(CalledBot bot, CallAsk ask, String parent, Consumer<CoreEvent> events,
                            RunTelemetry.Listener trace) {
-        Map<String, String> sets = new LinkedHashMap<>();
-        for (CallAsk.Value set : ask.sets()) sets.put(set.group() + "#" + set.method(), set.java());
+        Map<ParamKey, String> sets = new LinkedHashMap<>();
+        for (CallAsk.Value set : ask.sets()) sets.put(set.key(), set.java());
         TreeVariants.Called called;
         try {
             called = tree.forCall(bot, sets);
@@ -183,8 +184,8 @@ public final class CallRunner implements CallHost {
         String label = "Changed during called run " + held.runId();
         TelemetryServer server = RunTelemetry.start(event -> forwarded(event, parent).ifPresent(events),
                 trace, channel, Optional.of(held), itsCalls, RunTelemetry.Keeper.of(
-                        change -> kept.keep(RunVariants.Values.ofClosed(config).declared(), Map.of(), change.group(),
-                                change.method(), change.java(), Instant.ofEpochMilli(change.atMillis()), label),
+                        change -> kept.keep(RunVariants.Values.ofClosed(config).declared(), Map.of(), change.key(),
+                                change.java(), Instant.ofEpochMilli(change.atMillis()), label),
                         () -> kept.ended("Facts of called run " + held.runId())));
         Map<String, String> environment = new HashMap<>();
         for (String name : List.of(IpcEnv.PORT, IpcEnv.TOKEN)) {

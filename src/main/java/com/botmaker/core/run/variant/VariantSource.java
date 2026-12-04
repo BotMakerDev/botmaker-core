@@ -6,6 +6,7 @@ package com.botmaker.core.run.variant;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.java.grammar.JavaValue;
@@ -15,7 +16,6 @@ import com.botmaker.java.parse.JavaLevel;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,13 +54,13 @@ public final class VariantSource {
     private VariantSource() {}
 
     /**
-     * Each group a layer changes, by binary name, as Java source.
+     * Each group a layer changes, as Java source: text only because javac takes it so.
      *
      * @throws IllegalArgumentException naming the key and its layer, when a key no declaration has is set, or a body
      *                                  is not one Java expression
      * @throws UncheckedIOException     when a group's file cannot be read
      */
-    public static Map<String, String> merge(ProjectConfig bot, BotMarks.Declared declared, List<Layer> layers) {
+    public static Map<GroupName, String> merge(ProjectConfig bot, BotMarks.Declared declared, List<Layer> layers) {
         Map<ParamKey, ParamDeclaration> byKey = new LinkedHashMap<>();
         for (ParamDeclaration each : declared.parameters()) byKey.putIfAbsent(each.key(), each);
         Map<ParamKey, String> wins = new LinkedHashMap<>();
@@ -69,7 +69,7 @@ public final class VariantSource {
         for (Layer layer : layers) {
             layer.bodies().forEach((key, java) -> {
                 if (!byKey.containsKey(key)) {
-                    throw new IllegalArgumentException(layer.name() + " sets " + key.text()
+                    throw new IllegalArgumentException(layer.name() + " sets " + key
                             + ", which no parameter of the bot has.");
                 }
                 wins.put(key, java);
@@ -80,18 +80,18 @@ public final class VariantSource {
             });
         }
         JavaLevel level = JavacRelease.level(bot.projectPath());
-        Map<String, String> sources = new TreeMap<>();
+        Map<GroupName, String> sources = new TreeMap<>();
         wins.forEach((key, java) -> {
             ParamDeclaration parameter = byKey.get(key);
-            String group = parameter.group();
+            GroupName group = parameter.group();
             String source = sources.computeIfAbsent(group, any -> read(bot, group));
             Optional<JavaValue> value = JavaValue.parse(java);
             Optional<String> changed = value.flatMap(each -> at.containsKey(key)
-                    ? ParamValues.withReturned(level, source, simpleName(group), parameter.name(), each, at.get(key))
-                    : ParamValues.withReturned(level, source, simpleName(group), parameter.name(), each));
+                    ? ParamValues.withReturned(level, source, group.simpleName(), parameter.name(), each, at.get(key))
+                    : ParamValues.withReturned(level, source, group.simpleName(), parameter.name(), each));
             if (changed.isEmpty()) {
-                throw new IllegalArgumentException(from.get(key) + " gives " + simpleName(group) + "#"
-                        + parameter.name() + " “" + java + "”, which is not a value Java reads.");
+                throw new IllegalArgumentException(from.get(key) + " gives " + group.simpleName() + "."
+                        + parameter.name() + "() “" + java + "”, which is not a value Java reads.");
             }
             sources.put(group, changed.get());
         });
@@ -99,18 +99,11 @@ public final class VariantSource {
     }
 
     /** The group's file under the bot's source root: a group is a top-level class of {@code params/}. */
-    private static String read(ProjectConfig bot, String group) {
-        Path file = bot.sourceRoot();
-        for (String part : group.split("\\.")) file = file.resolve(part);
-        file = file.resolveSibling(file.getFileName() + ".java");
+    private static String read(ProjectConfig bot, GroupName group) {
         try {
-            return Files.readString(file);
+            return Files.readString(group.file(bot.sourceRoot()));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    private static String simpleName(String canonical) {
-        return canonical.substring(canonical.lastIndexOf('.') + 1);
     }
 }

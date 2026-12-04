@@ -3,11 +3,13 @@
 
 package com.botmaker.core.run.variant;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.claims.Canonical;
 import com.botmaker.core.run.claims.Dealer;
@@ -20,10 +22,11 @@ import org.eclipse.jdt.core.dom.ReturnStatement;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,6 +45,11 @@ public final class RunVariants {
 
     /** The layer of the user's values, as a refusal names it. */
     public static final String THIS_PC = "the values on this PC";
+
+    /** The layer of the facts kept on this PC, as a refusal names it. */
+    public static final String FACTS = "the facts kept on this PC";
+
+    private static final ClassDesc LIST = ClassDesc.of("java.util.List");
 
     private RunVariants() {}
 
@@ -80,7 +88,7 @@ public final class RunVariants {
          * markers its own values and these keep.
          */
         public static Values ofCalled(ProjectConfig config, BotValues stored) {
-            Map<String, String> owners = new LinkedHashMap<>(values(config).map(BotValues::owners).orElse(Map.of()));
+            Map<String, Coordinate> owners = new LinkedHashMap<>(values(config).map(BotValues::owners).orElse(Map.of()));
             owners.putAll(stored.owners());
             BotMarks.Declared declared = BotMarks.declared(config, owners);
             stored.refit(declared);
@@ -92,8 +100,7 @@ public final class RunVariants {
          * a bot only through the plugin parameters it has too.
          */
         public VariantSource.Layer only(VariantSource.Layer layer) {
-            Set<ParamKey> keys = new HashSet<>();
-            for (ParamDeclaration each : declared.parameters()) keys.add(each.key());
+            Set<ParamKey> keys = declared.keys();
             Map<ParamKey, String> bodies = new LinkedHashMap<>(layer.bodies());
             bodies.keySet().retainAll(keys);
             Map<ParamKey, Instant> kept = new LinkedHashMap<>(layer.kept());
@@ -102,43 +109,35 @@ public final class RunVariants {
         }
 
         /**
-         * A call's sets as a layer: each by its group's qualified name and method, Java as the caller's grammar wrote
-         * it.
+         * A call's sets as a layer, each by the key the caller's {@code Bots.java} wrote, Java as the caller's grammar
+         * wrote it.
          *
          * @param bot what a refusal calls the bot
-         * @throws IOException naming the parameter when the bot has none of that group and name, or none with an id
+         * @throws IOException naming the key when the bot declares no parameter with it
          */
-        public VariantSource.Layer sets(String bot, Map<String, String> sets) throws IOException {
-            Map<ParamKey, String> bodies = new LinkedHashMap<>();
-            for (Map.Entry<String, String> set : sets.entrySet()) {
-                int hash = set.getKey().indexOf('#');
-                String group = set.getKey().substring(0, Math.max(hash, 0)).replace('$', '.');
-                String method = set.getKey().substring(hash + 1);
-                Optional<ParamDeclaration> parameter = declared.parameters().stream()
-                        .filter(each -> each.group().equals(group) && each.name().equals(method)).findFirst();
-                if (parameter.isEmpty()) {
-                    throw new IOException(bot + " has no parameter " + simpleName(group) + "#" + method);
-                }
-                bodies.put(parameter.get().key(), set.getValue());
+        public VariantSource.Layer sets(String bot, Map<ParamKey, String> sets) throws IOException {
+            Set<ParamKey> keys = declared.keys();
+            for (ParamKey key : sets.keySet()) {
+                if (!keys.contains(key)) throw new IOException(bot + " has no parameter " + key);
             }
-            return new VariantSource.Layer("the call's sets", bodies);
+            return new VariantSource.Layer("the call's sets", sets);
         }
     }
 
     /** The bot's values on this PC; empty when its pom names no coordinate. */
     public static Optional<BotValues> values(ProjectConfig config) {
-        Optional<BotIdentity> identity = MavenService.readIdentity(config.projectPath());
-        return identity.map(id -> BotValues.of(HostFolders.root(), id.groupId(), id.artifactId()));
+        return MavenService.readIdentity(config.projectPath()).flatMap(BotIdentity::toCoordinate)
+                .map(bot -> BotValues.of(HostFolders.root(), bot));
     }
 
     /**
      * What a run starts on, and where its facts go.
      *
      * @param variant what it runs
-     * @param facts   each facts group of the bot, by canonical name, to the {@link FactKey} its facts are kept under for
-     *                this run: what the run's keeper files a fact it reads under
+     * @param facts   each facts group of the bot to the {@link FactKey} its facts are kept under for this run: what the
+     *                run's keeper files a fact it reads under
      */
-    public record Start(Variants.Variant variant, Map<String, String> facts) {
+    public record Start(Variants.Variant variant, Map<GroupName, FactKey> facts) {
 
         public Start {
             facts = Map.copyOf(facts);
@@ -156,7 +155,7 @@ public final class RunVariants {
     public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more) throws IOException {
         List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
         layers.addAll(more);
-        Map<String, String> keys = factKeys(base, values.declared(), layers);
+        Map<GroupName, FactKey> keys = factKeys(base, values.declared(), layers);
         Optional<BotValues> stored = values(base.config());
         if (stored.isPresent() && !keys.isEmpty()) {
             if (!LIVE.containsKey(liveKey(base.config()))) {
@@ -165,7 +164,7 @@ public final class RunVariants {
             }
             layers.add(factsLayer(stored.get(), values.declared(), keys));
         }
-        Map<String, String> sources;
+        Map<GroupName, String> sources;
         try {
             sources = VariantSource.merge(base.config(), values.declared(), layers);
         } catch (IllegalArgumentException e) {
@@ -182,16 +181,19 @@ public final class RunVariants {
         return start(base, values, more).variant();
     }
 
+    /** {@link #forRun} with the values on this PC only: a lone run, a try, a side run. */
+    public static Variants.Variant forRun(Variants.Base base, Values values) throws IOException {
+        return forRun(base, values, List.of());
+    }
+
     /**
      * Each facts group's key for a run starting on {@code layers}: the starting Java of each parameter the group is
      * keyed by, the last layer's winning, written one way; one at its declared default counts as none, so a value
      * stored equal to the default keys the facts the default does.
      */
-    private static Map<String, String> factKeys(Variants.Base base, BotMarks.Declared declared,
-                                                List<VariantSource.Layer> layers) throws IOException {
-        Map<ParamKey, ParamDeclaration> declarations = new LinkedHashMap<>();
-        for (ParamDeclaration each : declared.parameters()) declarations.putIfAbsent(each.key(), each);
-        Map<String, String> out = new LinkedHashMap<>();
+    private static Map<GroupName, FactKey> factKeys(Variants.Base base, BotMarks.Declared declared,
+                                                    List<VariantSource.Layer> layers) throws IOException {
+        Map<GroupName, FactKey> out = new LinkedHashMap<>();
         FactGroups.of(base.classpath(), declared).forEach((group, keyedBy) -> {
             Map<ParamKey, String> starting = new LinkedHashMap<>();
             for (ParamKey key : keyedBy) {
@@ -201,7 +203,9 @@ public final class RunVariants {
                 }
                 if (java == null) continue;
                 String written = written(java);
-                if (!written.equals(defaultOf(declarations.get(key)))) starting.put(key, written);
+                if (!written.equals(declared.of(key).map(RunVariants::defaultOf).orElse(null))) {
+                    starting.put(key, written);
+                }
             }
             out.put(group, FactKey.of(starting));
         });
@@ -219,7 +223,7 @@ public final class RunVariants {
 
     /** The value {@code declaration} returns, its author's default, {@linkplain #written written}; null when none. */
     private static String defaultOf(ParamDeclaration declaration) {
-        if (declaration == null || declaration.method().getBody() == null) return null;
+        if (declaration.method().getBody() == null) return null;
         for (Object statement : declaration.method().getBody().statements()) {
             if (statement instanceof ReturnStatement returned && returned.getExpression() != null) {
                 return written(returned.getExpression().toString());
@@ -230,27 +234,18 @@ public final class RunVariants {
 
     /** The facts kept under each group's key, as a layer carrying their read times. */
     private static VariantSource.Layer factsLayer(BotValues stored, BotMarks.Declared declared,
-                                                  Map<String, String> keys) {
-        Map<ParamKey, String> groupOf = new LinkedHashMap<>();
-        for (ParamDeclaration each : declared.parameters()) groupOf.putIfAbsent(each.key(), each.group());
+                                                  Map<GroupName, FactKey> keys) {
         Map<ParamKey, String> bodies = new LinkedHashMap<>();
         Map<ParamKey, Instant> kept = new LinkedHashMap<>();
-        for (String key : new LinkedHashSet<>(keys.values())) {
+        for (FactKey key : new LinkedHashSet<>(keys.values())) {
             stored.facts(key, declared).forEach((fact, value) -> {
-                if (!key.equals(keys.get(groupOf.get(fact)))) return;
+                boolean ofThisKey = declared.of(fact).map(each -> key.equals(keys.get(each.group()))).orElse(false);
+                if (!ofThisKey) return;
                 bodies.put(fact, value.java());
                 kept.put(fact, value.at());
             });
         }
         return new VariantSource.Layer(FACTS, bodies, kept);
-    }
-
-    /** The layer of the facts kept on this PC, as a refusal names it. */
-    public static final String FACTS = "the facts kept on this PC";
-
-    /** {@link #forRun} with the values on this PC only: a lone run, a try, a side run. */
-    public static Variants.Variant forRun(Variants.Base base, Values values) throws IOException {
-        return forRun(base, values, List.of());
     }
 
     /**
@@ -279,8 +274,8 @@ public final class RunVariants {
     }
 
     /**
-     * Keeps a run's change of the parameter {@code method} of the group {@code group} (its binary name) in the bot's
-     * values on this PC: {@code java} its new value, empty its forget. The bot's folder is not touched.
+     * Keeps a run's change of the parameter {@code key} in the bot's values on this PC: {@code java} its new value,
+     * empty its forget. The bot's folder is not touched.
      *
      * <p>A fact (its group in {@code facts}, the run's {@link Start#facts}) is kept under the run's key with its read
      * time {@code at}, uncommitted until {@link #commitFacts}; its forget makes it unknown again. Any other parameter
@@ -290,16 +285,13 @@ public final class RunVariants {
      * @return empty when kept, else why not
      */
     public static Optional<String> keep(ProjectConfig config, BotMarks.Declared declared, Map<ParamKey, String> started,
-                                        Map<String, String> facts, String group, String method, String java,
-                                        Instant at, String label) {
+                                        Map<GroupName, FactKey> facts, ParamKey key, String java, Instant at,
+                                        String label) {
         Optional<BotValues> values = values(config);
         if (values.isEmpty()) return Optional.of("the bot's pom names no coordinate, so it keeps no values on this PC");
-        String canonical = group.replace('$', '.');
-        Optional<ParamDeclaration> parameter = declared.parameters().stream()
-                .filter(each -> each.group().equals(canonical) && each.name().equals(method)).findFirst();
-        if (parameter.isEmpty()) return Optional.of(simpleName(group) + "#" + method + " has no id");
-        ParamKey key = parameter.get().key();
-        String factKey = facts.get(canonical);
+        Optional<ParamDeclaration> parameter = declared.of(key);
+        if (parameter.isEmpty()) return Optional.of("the bot declares no parameter " + key + " now");
+        FactKey factKey = facts.get(parameter.get().group());
         if (factKey != null) {
             return java.isEmpty() ? values.get().forgetFact(factKey, key)
                     : values.get().keepFact(factKey, parameter.get(), java, at);
@@ -332,33 +324,33 @@ public final class RunVariants {
      */
     public static final class Kept {
         private final ProjectConfig config;
-        private final Map<String, String> facts;
+        private final Map<GroupName, FactKey> facts;
         private final boolean factsOnly;
         private final AtomicBoolean live = new AtomicBoolean();
 
-        private Kept(ProjectConfig config, Map<String, String> facts, boolean factsOnly) {
+        private Kept(ProjectConfig config, Map<GroupName, FactKey> facts, boolean factsOnly) {
             this.config = config;
             this.facts = Map.copyOf(facts);
             this.factsOnly = factsOnly;
         }
 
         /** A run that keeps every change: the open bot's runs. */
-        public static Kept all(ProjectConfig config, Map<String, String> facts) {
+        public static Kept all(ProjectConfig config, Map<GroupName, FactKey> facts) {
             return new Kept(config, facts, false);
         }
 
         /** A run that keeps only its facts, its other changes lasting the run: a called run. */
-        public static Kept factsOnly(ProjectConfig config, Map<String, String> facts) {
+        public static Kept factsOnly(ProjectConfig config, Map<GroupName, FactKey> facts) {
             return new Kept(config, facts, true);
         }
 
         /** {@link RunVariants#keep} of one change, refused when it is not a fact and this run keeps only facts. */
-        public Optional<String> keep(BotMarks.Declared declared, Map<ParamKey, String> started, String group,
-                                     String method, String java, Instant at, String label) {
-            boolean fact = facts.containsKey(group.replace('$', '.'));
+        public Optional<String> keep(BotMarks.Declared declared, Map<ParamKey, String> started, ParamKey key,
+                                     String java, Instant at, String label) {
+            boolean fact = declared.of(key).map(each -> facts.containsKey(each.group())).orElse(false);
             if (!fact && factsOnly) return Optional.of("this run keeps no change for the next runs");
             if (fact && live.compareAndSet(false, true)) LIVE.merge(liveKey(config), 1, Integer::sum);
-            return RunVariants.keep(config, declared, started, facts, group, method, java, at, label);
+            return RunVariants.keep(config, declared, started, facts, key, java, at, label);
         }
 
         /** The run ended: its facts are committed, as {@code label}, once no other run of the bot is keeping some. */
@@ -370,22 +362,19 @@ public final class RunVariants {
         }
     }
 
+    /** The parameter a pool's {@code target} fills, read off the bot's bytecode as its group's binary name. */
     private static ParamKey key(PoolSources.Target target, BotMarks.Declared declared) throws IOException {
-        for (ParamDeclaration each : declared.parameters()) {
-            if (each.group().equals(target.owner().replace('$', '.')) && each.name().equals(target.method())) {
-                return each.key();
-            }
+        Optional<ParamDeclaration> filled = GroupName.ofBinaryName(target.owner())
+                .flatMap(group -> declared.at(group, target.method()));
+        if (filled.isEmpty()) {
+            throw new IOException(target.method() + "() of " + target.owner()
+                    + " is filled by a pool, but it has no id: mark it in the Parameters window.");
         }
-        throw new IOException(simpleName(target.owner()) + "#" + target.method()
-                + " is filled by a pool, but it has no id: mark it in the Parameters window.");
+        return filled.get().key();
     }
 
     /** Whether the target returns a list: a pool that takes several fills it with them all. */
     private static boolean takesList(PoolSources.Target target) {
-        return target.descriptor().endsWith(")Ljava/util/List;");
-    }
-
-    private static String simpleName(String binary) {
-        return binary.substring(Math.max(binary.lastIndexOf('.'), binary.lastIndexOf('$')) + 1);
+        return MethodTypeDesc.ofDescriptor(target.descriptor()).returnType().equals(LIST);
     }
 }

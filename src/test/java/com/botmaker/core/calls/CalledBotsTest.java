@@ -39,7 +39,7 @@ class CalledBotsTest {
         CalledBots.Chain chain = CalledBots.resolve(a, false, BotFolders.places(root));
 
         List<CalledBots.Linked> bots = chain.bots();
-        assertEquals(List.of("com.github.x:B", "com.github.x:C"), bots.stream().map(l -> l.bot().coordinate()).toList());
+        assertEquals(List.of("com.github.x:B", "com.github.x:C"), bots.stream().map(l -> l.bot().toString()).toList());
         assertEquals("1.0", bots.getFirst().version());
         assertEquals(new CalledBots.Source.Bmk(b1), bots.getFirst().source());
         CalledBots.Linked c = chain.links().get(1);
@@ -67,6 +67,6 @@ class CalledBotsTest {
         CalledBots.Chain chain = CalledBots.resolve(a, true, BotFolders.places(root));
 
         assertEquals(List.of("com.github.x:B", "com.github.x:C"),
-                chain.bots().stream().map(l -> l.bot().coordinate()).toList());
+                chain.bots().stream().map(l -> l.bot().toString()).toList());
     }
 }

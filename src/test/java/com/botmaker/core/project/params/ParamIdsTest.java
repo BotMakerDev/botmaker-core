@@ -3,6 +3,7 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.parse.JavaLevel;
@@ -22,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** A parameter's id read off the bot's source: its one mark, owned by the bot or by a plugin. */
 class ParamIdsTest {
 
-    private static final String BOT = "com.example:farm";
-    private static final String SDK = "com.github.BotMakerDev:botmaker-sdk";
+    private static final Coordinate BOT = Coordinate.of("com.example", "farm");
+    private static final Coordinate SDK = Coordinate.of("com.github.BotMakerDev", "botmaker-sdk");
 
     private static final CompilationUnit MARKER = SourceParser.parse(JavaLevel.LATEST, """
             package com.example.params.bot;
@@ -52,7 +53,7 @@ class ParamIdsTest {
                 """.formatted(body));
     }
 
-    private static Map<String, String> plugins() {
+    private static Map<String, Coordinate> plugins() {
         return Map.of("com.botmaker.sdk.api.SdkValue", SDK);
     }
 
@@ -116,6 +117,6 @@ class ParamIdsTest {
         List<ParamIds.Refusal> refusals = ParamIds.check(List.of(farm), owners);
         assertEquals(1, refusals.size());
         assertEquals(ParamIds.Kind.PLUGIN_COORDINATE, refusals.getFirst().kind());
-        assertTrue(refusals.getFirst().words().contains(SDK), refusals.getFirst().words());
+        assertTrue(refusals.getFirst().words().contains(SDK.toString()), refusals.getFirst().words());
     }
 }

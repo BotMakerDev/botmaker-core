@@ -3,6 +3,7 @@
 
 package com.botmaker.core.project;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.core.project.vcs.ProjectVcs;
 import com.botmaker.core.project.vcs.Remote;
 
@@ -58,6 +59,18 @@ public record BotIdentity(String groupId, String artifactId) {
     /** A folder's name as a Maven id: what Maven refuses in one becomes {@code -}. */
     private static String artifactOf(String folder) {
         return folder.replaceAll("[^A-Za-z0-9_.-]", "-");
+    }
+
+    /**
+     * This identity as the {@link Coordinate} a parameter's key and a values folder are owned by; empty when a part is
+     * none ({@code ${project.groupId}} left unresolved in a pom, a path segment).
+     */
+    public Optional<Coordinate> toCoordinate() {
+        try {
+            return Optional.of(Coordinate.of(groupId, artifactId));
+        } catch (IllegalArgumentException notOne) {
+            return Optional.empty();
+        }
     }
 
     /** {@code groupId:artifactId}. */

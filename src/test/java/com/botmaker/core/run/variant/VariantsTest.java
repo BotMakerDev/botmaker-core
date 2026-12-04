@@ -4,6 +4,7 @@
 package com.botmaker.core.run.variant;
 
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.params.GroupName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** A bot's base, compiled once per source hash, and its variants over it (plan {@code 2026-12-04-params-variants.md} phase 2). */
 class VariantsTest {
 
-    private static final String GROUP = "com.bot.params.bot.Choices";
+    private static final GroupName GROUP = new GroupName(List.of("com", "bot", "params", "bot"), "Choices");
     private static final Variants.Libraries NONE = folder -> List.of();
 
     @TempDir

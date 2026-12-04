@@ -3,6 +3,7 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.managed.ManagedIds;
@@ -32,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -51,31 +53,38 @@ public final class ParamIds {
     /**
      * Who owns which mark.
      *
-     * @param bot           the bot's coordinate, {@code groupId:artifactId}
+     * @param bot           the bot's coordinate
      * @param botMarkers    the canonical names of the bot's own markers ({@link #botMarkers})
      * @param pluginMarkers each plugin marker's canonical name, to its plugin's coordinate
      */
-    public record Owners(String bot, Set<String> botMarkers, Map<String, String> pluginMarkers) {
+    public record Owners(Coordinate bot, Set<String> botMarkers, Map<String, Coordinate> pluginMarkers) {
 
         public Owners {
+            Objects.requireNonNull(bot, "bot");
             botMarkers = Set.copyOf(botMarkers);
             pluginMarkers = Map.copyOf(pluginMarkers);
         }
 
         /** The owners of {@code units}' marks: the bot's markers found in them, the plugins' from {@code plugins}. */
-        public static Owners of(String bot, Collection<CompilationUnit> units, Collection<LoadedPlugin> plugins) {
-            Map<String, String> markers = new LinkedHashMap<>();
+        public static Owners of(Coordinate bot, Collection<CompilationUnit> units, Collection<LoadedPlugin> plugins) {
+            return new Owners(bot, ParamIds.botMarkers(units), pluginMarkers(plugins));
+        }
+
+        /** Each marker of {@code plugins}' managed values, to the plugin that declares it; the first plugin wins. */
+        public static Map<String, Coordinate> pluginMarkers(Collection<LoadedPlugin> plugins) {
+            Map<String, Coordinate> markers = new LinkedHashMap<>();
             for (LoadedPlugin plugin : plugins) {
+                Coordinate owner = Coordinate.of(plugin.coordinate().groupId(), plugin.coordinate().artifactId());
                 for (ManagedValue<?> value : plugin.plugin().managedValues()) {
-                    markers.putIfAbsent(ManagedIds.Typed.of(value).markerCanonical(), plugin.coordinate().toString());
+                    markers.putIfAbsent(ManagedIds.Typed.of(value).markerCanonical(), owner);
                 }
             }
-            return new Owners(bot, ParamIds.botMarkers(units), markers);
+            return markers;
         }
     }
 
     /** One mark on a parameter: its owner's coordinate, the marker's canonical name, and the constant it holds. */
-    public record Mark(String owner, String marker, String constant) {
+    public record Mark(Coordinate owner, String marker, String constant) {
 
         public ParamKey key() {
             return new ParamKey(owner, constant);
@@ -187,7 +196,7 @@ public final class ParamIds {
                         String before = seen.putIfAbsent(key, said);
                         if (before != null) {
                             out.add(new Refusal(Kind.SAME_ID, group, name, said + " and " + before + " are both "
-                                    + key.text() + ": give each its own constant."));
+                                    + key + ": give each its own constant."));
                         }
                     }
                 }

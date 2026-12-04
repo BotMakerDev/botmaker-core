@@ -3,7 +3,10 @@
 
 package com.botmaker.core.run.agent.run;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.calls.CallResult;
+import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.bot.params.ParamKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -17,11 +20,13 @@ import java.util.Objects;
  * {@code 2026-12-04-params-variants-design.md} § Calls and the tree). It crosses as the prompt of a {@code call} ask,
  * and its answer is a {@link Answer}.
  *
- * @param bot  the called bot, {@code groupId:artifactId}
- * @param sets the called bot's parameters the call sets ({@code Call.set}), each by its group's qualified name and its
- *             method
+ * <p>Its components are the JSON's fields, text only there: {@link #called} and {@link Value#key} are what code reads.
+ *
+ * @param groupId    the called bot's groupId
+ * @param artifactId the called bot's artifactId
+ * @param sets       the called bot's parameters the call sets ({@code Call.set}), each by its key
  */
-public record CallAsk(String bot, List<Value> sets) {
+public record CallAsk(String groupId, String artifactId, List<Value> sets) {
 
     /** The ask kind a call goes as on the run's channel. */
     public static final String KIND = "call";
@@ -29,65 +34,81 @@ public record CallAsk(String bot, List<Value> sets) {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public CallAsk {
-        Objects.requireNonNull(bot, "bot");
+        Coordinate.of(groupId, artifactId);
         sets = sets == null ? List.of() : List.copyOf(sets);
     }
 
+    /** The call of {@code bot}, setting {@code sets}. */
+    public static CallAsk of(CalledBot bot, List<Value> sets) {
+        return new CallAsk(bot.coordinate().groupId(), bot.coordinate().artifactId(), sets);
+    }
+
+    /** The bot called. */
+    public CalledBot called() {
+        return CalledBot.of(Coordinate.of(groupId, artifactId));
+    }
+
     /**
-     * One value a call sets, by its group's qualified name ({@code pkg.Group}) and its method.
+     * One value a call sets, by its parameter's key, Java as the caller's grammar wrote it.
      *
-     * @param java the value as a Java expression
+     * @param groupId    the groupId of the key's owner
+     * @param artifactId the artifactId of the key's owner
+     * @param id         the key's id
+     * @param java       the value as a Java expression
      */
-    public record Value(String group, String method, String java) {
+    public record Value(String groupId, String artifactId, String id, String java) {
 
         public Value {
-            Objects.requireNonNull(group, "group");
-            Objects.requireNonNull(method, "method");
+            new ParamKey(Coordinate.of(groupId, artifactId), id);
             java = java == null ? "" : java;
         }
 
-        /**
-         * {@code java} for the parameter {@code key} ({@code pkg.Group#method}).
-         *
-         * @throws IllegalArgumentException for a key that is not {@code pkg.Group#method}
-         */
-        public static Value of(String key, String java) {
-            int hash = key.indexOf('#');
-            if (hash <= 0 || hash == key.length() - 1) {
-                throw new IllegalArgumentException("a parameter's key is pkg.Group#method, not " + key);
-            }
-            return new Value(key.substring(0, hash), key.substring(hash + 1), java);
+        /** {@code java} for the parameter {@code key}. */
+        public static Value of(ParamKey key, String java) {
+            return new Value(key.owner().groupId(), key.owner().artifactId(), key.id(), java);
+        }
+
+        /** The parameter it sets. */
+        public ParamKey key() {
+            return new ParamKey(Coordinate.of(groupId, artifactId), id);
         }
     }
 
     /**
      * How a call ended, the ask's answer.
      *
-     * @param ending {@code done}, {@code failed} or {@code stopped}
+     * @param ending how it ended
      * @param why    a failure's words; empty otherwise
      */
-    public record Answer(String ending, String why) {
+    public record Answer(Ending ending, String why) {
+
+        /** How a call ended, as the answer's JSON names it. */
+        public enum Ending { DONE, FAILED, STOPPED }
 
         public Answer {
             Objects.requireNonNull(ending, "ending");
             why = why == null ? "" : why;
         }
 
+        /** A failure saying {@code why}. */
+        public static Answer failed(String why) {
+            return new Answer(Ending.FAILED, why);
+        }
+
         public static Answer of(CallResult result) {
             return switch (result) {
-                case CallResult.Done ignored -> new Answer("done", "");
-                case CallResult.Failed failed -> new Answer("failed", failed.why());
-                case CallResult.Stopped ignored -> new Answer("stopped", "");
+                case CallResult.Done ignored -> new Answer(Ending.DONE, "");
+                case CallResult.Failed failed -> failed(failed.why());
+                case CallResult.Stopped ignored -> new Answer(Ending.STOPPED, "");
             };
         }
 
-        /** The result it says; one this build cannot read is a failure saying so. */
+        /** The result it says. */
         public CallResult result() {
             return switch (ending) {
-                case "done" -> new CallResult.Done();
-                case "stopped" -> new CallResult.Stopped();
-                case "failed" -> new CallResult.Failed(why);
-                default -> new CallResult.Failed("the host answered the call with " + ending);
+                case DONE -> new CallResult.Done();
+                case STOPPED -> new CallResult.Stopped();
+                case FAILED -> new CallResult.Failed(why);
             };
         }
 
@@ -99,7 +120,7 @@ public record CallAsk(String bot, List<Value> sets) {
             try {
                 return JSON.readValue(json, Answer.class);
             } catch (JsonProcessingException e) {
-                return new Answer("failed", "the host's answer could not be read: " + e.getOriginalMessage());
+                return failed("the host's answer could not be read: " + e.getOriginalMessage());
             }
         }
     }

@@ -5,6 +5,7 @@ package com.botmaker.core.calls;
 
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.RunTelemetry;
@@ -91,12 +92,10 @@ public final class HostCalls implements BotCalls {
         Variants.Base base;
         try {
             base = Variants.base(dir, libraries);
+        } catch (Variants.NotCompiled e) {
+            throw new IOException(bot.artifactId() + " doesn't compile: " + e.firstError(), e);
         } catch (IOException e) {
-            String message = String.valueOf(e.getMessage());
-            String compile = "The bot does not compile: ";
-            throw new IOException(message.startsWith(compile)
-                    ? bot.artifactId() + " doesn't compile: " + message.substring(compile.length())
-                    : bot.artifactId() + " could not be built: " + message, e);
+            throw new IOException(bot.artifactId() + " could not be built: " + e.getMessage(), e);
         }
         // A plugin's call runs the bot as it runs alone: its own values, the plugin's over them; its calls are its tree.
         RunVariants.Values own = RunVariants.Values.ofClosed(base.config());
@@ -129,46 +128,58 @@ public final class HostCalls implements BotCalls {
     }
 
     /**
-     * The plugin's {@code values} as a call's sets, by {@code pkg.Group#method}: each named by its method
+     * The plugin's {@code values} as a call's sets, by key: each named by its method
      * ({@code name}) or its group's simple name and method ({@code Login.name}), its value written as Java.
      *
      * @throws IOException naming the parameter when the bot has none of that name, it is given twice, or its value is
      *                     of a type nothing writes
      */
-    private static Map<String, String> sets(CalledBot bot, RunVariants.Values own, Map<String, Object> values)
+    private static Map<ParamKey, String> sets(CalledBot bot, RunVariants.Values own, Map<String, Object> values)
             throws IOException {
-        Map<String, String> out = new LinkedHashMap<>();
+        Map<ParamKey, String> out = new LinkedHashMap<>();
         RunSpeller speller = new RunSpeller();
         for (Map.Entry<String, Object> value : values.entrySet()) {
             String name = value.getKey();
-            int dot = name.lastIndexOf('.');
-            List<ParamDeclaration> named = own.declared().parameters().stream()
-                    .filter(each -> dot < 0 ? each.name().equals(name)
-                            : each.name().equals(name.substring(dot + 1))
-                                    && each.group().endsWith("." + name.substring(0, dot)))
-                    .toList();
+            PluginName said = PluginName.of(name);
+            List<ParamDeclaration> named = own.declared().parameters().stream().filter(said::names).toList();
             if (named.isEmpty()) throw new IOException(bot.artifactId() + " has no parameter " + name);
             if (named.size() > 1) {
                 throw new IOException(bot.artifactId() + " has several parameters " + name + ": name one as Group."
                         + name);
             }
             ParamDeclaration parameter = named.getFirst();
-            String key = parameter.group() + "#" + parameter.name();
-            if (out.containsKey(key)) {
-                throw new IOException(simpleName(parameter.group()) + "." + parameter.name() + " of "
+            if (out.containsKey(parameter.key())) {
+                throw new IOException(parameter.group().simpleName() + "." + parameter.name() + " of "
                         + bot.artifactId() + " is given twice");
             }
             if (value.getValue() == null) throw new IOException(name + " of " + bot.artifactId() + " is given no value");
             String java = speller.java(value.getValue()).orElseThrow(() -> new IOException(name + " of "
                     + bot.artifactId() + " is given a " + value.getValue().getClass().getName()
                     + ", which BotMaker cannot write"));
-            out.put(key, java);
+            out.put(parameter.key(), java);
         }
         return out;
     }
 
-    private static String simpleName(String canonical) {
-        return canonical.substring(canonical.lastIndexOf('.') + 1);
+    /**
+     * How a plugin names a parameter of the bot it calls, read once at the contract's edge ({@code BotCalls} carries
+     * JDK types only): {@code name}, or {@code Group.name} when two groups share it.
+     *
+     * @param group  the group's simple name; empty when the plugin gave the method only
+     * @param method the method's name
+     */
+    private record PluginName(Optional<String> group, String method) {
+
+        static PluginName of(String said) {
+            int dot = said.indexOf('.');
+            return dot < 0 ? new PluginName(Optional.empty(), said)
+                    : new PluginName(Optional.of(said.substring(0, dot)), said.substring(dot + 1));
+        }
+
+        boolean names(ParamDeclaration parameter) {
+            return parameter.name().equals(method)
+                    && group.map(simple -> simple.equals(parameter.group().simpleName())).orElse(true);
+        }
     }
 
     private record Handle(String runId, CompletableFuture<CallResult> end, AtomicReference<Process> live,

@@ -3,11 +3,13 @@
 
 package com.botmaker.core.run.values;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.plugin.HostFolderHistory;
 import com.botmaker.core.plugin.ValueProject;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.project.params.ParamIds;
 import com.botmaker.core.project.vcs.VersionOrigin;
@@ -116,7 +118,7 @@ public final class BotValues {
     }
 
     /** An edit no parameter takes: its id, where it was, its value's Java, and why. */
-    public record Orphan(ParamKey key, String group, String method, String java, Reason reason) {}
+    public record Orphan(ParamKey key, GroupName group, String method, String java, Reason reason) {}
 
     /** Where the values of each bot a bot calls are kept, in its own project. */
     public static final String CALLS = "calls";
@@ -124,17 +126,17 @@ public final class BotValues {
     private final ValueProject project;
     /** Where these values' files are: the project's folder, or a called bot's folder under its {@value #CALLS}. */
     private final Path root;
-    /** Whose values these are, {@code groupId:artifactId}. */
-    private final String bot;
+    /** Whose values these are. */
+    private final Coordinate bot;
     /** Whose project holds them: {@link #bot} itself, or the bot that calls it. */
-    private final String projectBot;
+    private final Coordinate projectBot;
     private final Object lock;
     private final HostFolderHistory history;
 
-    private BotValues(Path folder, String groupId, String artifactId) {
-        this.project = new ValueProject(folder, "this PC's values of " + artifactId);
+    private BotValues(Path folder, Coordinate bot) {
+        this.project = new ValueProject(folder, "this PC's values of " + bot.artifactId());
         this.root = folder;
-        this.bot = groupId + ":" + artifactId;
+        this.bot = bot;
         this.projectBot = bot;
         this.lock = LOCKS.computeIfAbsent(folder.toAbsolutePath().normalize(), key -> new Object());
         this.history = new HostFolderHistory(folder, project, this::locked, () -> {
@@ -142,36 +144,38 @@ public final class BotValues {
         });
     }
 
-    private BotValues(BotValues top, String groupId, String artifactId) {
+    private BotValues(BotValues top, Coordinate called) {
         this.project = top.project;
-        this.root = top.root.resolve(CALLS).resolve(groupId).resolve(artifactId);
-        this.bot = groupId + ":" + artifactId;
+        this.root = top.root.resolve(CALLS).resolve(called.groupId()).resolve(called.artifactId());
+        this.bot = called;
         this.projectBot = top.projectBot;
         this.lock = top.lock;
         this.history = top.history;
     }
 
-    /** The values of the bot {@code groupId:artifactId} under {@code configRoot}; nothing is made on disk yet. */
-    public static BotValues of(Path configRoot, String groupId, String artifactId) {
-        return new BotValues(folder(configRoot, groupId, artifactId), groupId, artifactId);
+    /** The values of {@code bot} under {@code configRoot}; nothing is made on disk yet. */
+    public static BotValues of(Path configRoot, Coordinate bot) {
+        return new BotValues(folder(configRoot, bot), bot);
     }
 
     /**
-     * The values of the bot {@code groupId:artifactId} when this bot calls it (spec § Calls and the tree): kept in this
-     * bot's project, under {@code calls/<groupId>/<artifactId>/}, each change a commit of it and undone by its
-     * {@link #history}. The called bot's own values, which it runs on alone, are not these. Its facts are its own:
-     * none is kept here.
+     * The values of {@code called} when this bot calls it (spec § Calls and the tree): kept in this bot's project,
+     * under {@code calls/<groupId>/<artifactId>/}, each change a commit of it and undone by its {@link #history}. The
+     * called bot's own values, which it runs on alone, are not these. Its facts are its own: none is kept here.
      *
      * @throws IllegalStateException on a view already: a tree is flattened, so only its top keeps the calls
      */
-    public BotValues calls(String groupId, String artifactId) {
+    public BotValues calls(Coordinate called) {
         if (!root.equals(project.folder())) throw new IllegalStateException("only a top bot keeps its calls' values");
-        return new BotValues(this, groupId, artifactId);
+        return new BotValues(this, called);
     }
 
-    /** {@code <configRoot>/bots/<groupId>/<artifactId>}. */
-    public static Path folder(Path configRoot, String groupId, String artifactId) {
-        return configRoot.resolve("bots").resolve(groupId).resolve(artifactId);
+    /**
+     * {@code <configRoot>/bots/<groupId>/<artifactId>}: each part a folder name, which {@link Coordinate} checked when
+     * it was made.
+     */
+    public static Path folder(Path configRoot, Coordinate bot) {
+        return configRoot.resolve("bots").resolve(bot.groupId()).resolve(bot.artifactId());
     }
 
     /** Where these values' files are: the project's folder, or a called bot's folder in it. */
@@ -206,7 +210,7 @@ public final class BotValues {
      * Each marker a stored value carries, by canonical name, to its owner's coordinate: what reads a plugin's marks of
      * a bot whose plugins are not loaded (a bot a call or Home starts).
      */
-    public Map<String, String> owners() {
+    public Map<String, Coordinate> owners() {
         synchronized (lock) {
             return Map.copyOf(readOwners());
         }
@@ -228,7 +232,7 @@ public final class BotValues {
      * The facts kept under {@code key} ({@link FactKey}) that a parameter {@code declared} has still takes, by key: one
      * whose id is gone, or whose type changed, is left on disk and not answered, so a run starts not knowing it.
      */
-    public Map<ParamKey, Fact> facts(String key, BotMarks.Declared declared) {
+    public Map<ParamKey, Fact> facts(FactKey key, BotMarks.Declared declared) {
         Map<ParamKey, ParamDeclaration> byKey = new LinkedHashMap<>();
         for (ParamDeclaration each : declared.parameters()) byKey.putIfAbsent(each.key(), each);
         Map<ParamKey, Fact> out = new LinkedHashMap<>();
@@ -250,7 +254,7 @@ public final class BotValues {
      * Keeps {@code fact}'s value {@code java}, read at {@code at}, under {@code key}: written at once, so a crash loses
      * little, and committed by {@link #commitFacts} at the run's end. Empty when written, else why not.
      */
-    public Optional<String> keepFact(String key, ParamDeclaration fact, String java, Instant at) {
+    public Optional<String> keepFact(FactKey key, ParamDeclaration fact, String java, Instant at) {
         Expression value = SourceParser.expression(JavaLevel.LATEST, java);
         if (value == null) return Optional.of("“" + java + "” is not a value Java reads.");
         return changeFacts(key, (entries, owners) -> {
@@ -261,7 +265,7 @@ public final class BotValues {
     }
 
     /** Lets {@code fact} be unknown again under {@code key}, uncommitted as {@link #keepFact} is. */
-    public Optional<String> forgetFact(String key, ParamKey fact) {
+    public Optional<String> forgetFact(FactKey key, ParamKey fact) {
         return changeFacts(key, (entries, owners) -> entries.removeIf(entry -> entry.key().equals(fact)));
     }
 
@@ -276,10 +280,10 @@ public final class BotValues {
     }
 
     /** The facts under {@code key}, changed by {@code change} and written back without a commit. */
-    private Optional<String> changeFacts(String key, BiConsumer<List<Entry>, Map<String, String>> change) {
+    private Optional<String> changeFacts(FactKey key, BiConsumer<List<Entry>, Map<String, Coordinate>> change) {
         Path root = factsRoot(key);
         return locked(() -> {
-            Map<String, String> owners = readOwners();
+            Map<String, Coordinate> owners = readOwners();
             List<Entry> entries = new ArrayList<>(read(root, known(owners), Reason.NO_KEY));
             Map<Path, String> before = new TreeMap<>();
             layOut(root, entries, before);
@@ -307,9 +311,8 @@ public final class BotValues {
     }
 
     /** {@code facts/<key>/}: a key is a hash or {@code default}, never a value. */
-    private Path factsRoot(String key) {
-        if (!FactKey.valid(key)) throw new IllegalArgumentException("not a facts key: " + key);
-        return root.resolve("facts").resolve(key);
+    private Path factsRoot(FactKey key) {
+        return root.resolve("facts").resolve(key.folderName());
     }
 
     /** {@code src/main/java} of {@link #root}. */
@@ -377,7 +380,7 @@ public final class BotValues {
     /** Gives {@code orphan}'s value to {@code to} and drops the orphan, one commit. */
     public Optional<String> match(Orphan orphan, ParamDeclaration to, String label) {
         Expression value = SourceParser.expression(JavaLevel.LATEST, orphan.java());
-        if (value == null) return Optional.of("The orphan of " + orphan.key().text() + " holds no value Java reads.");
+        if (value == null) return Optional.of("The orphan of " + orphan.key() + " holds no value Java reads.");
         return change(label, model -> {
             model.orphans().removeIf(entry -> entry.orphan().equals(orphan));
             model.live().removeIf(entry -> entry.key().equals(to.key()));
@@ -460,10 +463,10 @@ public final class BotValues {
     // ── the model ───────────────────────────────────────────────────────────────────────────────────────────
 
     /**
-     * One stored method: its id, its group's canonical name, and the method in its parsed unit (or a detached one a
-     * change made), whose return is its value.
+     * One stored method: its id, its group, and the method in its parsed unit (or a detached one a change made), whose
+     * return is its value.
      */
-    private record Entry(ParamKey key, String group, MethodDeclaration method, List<ImportDeclaration> imports,
+    private record Entry(ParamKey key, GroupName group, MethodDeclaration method, List<ImportDeclaration> imports,
                          Reason reason) {
 
         /** A method of {@code parameter} returning {@code value}, carrying its mark. */
@@ -554,11 +557,11 @@ public final class BotValues {
     private static final String SOURCE = "botmaker.botValues.source";
 
     /** What the folder holds: its live edits, its orphans, and who owns each marker. */
-    private record Stored(boolean exists, List<Entry> live, List<Entry> orphans, Map<String, String> owners) {}
+    private record Stored(boolean exists, List<Entry> live, List<Entry> orphans, Map<String, Coordinate> owners) {}
 
     /** The folder read whole. */
     private Stored load() {
-        Map<String, String> owners = readOwners();
+        Map<String, Coordinate> owners = readOwners();
         if (!project.isProject()) return new Stored(false, new ArrayList<>(), new ArrayList<>(), owners);
         ParamIds.Owners known = known(owners);
         List<Entry> orphans = new ArrayList<>();
@@ -567,9 +570,9 @@ public final class BotValues {
     }
 
     /** Who owns each marker {@code owners} names: the bot, or a plugin. */
-    private ParamIds.Owners known(Map<String, String> owners) {
+    private ParamIds.Owners known(Map<String, Coordinate> owners) {
         Set<String> botMarkers = new LinkedHashSet<>();
-        Map<String, String> pluginMarkers = new LinkedHashMap<>();
+        Map<String, Coordinate> pluginMarkers = new LinkedHashMap<>();
         owners.forEach((marker, owner) -> {
             if (owner.equals(bot)) botMarkers.add(marker);
             else pluginMarkers.put(marker, owner);
@@ -591,7 +594,7 @@ public final class BotValues {
             unit.setProperty(SOURCE, source);
             for (Object each : unit.types()) {
                 if (!(each instanceof TypeDeclaration type)) continue;
-                String group = SourceNames.canonicalOf(type);
+                GroupName group = GroupName.of(type);
                 for (MethodDeclaration method : type.getMethods()) {
                     ParamIds.keyOf(method, owners).ifPresent(key -> out.add(
                             new Entry(key, group, method, unit.imports(), reason)));
@@ -647,17 +650,14 @@ public final class BotValues {
 
     @SuppressWarnings("unchecked")
     private static void layOut(Path root, List<Entry> entries, Map<Path, String> out) {
-        Map<String, List<Entry>> byGroup = new TreeMap<>();
+        Map<GroupName, List<Entry>> byGroup = new TreeMap<>();
         for (Entry entry : entries) byGroup.computeIfAbsent(entry.group(), key -> new ArrayList<>()).add(entry);
         byGroup.forEach((group, members) -> {
-            int dot = group.lastIndexOf('.');
-            String pkg = dot < 0 ? "" : group.substring(0, dot);
-            String simple = group.substring(dot + 1);
             AST ast = JavaLevel.LATEST.newAst();
             CompilationUnit unit = ast.newCompilationUnit();
-            if (!pkg.isEmpty()) {
+            if (!group.packagePath().isEmpty()) {
                 PackageDeclaration declaration = ast.newPackageDeclaration();
-                declaration.setName(ast.newName(pkg));
+                declaration.setName(ast.newName(group.packagePath().toArray(String[]::new)));
                 unit.setPackage(declaration);
             }
             Map<String, ImportDeclaration> imports = new TreeMap<>();
@@ -668,17 +668,16 @@ public final class BotValues {
             }
             unit.imports().addAll(imports.values());
             TypeDeclaration type = ast.newTypeDeclaration();
-            type.setName(ast.newSimpleName(simple));
+            type.setName(ast.newSimpleName(group.simpleName()));
             type.modifiers().add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
-            members.stream().sorted(Comparator.comparing(member -> member.key().text()))
+            members.stream().sorted(Comparator.comparing((Entry member) -> member.key().owner())
+                            .thenComparing(member -> member.key().id()))
                     .forEach(member -> type.bodyDeclarations().add(JavaLevel.copy(ast, member.method())));
             unit.types().add(type);
-            Path file = root;
-            for (String part : pkg.isEmpty() ? new String[0] : pkg.split("\\.")) file = file.resolve(part);
             StringBuilder text = new StringBuilder();
             SourceFormatter.format(JavaLevel.LATEST, unit.toString()).lines()
                     .forEach(line -> text.append(line.stripTrailing()).append('\n'));
-            out.put(file.resolve(simple + ".java"), text.toString());
+            out.put(group.file(root), text.toString());
         });
     }
 
@@ -696,8 +695,9 @@ public final class BotValues {
         }
     }
 
-    private Map<String, String> readOwners() {
-        Map<String, String> out = new TreeMap<>();
+    /** {@value #OWNERS} read back; a line whose owner is no {@link Coordinate} is left out, its marks unread. */
+    private Map<String, Coordinate> readOwners() {
+        Map<String, Coordinate> out = new TreeMap<>();
         Path file = root.resolve(OWNERS);
         if (!Files.isRegularFile(file)) return out;
         Properties properties = new Properties();
@@ -706,12 +706,18 @@ public final class BotValues {
         } catch (IOException | IllegalArgumentException unreadable) {
             return out;
         }
-        properties.forEach((marker, owner) -> out.put(marker.toString(), owner.toString()));
+        properties.forEach((marker, owner) -> {
+            try {
+                out.put(marker.toString(), Coordinate.parse(owner.toString()));
+            } catch (IllegalArgumentException garbled) {
+                // Not written by writeOwners: a hand edit. Its marks are read as no one's.
+            }
+        });
         return out;
     }
 
-    /** One line per marker, sorted, with no date: the file changes only when an owner does. */
-    private void writeOwners(Map<String, String> owners) throws IOException {
+    /** One line per marker, {@code marker=groupId:artifactId}, sorted, with no date: it changes only when an owner does. */
+    private void writeOwners(Map<String, Coordinate> owners) throws IOException {
         StringBuilder text = new StringBuilder();
         new TreeMap<>(owners).forEach((marker, owner) -> text.append(marker).append('=').append(owner).append('\n'));
         Path file = root.resolve(OWNERS);
@@ -722,11 +728,10 @@ public final class BotValues {
     }
 
     private void writePom(Path pom) throws IOException {
-        int colon = projectBot.indexOf(':');
         Model model = new Model();
         model.setModelVersion("4.0.0");
-        model.setGroupId(projectBot.substring(0, colon));
-        model.setArtifactId(projectBot.substring(colon + 1) + "-this-pc");
+        model.setGroupId(projectBot.groupId());
+        model.setArtifactId(projectBot.artifactId() + "-this-pc");
         model.setVersion("1");
         model.setName(project.whose().substring(0, 1).toUpperCase() + project.whose().substring(1));
         model.setDescription("Written and read by BotMaker only: the bot's parameters the user changed.");

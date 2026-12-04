@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 public interface CallHost {
 
     /** A run whose calls nobody serves: each fails, saying so. */
-    CallHost NONE = (ask, caller, card, events) -> new CallAsk.Answer("failed",
+    CallHost NONE = (ask, caller, card, events) -> CallAsk.Answer.failed(
             "calls are served only in a run of the open bot or of a bot it calls");
 
     /**

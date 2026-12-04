@@ -6,6 +6,7 @@ package com.botmaker.core.run.agent.run;
 import com.botmaker.bot.calls.CallResult;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.calls.Calls;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.bot.params.ValueSpeller;
 import com.botmaker.shared.ipc.TelemetryClient;
 
@@ -45,9 +46,9 @@ final class RunCalls implements Calls.Service {
     }
 
     @Override
-    public CallResult run(CalledBot bot, Map<String, Object> sets) {
+    public CallResult run(CalledBot bot, Map<ParamKey, Object> sets) {
         List<CallAsk.Value> given = new ArrayList<>();
-        for (Map.Entry<String, Object> set : sets.entrySet()) {
+        for (Map.Entry<ParamKey, Object> set : sets.entrySet()) {
             try {
                 String java = written(set.getValue()).orElseThrow(() -> new IllegalArgumentException(set.getKey()
                         + " is set to a " + set.getValue().getClass().getName()
@@ -57,7 +58,7 @@ final class RunCalls implements Calls.Service {
                 return new CallResult.Failed(bot.artifactId() + " was not called: " + e.getMessage());
             }
         }
-        CallAsk ask = new CallAsk(bot.coordinate(), given);
+        CallAsk ask = CallAsk.of(bot, given);
         try {
             String answer = client.ask(CallAsk.KIND, ask.json(), List.of(), -1).get();
             return answer == null ? new CallResult.Stopped() : CallAsk.Answer.read(answer).result();

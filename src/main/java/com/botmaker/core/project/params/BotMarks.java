@@ -3,6 +3,7 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
@@ -12,7 +13,6 @@ import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.ParamDeclarations;
-import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.plugin.host.LoadedPlugin;
 import org.eclipse.jdt.core.dom.Annotation;
@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
 /**
@@ -123,12 +123,12 @@ public final class BotMarks {
             source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
         }
         if (units.isEmpty()) return List.of();
-        Optional<BotIdentity> identity = MavenService.readIdentity(config.projectPath());
-        if (identity.isEmpty()) {
+        Optional<Coordinate> bot = bot(config);
+        if (bot.isEmpty()) {
             return List.of(new ParamIds.Refusal(ParamIds.Kind.NO_COORDINATE, "", "",
                     "The bot's pom names no groupId:artifactId, which owns its parameters' ids."));
         }
-        return ParamIds.check(units, ParamIds.Owners.of(identity.get().toString(), units, plugins));
+        return ParamIds.check(units, ParamIds.Owners.of(bot.get(), units, plugins));
     }
 
     /**
@@ -143,6 +143,24 @@ public final class BotMarks {
             parameters = List.copyOf(parameters);
             renamed = Map.copyOf(renamed);
         }
+
+        /** The parameter with id {@code key}, its first declaration when two share it. */
+        public Optional<ParamDeclaration> of(ParamKey key) {
+            return parameters.stream().filter(each -> each.key().equals(key)).findFirst();
+        }
+
+        /** The parameter declared as {@code method} of {@code group}. */
+        public Optional<ParamDeclaration> at(GroupName group, String method) {
+            return parameters.stream()
+                    .filter(each -> each.group().equals(group) && each.name().equals(method)).findFirst();
+        }
+
+        /** Every id the bot declares. */
+        public Set<ParamKey> keys() {
+            Set<ParamKey> keys = new LinkedHashSet<>();
+            for (ParamDeclaration each : parameters) keys.add(each.key());
+            return keys;
+        }
     }
 
     /**
@@ -150,7 +168,7 @@ public final class BotMarks {
      * when the pom names no coordinate. A parameter with no mark or two is left out: {@link #check} refuses it.
      */
     public static Declared declared(ProjectConfig config, ProjectState state, Collection<LoadedPlugin> plugins) {
-        return declared(config, state, units -> ParamIds.Owners.of(bot(config), units, plugins));
+        return declared(config, state, (bot, units) -> ParamIds.Owners.of(bot, units, plugins));
     }
 
     /**
@@ -158,33 +176,35 @@ public final class BotMarks {
      * files: a plugin's mark is known by {@code pluginMarkers} (marker's canonical name to its plugin's coordinate),
      * what the bot's values of this PC keep beside them ({@code BotValues.owners}).
      */
-    public static Declared declared(ProjectConfig config, Map<String, String> pluginMarkers) {
-        return declared(config, null, units -> {
+    public static Declared declared(ProjectConfig config, Map<String, Coordinate> pluginMarkers) {
+        return declared(config, null, (bot, units) -> {
             Set<String> own = ParamIds.botMarkers(units);
-            Map<String, String> plugins = new LinkedHashMap<>(pluginMarkers);
+            Map<String, Coordinate> plugins = new LinkedHashMap<>(pluginMarkers);
             // The values keep the bot's own marker too: as a plugin's it would mark each parameter twice.
             plugins.keySet().removeAll(own);
-            return new ParamIds.Owners(bot(config), own, plugins);
+            return new ParamIds.Owners(bot, own, plugins);
         });
     }
 
-    private static String bot(ProjectConfig config) {
-        return MavenService.readIdentity(config.projectPath()).map(BotIdentity::toString).orElse("");
+    /** The bot's coordinate, as its pom names it; empty when it names none. */
+    private static Optional<Coordinate> bot(ProjectConfig config) {
+        return MavenService.readIdentity(config.projectPath()).flatMap(BotIdentity::toCoordinate);
     }
 
     private static Declared declared(ProjectConfig config, ProjectState state,
-                                     Function<List<CompilationUnit>, ParamIds.Owners> ownersOf) {
-        if (MavenService.readIdentity(config.projectPath()).isEmpty()) return new Declared(List.of(), Map.of());
+                                     BiFunction<Coordinate, List<CompilationUnit>, ParamIds.Owners> ownersOf) {
+        Optional<Coordinate> bot = bot(config);
+        if (bot.isEmpty()) return new Declared(List.of(), Map.of());
         List<CompilationUnit> units = new ArrayList<>();
         for (Path file : files(config.parametersPackageDir())) {
             source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
         }
-        ParamIds.Owners owners = ownersOf.apply(units);
+        ParamIds.Owners owners = ownersOf.apply(bot.get(), units);
         List<ParamDeclaration> out = new ArrayList<>();
         for (CompilationUnit unit : units) {
             for (Object each : unit.types()) {
                 if (!(each instanceof TypeDeclaration type) || BotAnnotation.PARAM.on(type) == null) continue;
-                String group = SourceNames.canonicalOf(type);
+                GroupName group = GroupName.of(type);
                 for (MethodDeclaration method : type.getMethods()) {
                     if (!ParamDeclarations.isParameter(method)) continue;
                     List<ParamIds.Mark> marks = ParamIds.marks(method, owners);

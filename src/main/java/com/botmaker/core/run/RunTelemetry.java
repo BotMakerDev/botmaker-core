@@ -278,7 +278,7 @@ public final class RunTelemetry {
                 try {
                     answer = calls.call(ask.prompt(), held, status -> events.accept(told(status)), events, trace);
                 } catch (RuntimeException e) {
-                    answer = new CallAsk.Answer("failed", "BotMaker could not run the call: " + e.getMessage());
+                    answer = CallAsk.Answer.failed("BotMaker could not run the call: " + e.getMessage());
                 }
                 TelemetryServer to = server.get();
                 if (to == null || !to.reply(new TelemetryEvent.Answer(ask.id(), answer.json()))) {
