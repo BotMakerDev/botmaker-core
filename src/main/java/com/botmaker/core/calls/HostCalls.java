@@ -99,8 +99,8 @@ public final class HostCalls implements BotCalls {
         }
         // A plugin's call runs the bot as it runs alone: its own values, the plugin's over them; its calls are its tree.
         RunVariants.Values own = RunVariants.Values.ofClosed(base.config());
-        RunVariants.Start build = RunVariants.start(base, own,
-                List.of(own.sets(bot.artifactId(), sets(bot, own, given))));
+        RunVariants.Start build = RunVariants.called(base, own, List.of(),
+                own.sets(bot.artifactId(), sets(bot, own, given)));
         CallRunner itsCalls = new CallRunner(dir, () -> true, places, libraries, registry).prepare();
         HeldRun held = HeldRun.open(registry, SeveralRuns.bot(dir), "")
                 .orElseThrow(() -> new IOException(bot.artifactId() + " could not be held with the runs"));

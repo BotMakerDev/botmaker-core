@@ -49,6 +49,7 @@ import com.botmaker.core.project.ProjectOpenMigrations;
 import com.botmaker.core.project.ProjectRepair;
 import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.project.ProjectTemplate;
+import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.project.vcs.ProjectVcs;
 import com.botmaker.core.run.CodeExecutionService;
@@ -85,6 +86,7 @@ import org.eclipse.jdt.core.dom.CompilationUnit;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -415,9 +417,13 @@ public final class OpenProject implements AutoCloseable {
         return config;
     }
 
-    /** On open, the generated {@code Bots.java} follows the pom's bot links. */
-    void fitParams() {
-        execution.fitParams();
+    /** On open, the generated {@code Bots.java} follows the pom's bot links; why it could not, or empty. */
+    Optional<String> fitParams() {
+        return execution.fitParams();
+    }
+
+    private Optional<String> fitParams(Optional<String> before) {
+        return execution.fitParams(before);
     }
 
     /**
@@ -894,6 +900,9 @@ public final class OpenProject implements AutoCloseable {
     }
 
     private EditResult linked(LinkChange change) {
+        String pomBefore = pomText();
+        // What Bots.java was before the change: the change is judged by what it breaks, not by an earlier link's breaks.
+        Optional<String> botsBefore = execution.botsSource();
         CallLinks.Outcome outcome;
         try {
             outcome = change.make();
@@ -904,8 +913,23 @@ public final class OpenProject implements AutoCloseable {
         EditResult reloaded = reload();
         // The names of the bots it calls follow the pom now, not at the next run's compile: a block names a bot as soon
         // as it is linked (2026-12-02).
-        if (reloaded instanceof EditResult.Accepted) fitParams();
-        return reloaded;
+        if (!(reloaded instanceof EditResult.Accepted)) return reloaded;
+        Optional<String> refused = fitParams(botsBefore);
+        boolean changed = !(outcome instanceof CallLinks.Outcome.Linked(boolean moved)) || moved;
+        if (refused.isEmpty() || !changed) return reloaded;
+        if (pomBefore == null) return new EditResult.Refused("The link is in the pom, but " + refused.get());
+        // A link whose bot would break Bots.java is not kept (plan params-variants phase 9): the pom goes back, so the
+        // bot stays as it compiled.
+        try {
+            ProjectWrites.replace(config, config.projectPath().resolve("pom.xml"), pomBefore, "Link refused");
+        } catch (UncheckedIOException e) {
+            return new EditResult.Refused("The link is in the pom, but " + refused.get()
+                    + " The pom could not be put back: " + e.getMessage());
+        }
+        EditResult back = reload();
+        String after = back instanceof EditResult.Refused(String why)
+                ? " The libraries could not be resolved again (" + why + "): reload the project." : "";
+        return new EditResult.Refused("This link was not kept: " + refused.get() + after);
     }
 
     /**

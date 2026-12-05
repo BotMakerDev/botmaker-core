@@ -13,10 +13,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.botmaker.core.services.upgrade.ProjectUpgrade.Compiles.NONE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -78,7 +80,7 @@ class ProjectUpgradeTest {
         Recorder writer = new Recorder();
 
         ProjectUpgrade.Result result =
-                ProjectUpgrade.run(List.of(new ProjectUpgrade.Row(service, "2.0.0")), writer).get();
+                ProjectUpgrade.run(List.of(new ProjectUpgrade.Row(service, "2.0.0")), writer, NONE).get();
 
         assertEquals(1, writer.calls.get(), "the pom moves");
         assertFalse(result.leftForYou().isEmpty(), "the unread check is said back");
@@ -108,9 +110,23 @@ class ProjectUpgradeTest {
                 new ProjectUpgrade.Row(UpgradeFixtures.serviceOver(tmp.resolve("a"), BOT), "2.0.0"),
                 new ProjectUpgrade.Row(UpgradeFixtures.serviceOver(tmp.resolve("b"), BOT), "3.0.0"));
 
-        ProjectUpgrade.Result result = ProjectUpgrade.run(rows, writer).get();
+        ProjectUpgrade.Result result = ProjectUpgrade.run(rows, writer, NONE).get();
         assertEquals(1, writer.calls.get(), "one pom write for every row");
         assertEquals(2, result.moved().size());
+    }
+
+    /** The bot compiled on its new versions (phase 9, the user's call): a refusal is said, nothing rolled back. */
+    @Test
+    void aBotThatNoLongerCompilesIsSaidBackAndKept(@TempDir Path tmp) throws Exception {
+        PluginUpgradeService service = UpgradeFixtures.serviceOver(tmp, BOT);
+        Recorder writer = new Recorder();
+
+        ProjectUpgrade.Result result = ProjectUpgrade.run(List.of(new ProjectUpgrade.Row(service, "2.0.0")), writer,
+                project -> Optional.of("Farm.java:3: cannot find symbol")).get();
+
+        assertEquals(1, writer.calls.get(), "the pom still moves");
+        assertTrue(result.leftForYou().stream().anyMatch(line -> line.contains("does not compile on the new versions")
+                && line.contains("Farm.java:3")), result.leftForYou().toString());
     }
 
     /**
@@ -125,7 +141,7 @@ class ProjectUpgradeTest {
 
         // The fixture project has no pom, so the installed version reads as blank — which is what this row
         // asks to move to. Blank and unchanged are both nothing to do.
-        ProjectUpgrade.run(List.of(new ProjectUpgrade.Row(service, "")), writer).join();
+        ProjectUpgrade.run(List.of(new ProjectUpgrade.Row(service, "")), writer, NONE).join();
 
         assertEquals(0, writer.calls.get(), "an unchanged row must not cause a pom write");
         assertNull(writer.wrote.get());
@@ -134,7 +150,7 @@ class ProjectUpgradeTest {
     @Test
     void anEmptyWindowWritesNothing() {
         Recorder writer = new Recorder();
-        ProjectUpgrade.Result result = ProjectUpgrade.run(List.of(), writer).join();
+        ProjectUpgrade.Result result = ProjectUpgrade.run(List.of(), writer, NONE).join();
         assertEquals(0, writer.calls.get());
         assertEquals(List.of(), result.moved());
     }
@@ -203,7 +219,7 @@ class ProjectUpgradeTest {
             List<ProjectUpgrade.Row> rows = List.of(new ProjectUpgrade.Row(service, "2.0.0"));
 
             ProjectUpgrade.Result result = (migrateFirst ? ProjectUpgrade.moveOnly(rows, new Recorder())
-                    : ProjectUpgrade.run(rows, new Recorder())).get();
+                    : ProjectUpgrade.run(rows, new Recorder(), NONE)).get();
 
             String source = Files.readString(root.resolve("project/src/main/java/com/mybot/Subject1.java"));
             assertFalse(source.contains("min ="), source);

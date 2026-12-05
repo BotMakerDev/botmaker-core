@@ -28,8 +28,12 @@ class CoreLayersTest {
                     + "|com\\.botmaker\\.plugin\\.toolkit)\\.");
     private static final Pattern NEWEST_JAVA =
             Pattern.compile("getJLSLatest|latestSupportedJavaVersion|ASTNode\\.copySubtree\\(");
-    /** A comment may tell a class's history; only code is held to these rules. */
-    private static final Pattern COMMENT = Pattern.compile("/\\*.*?\\*/|(?m)^\\s*//.*$", Pattern.DOTALL);
+    /**
+     * A comment may tell a class's history, and a string may name a class it compares against (a stack frame's); only
+     * code is held to these rules.
+     */
+    private static final Pattern COMMENT = Pattern.compile(
+            "/\\*.*?\\*/|//[^\\n]*|\"\"\".*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])+'", Pattern.DOTALL);
 
     @Test
     void nothingAboveTheCoreIsImported() throws IOException {

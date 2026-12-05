@@ -192,7 +192,16 @@ public final class RunVariants {
 
     /** {@link #start(Variants.Base, Values, List, Facts)} of a run the plugins said nothing of: a called run's. */
     public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more) throws IOException {
-        return start(base, values, more, Facts.NONE);
+        return start(base, values, more, Facts.NONE, List.of());
+    }
+
+    /**
+     * A called run: as {@link #start(Variants.Base, Values, List)}, with the call's {@code sets} laid last, after its
+     * facts, so a set always wins (bot-api {@code Call.set}: never a silent fallback).
+     */
+    public static Start called(Variants.Base base, Values values, List<VariantSource.Layer> more,
+                               VariantSource.Layer sets) throws IOException {
+        return start(base, values, more, Facts.NONE, List.of(sets));
     }
 
     /**
@@ -206,6 +215,11 @@ public final class RunVariants {
      */
     public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts)
             throws IOException {
+        return start(base, values, more, facts, List.of());
+    }
+
+    private static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts,
+                               List<VariantSource.Layer> last) throws IOException {
         List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
         // The identity comes from this PC's values and the row, never from its own edits: they cannot change who it is.
         RunKeys keys = keys(base, values, more);
@@ -239,6 +253,7 @@ public final class RunVariants {
             }
             layers.add(factsLayer(base.config(), values.declared(), scopes));
         }
+        layers.addAll(last);
         Map<GroupName, String> sources;
         try {
             sources = VariantSource.merge(base.config(), values.declared(), layers);

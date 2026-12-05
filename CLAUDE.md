@@ -262,6 +262,9 @@ per user.
   `NONE` only for the user's own half-typed text), written whole through a temp file, journaled (`FileJournal`),
   one safety snapshot, and put back whole when one file fails. Never `Files.writeString` a bot's source by hand.
   What stays outside, and why: the edit pipeline (`OpenProject`'s three saves, guarded by `EditSession`), project
-  creation (`ProjectCreator`), a plugin upgrade (`PluginUpgradeService`, its own rollback), `BotSources.write` (journals
-  itself), the generated `Bots.java` and the host's own projects (`HostValues`, `BotValues`).
+  creation (`ProjectCreator`), a plugin upgrade (`PluginUpgradeService`, its own rollback; the bot compiled on the new
+  versions after it lands, a failure said), `BotSources.write` (journals itself) and the host's own projects
+  (`HostValues`, `BotValues`). The generated `Bots.java` goes through `SourceWriter` with `COMPILE` (2026-12-05): a
+  link whose bot would break it is not kept. `SourceWritesTest` names every class that writes a file, with why; a new
+  writer goes through `SourceWriter` or onto that list.
 - `botmaker-studio-api` is a plain dependency here: the core is a host, like Studio.

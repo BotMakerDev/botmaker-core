@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Java that compiles, enforced (2026-12-05, plan `2026-12-04-params-variants.md` phase 9): `calls/Bots.java` is written
+  through `SourceWriter` with `Check.COMPILE` (a `CompileGuard` over the bot: an error the file gains refuses it, the
+  old file stays, a WARN says why; `PARSE` until the classpath is resolved). A link, unlink or update whose
+  `Bots.java` would not compile is not kept: the pom goes back and the ask is refused with the error. A plugin upgrade
+  compiles the bot on its new versions after the pom moves (`ProjectUpgrade.run(rows, writer, Compiles)`,
+  `Compiles.BASE` by `Variants.base`); a failure is a line of what is left for the user, nothing rolled back
+  (the user's call); *Migrate first* compiles nothing. `SourceWritesTest` names every main class that writes a file,
+  with its reason. `CoreLayersTest` read only up to each file's first line comment (its pattern ran to the end of the
+  file); fixed, it found two `ASTNode.copySubtree` calls, now `JavaLevel.copy`. Both tests now skip text blocks,
+  strings and chars as well as comments. A link change is judged against the `Bots.java` the links made before it,
+  so an earlier broken link does not block another; a regenerated `Bots.java` takes no safety version. The upgrade's
+  compile runs on a thread of its own. A call's sets are laid after the called bot's facts (`RunVariants.called`):
+  a kept fact no longer silently beat a caller's set.
 - The Parameters window's tree (2026-12-05, plan `2026-12-04-params-variants.md` phase 7): `SharedGroups.bots` (was
   `read`) is public, so a window reads the tree once and asks `of(List)` again after each edit; a `Bot` carries each
   plugin's version (from its jar's repository folder) and a `Member` its `pluginVersion`, its Java for showing

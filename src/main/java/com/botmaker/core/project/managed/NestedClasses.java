@@ -606,7 +606,7 @@ public final class NestedClasses {
             }
         });
         AST ast = AST.newAST(initializer.getAST().apiLevel(), false);
-        Expression copy = (Expression) ASTNode.copySubtree(ast, initializer);
+        Expression copy = JavaLevel.copy(ast, initializer);
         List<SimpleName> bare = new ArrayList<>();
         copy.accept(new ASTVisitor() {
             @Override

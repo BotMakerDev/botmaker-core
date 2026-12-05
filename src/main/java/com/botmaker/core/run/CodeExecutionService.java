@@ -9,6 +9,9 @@ import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.runtime.JavacRelease;
 import com.botmaker.core.runtime.RunFolders;
 import com.botmaker.java.edit.BotsWriter;
+import com.botmaker.java.edit.guard.CompileGuard;
+import com.botmaker.java.parse.BotParser;
+import com.botmaker.core.project.SourceWriter;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.vcs.Checkpoints;
@@ -556,7 +559,7 @@ public class CodeExecutionService {
         // every one of them is the user's, and what they typed is what gets written.
         snapshot.writeSources();
         // A parameter's declaration is the bot's own committed Java now (2026-12-04): nothing is fitted or reset.
-        fitBots();
+        fitBots(Optional.empty());
 
         Files.createDirectories(compiledOutputPath);
         StringBuilder output = new StringBuilder();
@@ -567,31 +570,94 @@ public class CodeExecutionService {
     }
 
     /**
-     * Writes the generated {@code Bots.java} the pom's links call for: run on open. Never throws.
+     * Writes the generated {@code Bots.java} the pom's links call for: run on open and after a link changes. Never
+     * throws; answers why it was not written, or empty.
      */
-    public void fitParams() {
-        fitBots();
+    public Optional<String> fitParams() {
+        return fitBots(Optional.empty());
+    }
+
+    /**
+     * As {@link #fitParams()}, judged against {@code before} (the {@code Bots.java} the links made before a change,
+     * {@link #botsSource()}) rather than the file on disk: a link's change is refused only for what it breaks, never
+     * for an earlier link that already did.
+     */
+    public Optional<String> fitParams(Optional<String> before) {
+        return fitBots(before);
+    }
+
+    /** The {@code Bots.java} the pom's links make now; empty when it cannot be made. Never throws. */
+    public Optional<String> botsSource() {
+        try {
+            return Optional.of(BotsWriter.source(state.level(), config.mainPackage(), links()));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    private List<BotsWriter.Pinned> links() {
+        return CalledInputs.linked(state.level(), config.projectPath(),
+                StudioProjectSettings.devModeIn(config.projectPath()), PluginHost.grammar());
     }
 
     /**
      * Writes {@code <base>.calls.Bots} from the pom's bot links when it differs (spec 2026-11-29 §5.3): one constant
-     * per linked bot. A bot that links none and has no such file gets none. Never throws.
+     * per linked bot. A bot that links none and has no such file gets none. Through {@link SourceWriter}, compiled
+     * against the bot when its classpath is resolved (plan {@code 2026-12-04-params-variants.md} phase 9): a linked
+     * bot whose declarations would break it leaves the file as it was, and the refusal is said and answered. Never
+     * throws.
      */
-    private void fitBots() {
+    private Optional<String> fitBots(Optional<String> baseline) {
         Path file = config.mainPackageDir().resolve(BotsWriter.PACKAGE).resolve(BotsWriter.CLASS + ".java");
+        String source;
         try {
-            List<BotsWriter.Pinned> links = CalledInputs.linked(state.level(), config.projectPath(),
-                    StudioProjectSettings.devModeIn(config.projectPath()), PluginHost.grammar());
-            if (links.isEmpty() && !Files.exists(file)) return;
-            String source = BotsWriter.source(state.level(), config.mainPackage(), links);
-            if (Files.isRegularFile(file) && Files.readString(file).equals(source)) return;
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, source);
+            List<BotsWriter.Pinned> links = links();
+            if (links.isEmpty() && !Files.exists(file)) return Optional.empty();
+            source = BotsWriter.source(state.level(), config.mainPackage(), links);
+            if (Files.isRegularFile(file) && Files.readString(file).equals(source)) return Optional.empty();
         } catch (IOException | RuntimeException e) {
+            // As before the compile check: a link whose declarations cannot be read is said, never refused.
             warn("WARN the names of the bots this bot calls could not be written: " + e.getMessage());
-            return;
+            return Optional.empty();
+        }
+        boolean resolved = !state.getResolvedClasspath().isEmpty();
+        // No safety snapshot (null config): the file is generated, and a version of the user's tree is not its to take.
+        SourceWriter.Result result = new SourceWriter(null, after -> introducedErrors(after, baseline))
+                .write("Bots this bot calls", List.of(new SourceWriter.Change(file, source)),
+                        resolved ? SourceWriter.Check.COMPILE : SourceWriter.Check.PARSE);
+        if (!result.written()) {
+            String why = "calls/Bots.java was not written: " + String.join("; ", result.failed());
+            warn("WARN " + why);
+            return Optional.of(why);
         }
         sourcesWritten.run();
+        return Optional.empty();
+    }
+
+    /**
+     * {@link SourceWriter.Compile} by the bot's parser: the first error a file gains over {@code baseline}, or over
+     * what the disk holds when there is none.
+     */
+    private Optional<String> introducedErrors(Map<Path, String> after, Optional<String> baseline) {
+        for (Map.Entry<Path, String> entry : after.entrySet()) {
+            Path file = entry.getKey();
+            CompileGuard guard = new CompileGuard(BotParser.of(state), file);
+            String before = baseline.orElse(null);
+            if (before == null) {
+                try {
+                    before = Files.isRegularFile(file) ? Files.readString(file) : null;
+                } catch (IOException e) {
+                    before = null;
+                }
+            }
+            List<CompileGuard.Problem> problems = before == null ? guard.errorsOf(entry.getValue())
+                    : guard.introduced(before, entry.getValue());
+            if (!problems.isEmpty()) {
+                return Optional.of(file.getFileName() + ": "
+                        + CompileGuard.describe(problems, entry.getValue()).getFirst());
+            }
+        }
+        return Optional.empty();
     }
 
     private void warn(String line) {

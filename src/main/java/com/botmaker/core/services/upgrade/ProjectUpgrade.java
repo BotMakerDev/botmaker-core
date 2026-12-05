@@ -3,13 +3,16 @@
 
 package com.botmaker.core.services.upgrade;
 
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.services.upgrade.PluginUpgradeService.Report;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -34,6 +37,9 @@ import java.util.concurrent.CompletableFuture;
  *   <li><b>The values, per row, after the code</b> ({@link PluginUpgradeService#repairValues}): a managed value a
  *       rule rewrote compiles again, so only what no rule covers is reset — the last resort.</li>
  *   <li><b>One pom write, for every row at once.</b> See {@code MavenService.setDependencyVersions}.</li>
+ *   <li><b>The bot compiled on its new versions</b> (2026-12-05, plan {@code 2026-12-04-params-variants.md} phase 9,
+ *       the user's call: check, warn, keep): a refusal is one more line of {@link Result#leftForYou()}, pointing to
+ *       the Versions window's restore. Nothing is rolled back; <i>Migrate first</i> compiles nothing.</li>
  * </ol>
  *
  * <p><b>What it deliberately does not promise:</b> a failure <em>after</em> the snapshot leaves the project
@@ -76,6 +82,13 @@ public final class ProjectUpgrade {
             leftForYou = List.copyOf(leftForYou);
             repaired = List.copyOf(repaired);
             deleted = List.copyOf(deleted);
+        }
+
+        /** This result with {@code line} added to what is left for the user. */
+        Result leaving(String line) {
+            List<String> left = new ArrayList<>(leftForYou);
+            left.add(line);
+            return new Result(moved, filesRewritten, usesRewritten, left, repaired, deleted);
         }
 
         public Result(List<Moved> moved, int filesRewritten, int usesRewritten) {
@@ -130,8 +143,33 @@ public final class ProjectUpgrade {
         CompletableFuture<Void> write(Map<String, String> versionsByCoordinate);
     }
 
-    /** Runs the whole pass off the calling thread; see the class javadoc for what a failure after the snapshot means. */
-    public static CompletableFuture<Result> run(List<Row> rows, PomWriter writer) {
+    /** Whether the bot in a folder compiles as its pom now stands: why not, or empty. Blocking. */
+    @FunctionalInterface
+    public interface Compiles {
+
+        /** The real check: the bot built as a run's base is ({@link Variants#base}). */
+        Compiles BASE = project -> {
+            try {
+                Variants.base(project, Variants.Libraries.MAVEN);
+                return Optional.empty();
+            } catch (Variants.NotCompiled e) {
+                return Optional.of(e.firstError());
+            } catch (IOException | RuntimeException e) {
+                return Optional.of(e.getMessage());
+            }
+        };
+
+        /** No check: a test whose pom writer moves nothing. */
+        Compiles NONE = project -> Optional.empty();
+
+        Optional<String> refusal(Path project);
+    }
+
+    /**
+     * Runs the whole pass off the calling thread; see the class javadoc for what a failure after the snapshot means.
+     * {@code compiles} is asked after the pom write.
+     */
+    public static CompletableFuture<Result> run(List<Row> rows, PomWriter writer, Compiles compiles) {
         List<Row> moving = rows.stream()
                 .filter(r -> !r.targetVersion().isBlank()
                         && !r.targetVersion().equals(r.upgrades().currentVersion()))
@@ -179,7 +217,13 @@ public final class ProjectUpgrade {
                     }
                     return new Pass(versions, new Result(moved, files, code.uses(), left, repaired, deleted));
                 })
-                .thenCompose(pass -> writer.write(pass.versions()).thenApply(v -> pass.result()));
+                .thenCompose(pass -> writer.write(pass.versions()).thenApply(v -> pass.result()))
+                // On a thread of its own: the pom writer completes on Studio's one rebind thread, which a resolve and
+                // a javac would hold.
+                .thenApplyAsync(result -> compiles.refusal(moving.getFirst().upgrades().projectPath())
+                        .map(why -> result.leaving("The bot does not compile on the new versions: " + why
+                                + " The state before the upgrade is one restore away in the Versions window."))
+                        .orElse(result), task -> Thread.ofVirtual().name("upgrade-compile").start(task));
     }
 
     /**

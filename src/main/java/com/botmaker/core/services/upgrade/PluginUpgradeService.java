@@ -214,6 +214,11 @@ public final class PluginUpgradeService {
                 config.projectPath(), artifact.groupId(), artifact.artifactId()).orElse("");
     }
 
+    /** The bot's folder. */
+    public Path projectPath() {
+        return config.projectPath();
+    }
+
     /** {@code groupId:artifactId} — what this service is pointed at, and the key its pom write is made by. */
     public String coordinate() {
         return artifact.groupId() + ":" + artifact.artifactId();

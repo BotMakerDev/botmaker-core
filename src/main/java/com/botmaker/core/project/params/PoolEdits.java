@@ -14,13 +14,11 @@ import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.bot.pools.Pool;
 import com.botmaker.bot.pools.Pools;
 import org.eclipse.jdt.core.dom.AST;
-import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ExpressionMethodReference;
 import org.eclipse.jdt.core.dom.IExtendedModifier;
-import org.eclipse.jdt.core.dom.Javadoc;
 import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
@@ -188,7 +186,7 @@ public final class PoolEdits {
             MethodInvocation root = root(chain.get());
             root.typeArguments().clear();
             root.arguments().clear();
-            for (Expression element : kept) root.arguments().add(ASTNode.copySubtree(ast, element));
+            for (Expression element : kept) root.arguments().add(JavaLevel.copy(ast, element));
         }
         Optional<org.eclipse.jdt.core.dom.Type> parameter = ValueTypes.node(ast, boxed(shape.parameter()), imports);
         if (chain.isEmpty() || parameter.isEmpty()) return source;
@@ -206,7 +204,7 @@ public final class PoolEdits {
         method.setBody(body);
         // What the author wrote about the pool stays with it.
         if (was != null && was.getJavadoc() != null) {
-            method.setJavadoc((Javadoc) ASTNode.copySubtree(ast, was.getJavadoc()));
+            method.setJavadoc(JavaLevel.copy(ast, was.getJavadoc()));
         }
         ASTRewrite rewrite = ASTRewrite.create(ast);
         if (was != null) {

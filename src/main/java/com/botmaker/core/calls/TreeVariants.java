@@ -102,10 +102,13 @@ public final class TreeVariants {
                 .orElseThrow(() -> new IOException(bot + " is not a bot this one links"));
         Ready built = ready(node);
         List<VariantSource.Layer> layers = layers(built.values());
-        if (!sets.isEmpty()) layers.add(built.values().sets(bot.artifactId(), sets));
         // Started again at each call, so a fact an earlier call kept is read; an unchanged variant is not recompiled.
+        // The sets go last, over the facts too.
         try {
-            return new Called(built.dir(), RunVariants.start(built.base(), built.values(), layers));
+            return new Called(built.dir(), sets.isEmpty()
+                    ? RunVariants.start(built.base(), built.values(), layers)
+                    : RunVariants.called(built.base(), built.values(), layers,
+                            built.values().sets(bot.artifactId(), sets)));
         } catch (IOException e) {
             throw new IOException(bot.artifactId() + " was not called: " + e.getMessage(), e);
         }
