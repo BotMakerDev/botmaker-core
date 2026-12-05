@@ -194,6 +194,11 @@ public final class BotValues {
         return configRoot.resolve("bots").resolve(bot.groupId()).resolve(bot.artifactId());
     }
 
+    /** Whose values these are: the project's bot, or a bot it calls. */
+    public Coordinate bot() {
+        return bot;
+    }
+
     /** Where these values' files are: the project's folder, or a called bot's folder in it. */
     public Path folder() {
         return root;
@@ -210,6 +215,19 @@ public final class BotValues {
     public Optional<String> body(ParamKey key) {
         synchronized (lock) {
             return load().live().stream().filter(entry -> entry.key().equals(key)).findFirst().map(Entry::java);
+        }
+    }
+
+    /**
+     * The value the user gave {@code key} with the classes its file imports by single name, so it is written into
+     * another bot's file as it compiled here (a shared edit's seed); empty when it follows the author's default.
+     */
+    public Optional<JavaValue> value(ParamKey key) {
+        synchronized (lock) {
+            return load().live().stream().filter(entry -> entry.key().equals(key)).findFirst()
+                    .flatMap(entry -> Optional.ofNullable(entry.value()).map(value -> JavaValue.built(value,
+                            entry.imports().stream().filter(each -> !each.isStatic() && !each.isOnDemand())
+                                    .map(each -> each.getName().getFullyQualifiedName()).toList())));
         }
     }
 
@@ -273,6 +291,38 @@ public final class BotValues {
             model.live().add(Entry.of(parameter, value.node()).importing(value.imports()));
             model.owners().put(parameter.marker(), parameter.key().owner());
         });
+    }
+
+    /** One parameter a shared edit writes: whose values, and its declaration in that bot. */
+    public record Target(BotValues values, ParamDeclaration declared) {
+
+        public Target {
+            Objects.requireNonNull(values, "values");
+            Objects.requireNonNull(declared, "declared");
+        }
+    }
+
+    /**
+     * Gives each of {@code targets} the value {@code value}, one commit labelled {@code label} and one undo for all
+     * (spec § Shared plugin parameters: one edit for n bots). Every target is kept in one project, a top bot's and its
+     * calls'. Empty when written, else the first refusal; what was written before it stays in the one commit.
+     *
+     * @throws IllegalArgumentException when the targets are kept in two projects
+     */
+    public static Optional<String> writeAll(List<Target> targets, JavaValue value, String label) {
+        if (targets.isEmpty()) return Optional.empty();
+        HostFolderHistory history = targets.getFirst().values().history;
+        for (Target target : targets) {
+            if (target.values().history != history) {
+                throw new IllegalArgumentException("A shared edit writes one project's values: "
+                        + target.values().project.folder() + " is another");
+            }
+        }
+        List<String> refused = new ArrayList<>();
+        history.batch(label, () -> {
+            for (Target target : targets) target.values().write(target.declared(), value, label).ifPresent(refused::add);
+        });
+        return refused.stream().findFirst();
     }
 
     /** Lets {@code key} follow the author's default again, one commit; empty when done or it had no edit. */

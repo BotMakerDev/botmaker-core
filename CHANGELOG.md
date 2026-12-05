@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Shared plugin parameters (2026-12-05, plan `2026-12-04-params-variants.md` phase 6): `project.params.SharedGroups`
+  groups the plugin parameters of a top bot and the bots it calls by key and `TypeShape`, each bot read with its own
+  plugins (its base build loaded, its plugins' markers found by their jars' poms); a bot's own parameter is never
+  shared. `Group.set` writes every member in the top's private project in one commit, one undo
+  (`BotValues.writeAll`); `mixed()` says their values differ. A new link (`Request.LinkBot`) is seeded with each
+  group's edit its other members agree on (`SharedGroups.seedLink`). The Parameters window shows them in phase 7.
+
 - Facts shared across bots (2026-12-05, plan `2026-12-04-params-variants.md` phase 5h): a library-bot is a bot whose
   pom says `<botmaker.library>true</botmaker.library>`, linked as a called bot is (`<type>bmk</type>`).
   `calls.LinkedLibraries` finds each one the bot links (its folder in dev mode, else its `.bmk` unpacked below the

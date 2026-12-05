@@ -6,6 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.calls.CallLinks;
+import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.assist.AssistTurn;
 import com.botmaker.core.assist.LiveBot;
@@ -53,7 +54,9 @@ import com.botmaker.core.project.vcs.ProjectVcs;
 import com.botmaker.core.run.CodeExecutionService;
 import com.botmaker.core.run.DebuggingService;
 import com.botmaker.core.project.params.BotMarks;
+import com.botmaker.core.project.params.SharedGroups;
 import com.botmaker.core.run.RunCheck;
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.run.values.BotValuesFit;
 import com.botmaker.core.pilot.RunViews;
 import com.botmaker.core.pilot.SideViews;
@@ -687,8 +690,20 @@ public final class OpenProject implements AutoCloseable {
             case Request.Show show -> show(show.file());
             case Request.Reload reload -> reload();
             case Request.DevReload asked -> devReload(asked);
-            case Request.LinkBot asked -> linked(() -> CallLinks.link(directory(), CalledBot.from(asked.bot()),
-                    asked.version(), devMode()));
+            case Request.LinkBot asked -> {
+                CalledBot bot = CalledBot.from(asked.bot());
+                boolean known = CalledBots.links(directory()).stream().anyMatch(link -> link.bot().equals(bot));
+                EditResult linked = linked(() -> CallLinks.link(directory(), bot, asked.version(), devMode()));
+                // A bot newly linked starts on the tree's shared plugin values (plan params-variants phase 6), never
+                // one re-linked or moved to another version. It builds the tree: off this project's thread.
+                if (linked instanceof EditResult.Accepted && !known) {
+                    Path top = directory();
+                    boolean dev = devMode();
+                    Thread.ofVirtual().name("seed-" + bot.artifactId()).start(() -> SharedGroups.seedLink(top, bot,
+                            dev, Variants.Libraries.MAVEN).ifPresent(why -> System.err.println("[BotMaker] " + why)));
+                }
+                yield linked;
+            }
             case Request.UnlinkBot asked -> linked(() -> CallLinks.unlink(directory(), CalledBot.from(asked.bot()))
                     ? new CallLinks.Outcome.Linked(true)
                     : new CallLinks.Outcome.Refused(asked.bot() + " is not a bot this one calls."));
