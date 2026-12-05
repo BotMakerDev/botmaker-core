@@ -47,6 +47,14 @@ public interface LiveBot {
     }
 
     /**
+     * Gives each parameter of the bot that carries no id a constant of the bot's own marker, written first when the
+     * bot has none; answers each one marked, {@code Group#method}. No value is read or answered.
+     */
+    default List<String> markParams() {
+        return List.of();
+    }
+
+    /**
      * The one of {@code files} that {@code given} names: its path below {@code root} ({@code com/bot/Collect.java}),
      * its file name ({@code Collect.java}) or its class's simple name ({@code Collect}).
      *

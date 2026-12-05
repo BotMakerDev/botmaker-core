@@ -146,7 +146,15 @@ final class FileTools {
                                 + "in the file follow. Refused when another file would stop compiling: rename "
                                 + "renames a method used elsewhere.",
                         Signature.class, (tools, call) -> tools.editSignature(call.method(), given(call.name()),
-                                call.returns(), call.params())));
+                                call.returns(), call.params())),
+                McpTools.said("mark_params",
+                        "Give each parameter of the bot that has no id one of the bot's own, as a bot made before "
+                                + "ids needs to run or be called; reads and says no value.", () -> {
+                    if (bot.files().isEmpty()) return McpTools.NO_PROJECT;
+                    List<String> marked = bot.markParams();
+                    return marked.isEmpty() ? "Every parameter already has an id."
+                            : "Marked " + marked.size() + ": " + String.join(", ", marked) + ".";
+                }));
     }
 
     /**

@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- `mark_params` (2026-12-05, plan `2026-12-04-params-variants.md` phase 10, the user's call): an MCP tool that gives
+  each parameter of the bot with no id a constant of the bot's own marker (`BotMarks.markAll`), the marker written
+  first when the bot has none. A bot made before ids had no way to run or be called: phase 8 removed the open-time
+  pass. It reads and answers no value; nothing runs it on open.
 - Java that compiles, enforced (2026-12-05, plan `2026-12-04-params-variants.md` phase 9): `calls/Bots.java` is written
   through `SourceWriter` with `Check.COMPILE` (a `CompileGuard` over the bot: an error the file gains refuses it, the
   old file stays, a WARN says why; `PARSE` until the classpath is resolved). A link, unlink or update whose

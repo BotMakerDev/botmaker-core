@@ -91,6 +91,39 @@ class BotMarksTest {
                 }
                 """);
         assertEquals(ParamIds.Kind.UNMARKED, BotMarks.check(config, null, List.of()).getFirst().kind());
+
+        assertEquals(List.of("RunChoices#tries", "RunChoices#name"), BotMarks.markAll(config, null, List.of()));
+
+        String marked = Files.readString(group);
+        assertTrue(marked.contains("@RefbotParam(RefbotParam.Id.TRIES)"), marked);
+        assertTrue(marked.contains("return 5;"), "a body is kept: " + marked);
+        assertEquals(List.of(), BotMarks.check(config, null, List.of()));
+        assertEquals(List.of(), BotMarks.markAll(config, null, List.of()), "a marked bot is left alone");
+    }
+
+    /** Two groups of one simple name: the unmarked one is marked, whichever file sorts first. */
+    @Test
+    void theUnmarkedTwinIsMarked() throws IOException {
+        ProjectConfig config = project();
+        JavaParameters.add(config, null, "Game", "tries", TestValues.WHOLE_NUMBER,
+                JavaValue.parse("5").orElseThrow(), "", Param.Changes.OUTSIDE_RUN, TestValues.GRAMMAR).orElseThrow();
+        Path twin = config.parametersPackageDir().resolve("a").resolve("Game.java");
+        Files.createDirectories(twin.getParent());
+        Files.writeString(twin, """
+                package com.refbot.params.a;
+
+                import com.botmaker.bot.params.Param;
+
+                @Param
+                public class Game {
+                    public int tries() { return 7; }
+                }
+                """);
+
+        assertEquals(List.of("Game#tries"), BotMarks.markAll(config, null, List.of()));
+
+        assertTrue(Files.readString(twin).contains("RefbotParam.Id.TRIES_2"), Files.readString(twin));
+        assertEquals(List.of(), BotMarks.check(config, null, List.of()));
     }
 
     /** A rule's name is taken: a value stored under it follows the rule, so a new parameter gets another. */

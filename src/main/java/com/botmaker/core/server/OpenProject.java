@@ -1353,6 +1353,29 @@ public final class OpenProject implements AutoCloseable {
             };
         }
 
+        @Override
+        public List<String> markParams() {
+            return onOwner(() -> {
+                readDiskAgain();
+                List<String> marked = BotMarks.markAll(config, state, PluginHost.plugins());
+                if (!marked.isEmpty()) {
+                    // The buffers already hold the marks: the open file is drawn again, the params told by name.
+                    Path params = config.parametersPackageDir().toAbsolutePath().normalize();
+                    ProjectFile active = state.getActiveFile();
+                    if (active != null && active.getPath().toAbsolutePath().normalize().startsWith(params)) {
+                        openFileRead();
+                    }
+                    List<String> changed = paths().stream()
+                            .filter(p -> p.toAbsolutePath().normalize().startsWith(params))
+                            .filter(p -> active == null || !p.equals(active.getPath()))
+                            .map(OpenProject.this::named).toList();
+                    if (!changed.isEmpty()) tell(new CoreEvent.SourcesChanged(changed));
+                    tell(new CoreEvent.Status("An MCP client marked the bot's parameters."));
+                }
+                return marked;
+            });
+        }
+
         private List<Path> paths() {
             return state.getAllFiles().stream().map(ProjectFile::getPath).toList();
         }

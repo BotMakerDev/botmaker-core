@@ -133,6 +133,32 @@ public final class BotMarks {
     }
 
     /**
+     * Marks every parameter of {@code params/} that carries no mark ({@link ParamIds.Kind#UNMARKED}) with a constant
+     * of the bot's own marker, as {@link #mark} does one: what a bot made before ids needs to run or be called
+     * (2026-12-05, the user's call; asked through the MCP's {@code mark_params}, never on open). Answers each
+     * parameter marked, {@code Group#method}; one it could not mark is left out.
+     */
+    public static List<String> markAll(ProjectConfig config, ProjectState state, Collection<LoadedPlugin> plugins) {
+        List<String> marked = new ArrayList<>();
+        for (ParamIds.Refusal refusal : check(config, state, plugins)) {
+            if (refusal.kind() != ParamIds.Kind.UNMARKED) continue;
+            // Two groups may share a simple name in two files: the one whose method carries no mark is the refused one.
+            // A method carrying a mark no loaded plugin declares is refused too, and left: marking it would give it two.
+            for (Path file : files(config.parametersPackageDir())) {
+                Optional<String> source = source(state, file);
+                if (source.isEmpty()) continue;
+                MethodDeclaration method = methodOf(BotParser.syntax(source.get()), refusal.group(), refusal.method());
+                if (method == null || ParamIds.carriesMark(method)) continue;
+                if (mark(config, state, file, refusal.group(), refusal.method())) {
+                    marked.add(refusal.group() + "#" + refusal.method());
+                }
+                break;
+            }
+        }
+        return marked;
+    }
+
+    /**
      * The bot's parameters by id, what a private edit is refitted to ({@code BotValues.refit}).
      *
      * @param parameters each parameter carrying exactly one mark, in file order
