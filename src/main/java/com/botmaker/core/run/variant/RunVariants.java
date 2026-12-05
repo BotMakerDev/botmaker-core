@@ -16,7 +16,9 @@ import com.botmaker.core.run.claims.Dealer;
 import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.values.BotValues;
-import com.botmaker.core.run.values.FactKey;
+import com.botmaker.core.run.values.FactScope;
+import com.botmaker.core.run.values.FactStore;
+import com.botmaker.core.run.values.ScopeHash;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.java.grammar.JavaValue;
 import org.eclipse.jdt.core.dom.MethodInvocation;
@@ -27,7 +29,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,7 +39,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * What a run starts on (spec {@code 2026-12-04-params-variants-design.md} § Variant): the bot's base with the values on
@@ -138,11 +138,11 @@ public final class RunVariants {
      * What a run starts on, and where its facts go.
      *
      * @param variant what it runs
-     * @param facts   each facts group of the bot to the {@link FactKey} its facts are kept under for this run: what the
-     *                run's keeper files a fact it reads under
+     * @param facts   each facts group of the bot to the {@link FactScope} its facts are kept in for this run: what the
+     *                run's keeper files a fact it reads in
      * @param keys    the run's value of each key type ({@link #keys}): what fills its locks' key parts
      */
-    public record Start(Variants.Variant variant, Map<GroupName, FactKey> facts, RunKeys keys) {
+    public record Start(Variants.Variant variant, Map<GroupName, FactScope> facts, RunKeys keys) {
 
         public Start {
             facts = Map.copyOf(facts);
@@ -151,24 +151,65 @@ public final class RunVariants {
     }
 
     /**
-     * {@code base} with {@code values}, then each of {@code more} in order, then the facts kept for the run's key,
-     * compiled over it; {@code base} itself when no layer changes a group. Facts an earlier run left uncommitted (a
-     * core that stopped mid-run) are committed first.
+     * What files a run's facts: what the plugins said of the run ({@code PoolSources.Start}; its keys are filled here),
+     * whose scope says each group's scope, and whether the run holds its locks already, as a pooled run and a lone run
+     * do before they start. A run that holds none (a debug run, a try, a called run) owns no scope: what it reads is
+     * shared, the newest reading winning, and it never commits an owned scope's leftovers at its start.
+     */
+    public record Facts(PoolSources.Start run, boolean held) {
+
+        /** A run that starts on nothing a plugin said, holding nothing: a called run's, a tree's. */
+        public static final Facts NONE = new Facts(PoolSources.Start.NONE, false);
+
+        public Facts {
+            Objects.requireNonNull(run, "run");
+        }
+
+        /** A run that holds {@code run}'s locks: it owns the scopes they cover. */
+        public static Facts held(PoolSources.Start run) {
+            return new Facts(run, true);
+        }
+
+        /** A run of {@code run}'s scope that holds none of its locks. */
+        public static Facts unheld(PoolSources.Start run) {
+            return new Facts(run, false);
+        }
+    }
+
+    /** {@link #start(Variants.Base, Values, List, Facts)} of a run the plugins said nothing of: a called run's. */
+    public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more) throws IOException {
+        return start(base, values, more, Facts.NONE);
+    }
+
+    /**
+     * {@code base} with {@code values}, then each of {@code more} in order, then the facts kept in each group's scope
+     * ({@code facts}), compiled over it; {@code base} itself when no layer changes a group. Facts of a scope the run
+     * owns that an earlier run left uncommitted (a core that stopped mid-run) are committed first.
      *
      * @throws IOException naming the parameter and the layer when a value is not Java, or the group it changes does not
-     *                     compile
+     *                     compile; or when this PC's facts cannot be named
      */
-    public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more) throws IOException {
+    public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts)
+            throws IOException {
         List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
         layers.addAll(more);
-        Map<GroupName, FactKey> keys = factKeys(base, values.declared(), layers);
-        Optional<BotValues> stored = values(base.config());
-        if (stored.isPresent() && !keys.isEmpty()) {
-            if (!LIVE.containsKey(liveKey(base.config()))) {
-                stored.get().commitFacts("Facts of an earlier run")
+        RunKeys keys = keys(base, values, more);
+        Map<GroupName, FactGroups.Group> groups = FactGroups.of(base.classpath(), values.declared());
+        PoolSources.Start run = facts.run().filled(keys);
+        Map<GroupName, FactScope> scopes;
+        try {
+            scopes = groups.isEmpty() ? Map.of() : FactGroups.scopes(groups, run.scope(),
+                    facts.held() ? run.locks() : List.of(), ScopeHash.of(HostFolders.root()));
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+        if (!scopes.isEmpty()) {
+            for (FactScope scope : new LinkedHashSet<>(scopes.values())) {
+                if (!scope.owned()) continue;
+                FactStore.of(HostFolders.root(), scope.owner()).commit(scope.folder(), "Facts of an earlier run")
                         .ifPresent(why -> System.err.println("[BotMaker] " + why));
             }
-            layers.add(factsLayer(stored.get(), values.declared(), keys));
+            layers.add(factsLayer(values.declared(), scopes));
         }
         Map<GroupName, String> sources;
         try {
@@ -178,7 +219,7 @@ public final class RunVariants {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
-        return new Start(Variants.variant(base, sources), keys, keys(base, values, more));
+        return new Start(Variants.variant(base, sources), scopes, keys);
     }
 
     /** {@link #start}'s variant: a run whose facts are not kept. */
@@ -223,32 +264,6 @@ public final class RunVariants {
         return forRun(base, values, List.of());
     }
 
-    /**
-     * Each facts group's key for a run starting on {@code layers}: the starting Java of each parameter the group is
-     * keyed by, the last layer's winning, written one way; one at its declared default counts as none, so a value
-     * stored equal to the default keys the facts the default does.
-     */
-    private static Map<GroupName, FactKey> factKeys(Variants.Base base, BotMarks.Declared declared,
-                                                    List<VariantSource.Layer> layers) throws IOException {
-        Map<GroupName, FactKey> out = new LinkedHashMap<>();
-        FactGroups.of(base.classpath(), declared).forEach((group, keyedBy) -> {
-            Map<ParamKey, String> starting = new LinkedHashMap<>();
-            for (ParamKey key : keyedBy) {
-                String java = null;
-                for (VariantSource.Layer layer : layers) {
-                    java = layer.bodies().getOrDefault(key, java);
-                }
-                if (java == null) continue;
-                String written = written(java);
-                if (!written.equals(declared.of(key).map(RunVariants::defaultOf).orElse(null))) {
-                    starting.put(key, written);
-                }
-            }
-            out.put(group, FactKey.of(starting));
-        });
-        return out;
-    }
-
     /** {@code java} written one way, so the same value spelled twice keys the same facts; as it is when it cannot be. */
     private static String written(String java) {
         try {
@@ -269,15 +284,15 @@ public final class RunVariants {
         return null;
     }
 
-    /** The facts kept under each group's key, as a layer carrying their read times. */
-    private static VariantSource.Layer factsLayer(BotValues stored, BotMarks.Declared declared,
-                                                  Map<GroupName, FactKey> keys) {
+    /** The facts kept in each group's scope, as a layer carrying their read times. */
+    private static VariantSource.Layer factsLayer(BotMarks.Declared declared, Map<GroupName, FactScope> scopes) {
         Map<ParamKey, String> bodies = new LinkedHashMap<>();
         Map<ParamKey, Instant> kept = new LinkedHashMap<>();
-        for (FactKey key : new LinkedHashSet<>(keys.values())) {
-            stored.facts(key, declared).forEach((fact, value) -> {
-                boolean ofThisKey = declared.of(fact).map(each -> key.equals(keys.get(each.group()))).orElse(false);
-                if (!ofThisKey) return;
+        for (FactScope scope : new LinkedHashSet<>(scopes.values())) {
+            FactStore.of(HostFolders.root(), scope.owner()).facts(scope.folder(), declared).forEach((fact, value) -> {
+                boolean ofThisScope = declared.of(fact).map(each -> scope.equals(scopes.get(each.group())))
+                        .orElse(false);
+                if (!ofThisScope) return;
                 bodies.put(fact, value.java());
                 kept.put(fact, value.at());
             });
@@ -314,87 +329,72 @@ public final class RunVariants {
      * Keeps a run's change of the parameter {@code key} in the bot's values on this PC: {@code java} its new value,
      * empty its forget. The bot's folder is not touched.
      *
-     * <p>A fact (its group in {@code facts}, the run's {@link Start#facts}) is kept under the run's key with its read
-     * time {@code at}, uncommitted until {@link #commitFacts}; its forget makes it unknown again. Any other parameter
-     * is one commit labelled {@code label}, and its forget puts back the value the run started with ({@code started},
-     * the values on this PC then), not the author's default: that is the run's starting value.
+     * <p>A fact (its group in {@code facts}, the run's {@link Start#facts}) is kept in its scope's folder of its
+     * owner's {@link FactStore} with its read time {@code at}, uncommitted until the run's end; its forget makes it
+     * unknown again. Any other parameter is one commit labelled {@code label}, and its forget puts back the value the
+     * run started with ({@code started}, the values on this PC then), not the author's default: that is the run's
+     * starting value.
      *
      * @return empty when kept, else why not
      */
     public static Optional<String> keep(ProjectConfig config, BotMarks.Declared declared, Map<ParamKey, String> started,
-                                        Map<GroupName, FactKey> facts, ParamKey key, String java, Instant at,
+                                        Map<GroupName, FactScope> facts, ParamKey key, String java, Instant at,
                                         String label) {
-        Optional<BotValues> values = values(config);
-        if (values.isEmpty()) return Optional.of("the bot's pom names no coordinate, so it keeps no values on this PC");
         Optional<ParamDeclaration> parameter = declared.of(key);
         if (parameter.isEmpty()) return Optional.of("the bot declares no parameter " + key + " now");
-        FactKey factKey = facts.get(parameter.get().group());
-        if (factKey != null) {
-            return java.isEmpty() ? values.get().forgetFact(factKey, key)
-                    : values.get().keepFact(factKey, parameter.get(), java, at);
+        FactScope scope = facts.get(parameter.get().group());
+        if (scope != null) {
+            FactStore store = FactStore.of(HostFolders.root(), scope.owner());
+            return java.isEmpty() ? store.forget(scope, key, at) : store.keep(scope, parameter.get(), java, at);
         }
+        Optional<BotValues> values = values(config);
+        if (values.isEmpty()) return Optional.of("the bot's pom names no coordinate, so it keeps no values on this PC");
         if (!java.isEmpty()) return values.get().write(parameter.get(), java, label);
         String before = started.get(key);
         return before == null ? values.get().forget(key, label) : values.get().write(parameter.get(), before, label);
     }
 
-    /** Commits the facts the bot's runs kept since the last commit, one version labelled {@code label}. */
-    private static void commitFacts(ProjectConfig config, String label) {
-        values(config).flatMap(stored -> stored.commitFacts(label))
-                .ifPresent(why -> System.err.println("[BotMaker] The run's facts are not committed: " + why));
-    }
-
     /**
-     * How many runs of each bot (by its folder) kept a fact and have not ended: a run's end commits the facts only when
-     * it is the last, and a start commits what an earlier run left only when none is live, so no version holds half of
-     * a live run's facts.
-     */
-    private static final Map<Path, Integer> LIVE = new ConcurrentHashMap<>();
-
-    private static Path liveKey(ProjectConfig config) {
-        return config.projectPath().toAbsolutePath().normalize();
-    }
-
-    /**
-     * What one run keeps, from its start to its end: its changes through {@link #keep}, its facts under {@code facts}
-     * (the run's {@link Start#facts}), committed at its {@link #ended}.
+     * What one run keeps, from its start to its end: its changes through {@link #keep}, its facts in their scopes
+     * ({@code facts}, the run's {@link Start#facts}), each scope it wrote committed at its {@link #ended}.
      */
     public static final class Kept {
         private final ProjectConfig config;
-        private final Map<GroupName, FactKey> facts;
+        private final Map<GroupName, FactScope> facts;
         private final boolean factsOnly;
-        private final AtomicBoolean live = new AtomicBoolean();
+        private final Set<FactScope> written = ConcurrentHashMap.newKeySet();
 
-        private Kept(ProjectConfig config, Map<GroupName, FactKey> facts, boolean factsOnly) {
+        private Kept(ProjectConfig config, Map<GroupName, FactScope> facts, boolean factsOnly) {
             this.config = config;
             this.facts = Map.copyOf(facts);
             this.factsOnly = factsOnly;
         }
 
         /** A run that keeps every change: the open bot's runs. */
-        public static Kept all(ProjectConfig config, Map<GroupName, FactKey> facts) {
+        public static Kept all(ProjectConfig config, Map<GroupName, FactScope> facts) {
             return new Kept(config, facts, false);
         }
 
         /** A run that keeps only its facts, its other changes lasting the run: a called run. */
-        public static Kept factsOnly(ProjectConfig config, Map<GroupName, FactKey> facts) {
+        public static Kept factsOnly(ProjectConfig config, Map<GroupName, FactScope> facts) {
             return new Kept(config, facts, true);
         }
 
         /** {@link RunVariants#keep} of one change, refused when it is not a fact and this run keeps only facts. */
         public Optional<String> keep(BotMarks.Declared declared, Map<ParamKey, String> started, ParamKey key,
                                      String java, Instant at, String label) {
-            boolean fact = declared.of(key).map(each -> facts.containsKey(each.group())).orElse(false);
-            if (!fact && factsOnly) return Optional.of("this run keeps no change for the next runs");
-            if (fact && live.compareAndSet(false, true)) LIVE.merge(liveKey(config), 1, Integer::sum);
+            Optional<FactScope> scope = declared.of(key).map(each -> facts.get(each.group()));
+            if (scope.isEmpty() && factsOnly) return Optional.of("this run keeps no change for the next runs");
+            scope.ifPresent(written::add);
             return RunVariants.keep(config, declared, started, facts, key, java, at, label);
         }
 
-        /** The run ended: its facts are committed, as {@code label}, once no other run of the bot is keeping some. */
+        /** The run ended: each scope it wrote facts in is committed, that folder only, as {@code label}. */
         public void ended(String label) {
-            if (!live.getAndSet(false)) return;
-            if (LIVE.computeIfPresent(liveKey(config), (any, count) -> count <= 1 ? null : count - 1) == null) {
-                commitFacts(config, label);
+            for (FactScope scope : List.copyOf(written)) {
+                written.remove(scope);
+                FactStore.of(HostFolders.root(), scope.owner()).commit(scope.folder(), label)
+                        .ifPresent(why -> System.err.println("[BotMaker] The run's facts are not committed: " + why));
             }
         }
     }

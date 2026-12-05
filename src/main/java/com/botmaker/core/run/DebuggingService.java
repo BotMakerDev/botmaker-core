@@ -14,7 +14,7 @@ import com.botmaker.core.run.ConsoleBatcher;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.project.params.GroupName;
-import com.botmaker.core.run.values.FactKey;
+import com.botmaker.core.run.values.FactScope;
 import com.botmaker.core.project.vcs.Checkpoints;
 import com.botmaker.core.project.vcs.VersionOrigin;
 import com.botmaker.core.run.debug.DebugSnapshot;
@@ -397,7 +397,7 @@ public class DebuggingService {
     // --- process plumbing ------------------------------------------------------------------------------------
 
     /** Starts the loopback telemetry server (the Trace tab, plugins' listeners) and tells the debuggee. */
-    private void startTelemetry(ProcessBuilder pb, Map<GroupName, FactKey> facts) {
+    private void startTelemetry(ProcessBuilder pb, Map<GroupName, FactScope> facts) {
         stopTelemetry();
         // A debug run is a run: what it changes during it, and the facts it reads, are kept for the next ones.
         this.telemetryServer = RunTelemetry.start(events, telemetry, pb, Optional.empty(), CallHost.NONE,

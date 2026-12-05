@@ -24,10 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** A group only a run writes is locked whole on the canvas; a parameter group beside it stays the user's. */
+/** A group only a run writes (bot-api's {@code @Facts}) is locked whole on the canvas; a parameter group stays the user's. */
 class RunWrittenTest {
-
-    private static final ClassLoader PLUGINS = RunWrittenTest.class.getClassLoader();
 
     private static TypeDeclaration typeOf(String source) {
         ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
@@ -40,10 +38,10 @@ class RunWrittenTest {
     void factsGroupIsLocked() {
         TypeDeclaration type = typeOf("""
                 package com.mybot.params.bot;
+                import com.botmaker.bot.params.Facts;
                 import com.botmaker.bot.params.Param;
-                import com.botmaker.core.project.managed.TestFacts;
                 @Param
-                @TestFacts
+                @Facts
                 public class Progress {
                     public int gems() { return 0; }
                 }
@@ -51,61 +49,49 @@ class RunWrittenTest {
         MethodDeclaration gems = type.getMethods()[0];
         Block body = gems.getBody();
 
-        assertEquals(RunWritten.REASON, LockResolver.managedReason(gems, List.of(), PLUGINS));
-        assertEquals(RunWritten.REASON, LockResolver.managedReason((ASTNode) body.statements().getFirst(), List.of(), PLUGINS));
-        assertEquals(RunWritten.REASON, LockResolver.managedReason(type, List.of(), PLUGINS));
+        assertEquals(RunWritten.REASON, LockResolver.managedReason(gems, List.of()));
+        assertEquals(RunWritten.REASON, LockResolver.managedReason((ASTNode) body.statements().getFirst(), List.of()));
+        assertEquals(RunWritten.REASON, LockResolver.managedReason(type, List.of()));
     }
 
     @Test
     void anOnDemandImportOrAQualifiedNameFindsItToo() {
         TypeDeclaration star = typeOf("""
                 package com.mybot.params.bot;
-                import com.botmaker.core.project.managed.*;
-                @TestFacts
+                import com.botmaker.bot.params.*;
+                @Facts(scope = {})
                 public class Progress { public int gems() { return 0; } }
                 """);
         TypeDeclaration qualified = typeOf("""
                 package com.mybot.params.bot;
-                @com.botmaker.core.project.managed.TestFacts
+                @com.botmaker.bot.params.Facts
                 public class Progress { public int gems() { return 0; } }
                 """);
 
-        assertEquals(RunWritten.REASON, LockResolver.managedReason(star.getMethods()[0], List.of(), PLUGINS));
-        assertEquals(RunWritten.REASON, LockResolver.managedReason(qualified.getMethods()[0], List.of(), PLUGINS));
-    }
-
-    @Test
-    void aNestedAnnotationIsFoundThroughItsHoldersImport() {
-        TypeDeclaration type = typeOf("""
-                package com.mybot.params.bot;
-                import com.botmaker.core.project.managed.TestFacts;
-                @TestFacts.Inner
-                public class Progress { public int gems() { return 0; } }
-                """);
-
-        assertEquals(RunWritten.REASON, LockResolver.managedReason(type.getMethods()[0], List.of(), PLUGINS));
+        assertEquals(RunWritten.REASON, LockResolver.managedReason(star.getMethods()[0], List.of()));
+        assertEquals(RunWritten.REASON, LockResolver.managedReason(qualified.getMethods()[0], List.of()));
     }
 
     @Test
     void aSingleTypeImportShadowsTheOthers() {
-        // Java reads @TestFacts as the imported class, so the on-demand one never counts.
+        // Java reads @Facts as the imported class, so the on-demand one never counts.
         TypeDeclaration type = typeOf("""
                 package com.mybot.params.bot;
-                import com.botmaker.core.project.managed.*;
-                import com.mybot.own.TestFacts;
-                @TestFacts
+                import com.botmaker.bot.params.*;
+                import com.mybot.own.Facts;
+                @Facts
                 public class Progress { public int gems() { return 0; } }
                 """);
 
-        assertNull(LockResolver.managedReason(type.getMethods()[0], List.of(), PLUGINS));
+        assertNull(LockResolver.managedReason(type.getMethods()[0], List.of()));
     }
 
     @Test
     void aFileDeclaringAFactsGroupIsTheRuns(@TempDir Path dir) throws IOException {
         Path facts = Files.writeString(dir.resolve("Progress.java"), """
                 package com.mybot.params.bot;
-                import com.botmaker.core.project.managed.TestFacts;
-                @TestFacts
+                import com.botmaker.bot.params.Facts;
+                @Facts
                 public class Progress { public int gems() { return 0; } }
                 """);
         Path plain = Files.writeString(dir.resolve("Running.java"), """
@@ -113,13 +99,12 @@ class RunWrittenTest {
                 public class Running { public int rounds() { return 3; } }
                 """);
 
-        assertTrue(RunWritten.declaredIn(facts, PLUGINS));
-        assertFalse(RunWritten.declaredIn(plain, PLUGINS));
-        assertFalse(RunWritten.declaredIn(facts, null));
+        assertTrue(RunWritten.declaredIn(facts));
+        assertFalse(RunWritten.declaredIn(plain));
 
         Files.writeString(facts, "package com.mybot.params.bot;\npublic class Progress {}\n");
         Files.setLastModifiedTime(facts, FileTime.fromMillis(Files.getLastModifiedTime(facts).toMillis() + 2000));
-        assertFalse(RunWritten.declaredIn(facts, PLUGINS));
+        assertFalse(RunWritten.declaredIn(facts));
     }
 
     @Test
@@ -133,18 +118,18 @@ class RunWrittenTest {
                 }
                 """);
 
-        assertNull(LockResolver.managedReason(type.getMethods()[0], List.of(), PLUGINS));
+        assertNull(LockResolver.managedReason(type.getMethods()[0], List.of()));
     }
 
     @Test
     void anAnnotationOfTheSameNameElsewhereIsNotTheMark() {
-        // A class of the bot's own named TestFacts, in its package: no import says it is the plugin's.
+        // A class of the bot's own named Facts, in its package: no import says it is bot-api's.
         TypeDeclaration type = typeOf("""
                 package com.mybot.params.bot;
-                @TestFacts
+                @Facts
                 public class Progress { public int gems() { return 0; } }
                 """);
 
-        assertNull(LockResolver.managedReason(type.getMethods()[0], List.of(), PLUGINS));
+        assertNull(LockResolver.managedReason(type.getMethods()[0], List.of()));
     }
 }

@@ -26,7 +26,7 @@ import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.run.values.BotValues;
-import com.botmaker.core.run.values.FactKey;
+import com.botmaker.core.run.values.FactScope;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.VariantSource;
@@ -256,11 +256,31 @@ public class CodeExecutionService {
                 RunVariants.Start start;
                 CallHost calls;
                 try {
-                    start = start(snapshot);
-                    // Every bot it may call is built before it starts: a value that does not compile refuses it.
-                    calls = trial == null ? CallRunner.of(config.projectPath(), List.of()).prepare() : CallHost.NONE;
+                    if (trial == null) {
+                        // Live in the registry like a pooled run, holding what its plugins say it starts as (its
+                        // world's session) before it starts: what it plays on it claims against them, and the fact
+                        // scopes those locks cover are its own.
+                        Variants.Base base = base(snapshot);
+                        RunVariants.Values values = values();
+                        PoolSources.Start alone = aloneStart().filled(RunVariants.keys(base, values, List.of()));
+                        held = HeldRun.open(RunRegistry.ofThisPc(), bot(), "", alone);
+                        // A registry that could not be written holds nothing: then it owns no scope either.
+                        start = RunVariants.start(base, values, List.of(), held.isPresent()
+                                ? RunVariants.Facts.held(alone) : RunVariants.Facts.unheld(alone));
+                        // Every bot it may call is built before it starts: a value that does not compile refuses it.
+                        calls = CallRunner.of(config.projectPath(), List.of()).prepare();
+                    } else {
+                        start = start(snapshot);
+                        calls = CallHost.NONE;
+                    }
                 } catch (IOException e) {
                     status((trial == null ? "Run" : "Try") + " refused: " + e.getMessage());
+                    return;
+                } catch (HeldRun.Busy busy) {
+                    status("Run refused: " + busy.getMessage() + ".");
+                    return;
+                } catch (PooledRuns.Refused | Dealer.Failed unread) {
+                    status("Run refused: " + unread.getMessage());
                     return;
                 }
                 Variants.Variant variant = start.variant();
@@ -315,17 +335,6 @@ public class CodeExecutionService {
 
                 // Run the compiled main class directly:
                 // java [bot options] [session hand-off] -cp <classes:deps> <mainClass> [args]
-                // Live in the registry like a pooled run, holding only what its plugins say it starts as (its world's
-                // session): what it plays on it claims, against them.
-                try {
-                    held = HeldRun.open(RunRegistry.ofThisPc(), bot(), "", aloneStart().filled(start.keys()));
-                } catch (HeldRun.Busy busy) {
-                    status("Run refused: " + busy.getMessage() + ".");
-                    return;
-                } catch (PooledRuns.Refused | Dealer.Failed unread) {
-                    status("Run refused: " + unread.getMessage());
-                    return;
-                }
                 List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
                 command.addAll(BotJvm.options(state.getSettings()));
                 command.addAll(BotJvm.keepingRunAgent(config, state.getSettings(), held));
@@ -368,7 +377,6 @@ public class CodeExecutionService {
                 status("Error: " + e.getMessage());
             } finally {
                 trying = false;
-                held.ifPresent(HeldRun::close);
                 // This run's folder, read while no next run can have made its own.
                 String endedRun = ran ? RunFolders.latest(config.projectPath()).map(Path::toString).orElse("") : "";
                 // What the run wrote to its parameters is on disk: read back, so the next edit lands on it.
@@ -377,7 +385,9 @@ public class CodeExecutionService {
                 isRunning.set(false);
                 currentRunningProcess = null;
                 closeConsole();
+                // Its facts are committed (the keeper's end) before its locks go: no next run of its scope writes first.
                 stopTelemetry();
+                held.ifPresent(HeldRun::close);
                 // Tell UI the program has finished so the Stop button disables.
                 phase(CoreEvent.RunState.Phase.ENDED);
                 if (ran) events.accept(new CoreEvent.RunLogged(endedRun));
@@ -444,12 +454,20 @@ public class CodeExecutionService {
     }
 
     /**
-     * What a run of the compiled project starts on: its compile with the values on this PC and its facts over it.
+     * What a run of the compiled project that holds no lock starts on (a debug run, a try): its compile with the values
+     * on this PC and its facts over it, filed by what its plugins say it starts as, owning none.
      *
      * @throws IOException naming the parameter when a value does not compile
      */
     public RunVariants.Start start(ProjectState.Snapshot snapshot) throws IOException {
-        return RunVariants.start(base(snapshot), values(), List.of());
+        PoolSources.Start run;
+        try {
+            // What the plugins say of the run (its world, its session): what files its facts.
+            run = aloneStart();
+        } catch (PooledRuns.Refused | Dealer.Failed e) {
+            throw new IOException(e.getMessage(), e);
+        }
+        return RunVariants.start(base(snapshot), values(), List.of(), RunVariants.Facts.unheld(run));
     }
 
     /** The project's compile as the base its runs' variants go over. */
@@ -813,7 +831,9 @@ public class CodeExecutionService {
                 (runId, row) -> {
                     // Each run's row is its own variant: two runs dealt one row share it.
                     VariantSource.Layer dealt = RunVariants.row(row, read, values.declared());
-                    RunVariants.Start start = RunVariants.start(base, values, List.of(dealt));
+                    RunVariants.Start start = RunVariants.start(base, values, List.of(dealt),
+                            // Its row's locks are held already (PooledRuns holds them before it launches).
+                            RunVariants.Facts.held(read.start(row.picks())));
                     Variants.Variant variant = start.variant();
                     // The row is the whole tree's: each bot it calls gets the plugin parameters it shares.
                     CallRunner calls = CallRunner.of(config.projectPath(), List.of(dealt)).prepare();
@@ -923,7 +943,7 @@ public class CodeExecutionService {
      * Starts the loopback telemetry server (the Trace tab, and plugins' {@code Runs} listeners) and passes its
      * port and a random token to the bot. Best-effort: if it fails to bind, the bot still runs, untraced.
      */
-    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<GroupName, FactKey> facts,
+    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<GroupName, FactScope> facts,
                                 CallHost calls) {
         stopTelemetry();
         this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, calls,
@@ -936,7 +956,7 @@ public class CodeExecutionService {
      * {@link RunVariants.Start#facts}). The parameters are read at each change, so one the user marks meanwhile is
      * found.
      */
-    RunTelemetry.Keeper keeper(String runId, Map<GroupName, FactKey> facts) {
+    RunTelemetry.Keeper keeper(String runId, Map<GroupName, FactScope> facts) {
         Map<ParamKey, String> started = RunVariants.values(config).map(BotValues::bodies).orElse(Map.of());
         String label = runId.isEmpty() ? "Changed during a run" : "Changed during run " + runId;
         RunVariants.Kept kept = RunVariants.Kept.all(config, facts);

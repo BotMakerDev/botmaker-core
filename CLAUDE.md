@@ -200,7 +200,7 @@ per user.
 
 - A call's values are Java (2026-12-03), keyed by `ParamKey` (2026-12-04, phase 5b): `CallAsk.Value` carries the
   key's parts and `java`, read through `key()`. Write no per-type code in the call path. Core code is as typed as the
-  contract: a group is a `GroupName`, a bot a `Coordinate`, a fact folder a `FactKey`; text only at a true edge (a
+  contract: a group is a `GroupName`, a bot a `Coordinate`, a fact folder a `FactScope`; text only at a true edge (a
   file name, javac's input, a run channel's JSON fields read through one accessor, a refusal's words). A build javac
   refuses is `Variants.NotCompiled`: branch on the type, never on `getMessage()`. `RunWriterJar` puts the host's writer jar last on a run whose classpath brings no `ValueSpeller`.
 - The agent answers no parameter (2026-12-04, plan `2026-12-04-params-variants.md`): the `class#method` value path
@@ -218,13 +218,22 @@ per user.
   open runs on `run.variant.Variants` (a base per source hash, a variant of changed groups over it, below
   `target/botmaker-variants/`), never `target/classes`; the open bot's base is its own compile (`Variants.over`). A
   run's change of a `DURING_RUN` parameter comes back as a `RunKept.KIND` ask, kept by the run's `RunTelemetry.Keeper`.
-  A fact (a group whose annotation is `@Param.WrittenByRun`) is kept too, in `BotValues`' `facts/<key>/` with its read
-  time (`@Param.Kept`), the key a `FactKey` hash of the starting values of the parameters its `@Param.KeyedBy` names
-  (`run.variant.FactGroups` reads both marks off the base's classes by name); written at once, committed at the run's
-  end or the next start (`RunVariants.Start.facts`, `RunVariants.Kept`). A run's end is its channel's close, always
-  through `RunTelemetry.close`: the keeper's `ended` runs after the changes already heard, and commits only when no
-  other run of the bot is keeping facts; a start commits leftovers only then too. A called run keeps its facts only
-  (`Kept.factsOnly`); a side or Home run opens no channel and keeps none.
+  A fact is kept too (2026-12-05, phase 5e): a group carrying bot-api's `params.Facts`, the bot's whatever its plugins
+  (the user's call), whose `scope` names the key types it is filed by (`run.variant.FactGroups` reads it off the base's
+  classes by binary name, the bot's copy not being the core's class; a scope that does not read drops the group). Its
+  scope is the run's start scope (`PoolSources.Start`, filled with the run's keys): every axis part, and the key parts
+  the group names; owned when it holds every part of a lock of capacity one the run already holds
+  (`RunVariants.Facts.held`: a pooled run, and a lone run, which opens its `HeldRun` before its start), else shared; a
+  debug run or a try holds none (`Facts.unheld`), so it owns nothing and never commits an owned scope's leftovers. A lone run closes its `HeldRun` after
+  `stopTelemetry` (its facts committed first). It is kept in
+  `run.values.FactStore`, one git project per declaration owner under `<config>/facts/<groupId>/<artifactId>/`, a
+  folder per scope named by `ScopeHash` (an HMAC keyed by this PC's `scope-hash.key`, so no value is in a path), each
+  fact with its read time (`@Param.Kept`). Owned: written at once and committed at the run's end, that folder only
+  (`ProjectVcs.checkpointOnly`), a leftover at the next start of that scope. Shared: the newest reading wins, committed
+  a minute after its first write and at a run's end. A run's end is its channel's close, always through
+  `RunTelemetry.close`: the keeper's `ended` runs after the changes already heard. A called run keeps its facts only
+  (`Kept.factsOnly`) and, like a tree's, starts on no plugin's start (`PoolSources.Start.NONE`); a side or Home run
+  opens no channel and keeps none.
 
 ## Rules
 

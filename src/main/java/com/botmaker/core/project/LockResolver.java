@@ -38,7 +38,7 @@ import java.util.List;
  * denied  &lt;- anything in the file the Parameters window owns, or a loaded plugin's file ({@link Managed})
  * denied  &lt;- a {@code @Param} field, wherever it is
  * denied  &lt;- a marked method's body, and all of a marked class or enum ({@link ManagedValue})
- * denied  &lt;- all of a group only a run writes, the SDK's {@code @Facts} ({@link RunWritten})
+ * denied  &lt;- all of a group only a run writes, bot-api's {@code @Facts} ({@link RunWritten})
  * allowed &lt;- otherwise, the BODY of {@code main} included
  * </pre>
  *
@@ -116,7 +116,7 @@ public record LockResolver(ProjectConfig config, Path file, boolean readerMode) 
                 "Parameters.java holds the bot's parameters. Change them in Project ▸ Parameters…",
                 "Parameters - Read Only");
 
-        /** A file declaring a group only a run writes, the SDK's {@code @Facts} ({@link RunWritten}). */
+        /** A file declaring a group only a run writes, bot-api's {@code @Facts} ({@link RunWritten}). */
         public static final Managed FACTS = new Managed(RunWritten.REASON, RunWritten.BADGE);
 
         static Managed of(PluginFiles.Holder holder) {
@@ -134,7 +134,7 @@ public record LockResolver(ProjectConfig config, Path file, boolean readerMode) 
         if (config == null || file == null) return null;
         Path normalized = file.toAbsolutePath().normalize();
         if (normalized.equals(config.parametersSourceFile().toAbsolutePath().normalize())) return Managed.PARAMETERS;
-        if (RunWritten.declaredIn(normalized, PluginHost.classLoader())) return Managed.FACTS;
+        if (RunWritten.declaredIn(normalized)) return Managed.FACTS;
         return PluginFiles.owner(normalized, holders).map(Managed::of).orElse(null);
     }
 
@@ -166,9 +166,9 @@ public record LockResolver(ProjectConfig config, Path file, boolean readerMode) 
         return editable() && hostReason(node) == null;
     }
 
-    /** {@link #managedReason} against the bound plugins: their managed values and their loader. */
+    /** {@link #managedReason} against the bound plugins' managed values. */
     private static String hostReason(ASTNode node) {
-        return managedReason(node, PluginHost.managedValues(), PluginHost.classLoader());
+        return managedReason(node, PluginHost.managedValues());
     }
 
     /** Why the Parameters window, not the canvas, changes a {@code @Param} field. */
@@ -189,18 +189,11 @@ public record LockResolver(ProjectConfig config, Path file, boolean readerMode) 
      * it carries which of a plugin's values a method holds.
      */
     public static String managedReason(ASTNode node, List<ManagedValue<?>> managed) {
-        return managedReason(node, managed, null);
-    }
-
-    /**
-     * The same, a group only a run writes ({@link RunWritten}) locked whole too: {@code plugins} is where its
-     * annotation is loaded from when the unit has no bindings, {@code null} to read bindings alone.
-     */
-    public static String managedReason(ASTNode node, List<ManagedValue<?>> managed, ClassLoader plugins) {
         FieldDeclaration field = enclosing(node, FieldDeclaration.class);
         if (field != null && JavaParameterSource.paramAnnotation(field) != null) return PARAM_REASON;
+        // A group only a run writes ({@link RunWritten}) is locked whole.
         for (ASTNode n = node; n != null; n = n.getParent()) {
-            if (n instanceof AbstractTypeDeclaration type && RunWritten.marks(type, plugins)) return RunWritten.REASON;
+            if (n instanceof AbstractTypeDeclaration type && RunWritten.marks(type)) return RunWritten.REASON;
         }
         if (managed.isEmpty()) return null;
         // The method's own annotation first: a marked method inside a class that is not annotated is one

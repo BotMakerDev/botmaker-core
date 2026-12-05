@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Fact scopes (2026-12-05, plan `2026-12-04-params-variants.md` phase 5e): a run's facts are filed by its scope, not by
+  its starting values. A facts group is one marked by bot-api's `params.Facts`, so a bot with no plugin keeps facts
+  too; its scope is the run's start scope, every axis part and the key parts the group names, owned when it holds a
+  lock of capacity one the run already holds, else shared. A lone run now holds its locks before it starts; a debug
+  run or a try holds none, so it owns no scope and never commits an owned scope's leftovers; a lone run's facts are committed before its locks
+  go. A shared fact forgotten is kept when
+  a newer reading is stored. The canvas locks a `@Facts` group by bot-api's name, no plugin loaded. `run.values.FactStore` keeps them under `<config>/facts/<groupId>/<artifactId>/`,
+  a folder per scope named by `ScopeHash` (HMAC with this PC's secret); an owned scope is committed at its run's end,
+  that folder only, a shared one keeps the newest reading and is committed on a one-minute timer. `FactKey`, the facts
+  in `BotValues` and the live-run count are gone; facts kept before are not read.
 - The dealer sees session locks (2026-12-05, plan `2026-12-04-params-variants.md` phase 5d2): a complete candidate row
   asks the start step its locks (`Dealer.Request.starting`, `Dealer.StartLocks`, filled with the row's keys and asked
   once per row by `PooledRuns`); a row whose session lock is full goes on to its next candidate instead of being dealt
