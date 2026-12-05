@@ -6,6 +6,7 @@ package com.botmaker.core.run;
 import com.botmaker.bot.pools.Claims;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.agent.TracePlan;
+import com.botmaker.core.run.claims.Dealer;
 import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
@@ -78,7 +79,7 @@ class PooledRunsTest {
         List<Process> launched = new ArrayList<>();
         List<RunRegistry.LiveRun> atLaunch = new ArrayList<>();
         PooledRuns.Launcher quick = (runId, row) -> {
-            // The second row was refused at its hold, before any launch: only the first comes here.
+            // The second row is not dealt, its session lock full: only the first comes here.
             atLaunch.addAll(registry.live());
             Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-version").start();
@@ -89,7 +90,8 @@ class PooledRunsTest {
         PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), locked, SeveralAsk.of(2), registry,
                 quick);
         assertEquals(1, launched.size(), outcome.words());
-        assertTrue(outcome.words().contains("run 2: (WORLD=w1) is held by a run of bot"), outcome.words());
+        assertEquals(1, outcome.dealing().rows().size(), "the dealer sees the session lock: " + outcome.words());
+        assertTrue(outcome.words().contains("(WORLD=w1) is held by one run at a time"), outcome.words());
         assertEquals(List.of(world), atLaunch.getFirst().locks());
         assertEquals(scope, atLaunch.getFirst().scope());
         for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
@@ -133,6 +135,54 @@ class PooledRunsTest {
         assertEquals(1, again.size(), "one server, one session: " + oneServer.words());
         for (Process process : again) process.waitFor(30, TimeUnit.SECONDS);
         awaitEmpty(registry);
+    }
+
+    @Test
+    void fullSessionLockDealsTheNextCandidate(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        // FIRST plays on s12, SECOND on s13; a run of quests holds s12's session.
+        PooledRuns.Keys byAccount = row -> RunKeys.of(Map.of(SERVER, picked(row, FIRST) ? "s12" : "s13"));
+        TakenLock s12 = new TakenLock(new ScopeKey(List.of(WORLD_W1,
+                ScopeKey.Part.key(SERVER, RunKeys.of(Map.of(SERVER, "s12")).of(SERVER).orElseThrow()))), 1);
+        assertTrue(registry.hold(RunRegistry.LiveRun.ofThisProcess(RunRegistry.newRunId(), "quests", List.of(),
+                List.of(s12))).isEmpty());
+        List<Process> launched = new ArrayList<>();
+
+        PooledRuns.Outcome outcome = PooledRuns.start("farm", dir.resolve("farm"), perServer(read(FIRST, SECOND)),
+                SeveralAsk.of(1), registry, byAccount, quick(launched));
+
+        assertEquals(1, launched.size(), outcome.words());
+        assertTrue(outcome.failed().isEmpty(), outcome.words());
+        assertTrue(picked(new Dealer.Row(0, outcome.started().getFirst().picks()), SECOND),
+                "s12 is full, so the next candidate: " + outcome.started().getFirst().picks());
+        for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void capacityIsTheLeastTheRowsAsk(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        ScopeKey world = new ScopeKey(List.of(WORLD_W1));
+        // FIRST's row asks the world for one run alone, SECOND's for two: one dealing holds the least, one.
+        PoolSources.Read base = read(FIRST, SECOND);
+        PoolSources.Read asking = new PoolSources.Read(base.pools(), base.targets(), base.warnings(), base.spread(),
+                picks -> new PoolSources.Start(world, List.of(new TakenLock(world,
+                        picked(new Dealer.Row(0, picks), FIRST) ? 1 : 2))));
+        List<Process> launched = new ArrayList<>();
+
+        PooledRuns.Outcome outcome = PooledRuns.start("farm", dir.resolve("farm"), asking, SeveralAsk.of(2), registry,
+                quick(launched));
+
+        assertEquals(1, outcome.dealing().rows().size(), outcome.words());
+        assertEquals(1, launched.size(), outcome.words());
+        assertTrue(outcome.words().contains("(WORLD=w1) is held by one run at a time"), outcome.words());
+        for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
+        awaitEmpty(registry);
+    }
+
+    /** Whether {@code row} was dealt {@code account}, each pick written as Java (a quoted literal). */
+    private static boolean picked(Dealer.Row row, String account) {
+        return row.picks().values().stream().flatMap(List::stream)
+                .anyMatch(element -> element.equals("\"" + account + "\""));
     }
 
     /** {@code base} whose start step says world w1 and a session lock per server, {@code (WORLD, Server)}. */

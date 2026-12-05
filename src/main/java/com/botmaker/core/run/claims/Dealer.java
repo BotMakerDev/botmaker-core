@@ -259,16 +259,19 @@ public final class Dealer {
      * @param runs  how many rows are asked for
      * @param live  the live runs of this PC, as the registry reads them
      * @param pins  the picks the user fixed, by row index then by pool: dealt as given, or the row is not dealt
-     * @param last  what each row held last time, and when each element was last used
+     * @param last   what each row held last time, and when each element was last used
+     * @param starts the session locks the start step gives a whole row: a row whose lock has no room is not dealt,
+     *               and the row goes on to its next candidate
      */
     public record Request(List<Source> pools, int runs, List<LiveRun> live,
-                          Map<Integer, Map<String, List<String>>> pins, DealHistory last) {
+                          Map<Integer, Map<String, List<String>>> pins, DealHistory last, StartLocks starts) {
 
         public Request {
             pools = List.copyOf(pools);
             live = List.copyOf(live);
             pins = Map.copyOf(pins);
             Objects.requireNonNull(last, "last");
+            Objects.requireNonNull(starts, "starts");
             if (runs < 0) throw new IllegalArgumentException("runs " + runs + " < 0");
             Set<String> named = new LinkedHashSet<>();
             for (Source pool : pools) {
@@ -280,18 +283,34 @@ public final class Dealer {
 
         /** {@code runs} rows from {@code pools}, with no pin and no memory of an earlier dealing. */
         public static Request of(List<Source> pools, int runs, List<LiveRun> live) {
-            return new Request(pools, runs, live, Map.of(), DealHistory.NONE);
+            return new Request(pools, runs, live, Map.of(), DealHistory.NONE, StartLocks.NONE);
         }
 
         /** This request, with {@code pins}. */
         public Request pinned(Map<Integer, Map<String, List<String>>> pins) {
-            return new Request(pools, runs, live, pins, last);
+            return new Request(pools, runs, live, pins, last, starts);
         }
 
         /** This request, remembering {@code last}. */
         public Request after(DealHistory last) {
-            return new Request(pools, runs, live, pins, last);
+            return new Request(pools, runs, live, pins, last, starts);
         }
+
+        /** This request, each row asking {@code starts} its session locks. */
+        public Request starting(StartLocks starts) {
+            return new Request(pools, runs, live, pins, last, starts);
+        }
+    }
+
+    /** The session locks a complete row would take when it starts: the start step's, filled with the row's keys. */
+    @FunctionalInterface
+    public interface StartLocks {
+
+        /** No start step: a row takes no lock beside its elements'. */
+        StartLocks NONE = row -> List.of();
+
+        /** {@code row}'s locks; asked for each complete candidate, so an answer is best kept by the asker. */
+        List<TakenLock> of(Row row);
     }
 
     /**
@@ -379,6 +398,12 @@ public final class Dealer {
         private final Map<ScopeKey, Integer> locksTaken = new HashMap<>();
         /** By lock scope: how many rows not dealt yet pin an element that holds it. */
         private final Map<ScopeKey, Integer> locksReserved = new HashMap<>();
+        /** By lock scope: the least capacity a dealt row asked of it; a scope holds no more rows than that. */
+        private final Map<ScopeKey, Integer> leastTaken = new HashMap<>();
+        /** The first session lock that left a row undealt ({@link Request#starts}). */
+        private TakenLock sessionFull;
+        /** The first session lock a candidate of the row being dealt found with no room. */
+        private TakenLock rowFull;
 
         Table(Request request) {
             this.request = request;
@@ -406,7 +431,7 @@ public final class Dealer {
                 if (!pins.isEmpty()) {
                     pinMissed = null;
                     Map<String, List<String>> picks = new LinkedHashMap<>();
-                    if (fill(index, 0, pins, picks)) {
+                    if (row(index, pins, picks)) {
                         take(rows, index, picks);
                     } else {
                         reasons.add(pinMissed != null ? pinMissed : new Reason(Reason.Kind.PIN, "", List.of(), 1,
@@ -418,16 +443,35 @@ public final class Dealer {
                 }
                 if (dry) continue;
                 Map<String, List<String>> picks = new LinkedHashMap<>();
-                if (fill(index, 0, pins, picks)) take(rows, index, picks);
+                if (row(index, pins, picks)) take(rows, index, picks);
                 else dry = true;
             }
             if (rows.size() < request.runs()) explain(rows.size());
             return new Dealing(request.runs(), rows, reasons);
         }
 
+        /**
+         * Fills row {@code index}'s {@code picks}; a session lock found full says why only when the row found none,
+         * not when a later candidate of the same row was dealt.
+         */
+        private boolean row(int index, Map<String, List<String>> pins, Map<String, List<String>> picks) {
+            rowFull = null;
+            boolean dealt = fill(index, 0, pins, picks);
+            if (!dealt && sessionFull == null) sessionFull = rowFull;
+            return dealt;
+        }
+
         private void take(List<Row> rows, int index, Map<String, List<String>> picks) {
             picks.forEach((pool, pick) -> pick.forEach(element -> count(taken, pool, element, 1)));
-            new Row(index, picks).locks(pools).forEach(lock -> locksTaken.merge(lock.scope(), 1, Integer::sum));
+            Row dealt = new Row(index, picks);
+            // Each scope once, the row's elements' locks and its session locks alike, at the least capacity it asked.
+            Map<ScopeKey, Integer> asked = new LinkedHashMap<>();
+            for (TakenLock lock : dealt.locks(pools)) asked.merge(lock.scope(), lock.capacity(), Math::min);
+            for (TakenLock lock : request.starts().of(dealt)) asked.merge(lock.scope(), lock.capacity(), Math::min);
+            asked.forEach((scope, capacity) -> {
+                locksTaken.merge(scope, 1, Integer::sum);
+                leastTaken.merge(scope, capacity, Math::min);
+            });
             rows.add(new Row(index, picks, notesOf(picks)));
         }
 
@@ -468,7 +512,7 @@ public final class Dealer {
             return LockRegistry.holders(request.live(), lock, Set.of()).stream().findFirst();
         }
 
-        /** Whether live runs alone fill {@code lock}, whatever this dealing does. */
+        /** Whether live runs alone fill {@code lock}, whatever this dealing does (its rows' least capacity aside). */
         private boolean fullLive(TakenLock lock) {
             return LockRegistry.holders(request.live(), lock, Set.of()).size()
                     >= LockRegistry.capacity(request.live(), lock);
@@ -482,7 +526,13 @@ public final class Dealer {
             int held = LockRegistry.holders(request.live(), lock, Set.of()).size()
                     + locksTaken.getOrDefault(lock.scope(), 0)
                     + (pinned ? 0 : locksReserved.getOrDefault(lock.scope(), 0));
-            return held < LockRegistry.capacity(request.live(), lock);
+            return held < capacity(lock);
+        }
+
+        /** How many runs may hold {@code lock}'s scope: the least the live runs, the dealt rows and {@code lock} ask. */
+        private int capacity(TakenLock lock) {
+            return Math.min(LockRegistry.capacity(request.live(), lock),
+                    leastTaken.getOrDefault(lock.scope(), Integer.MAX_VALUE));
         }
 
         private Map<String, List<String>> pinsOf(int row) {
@@ -540,7 +590,7 @@ public final class Dealer {
 
         /** Fills {@code picks} from pool {@code at} on, going back on a dead end. */
         private boolean fill(int row, int at, Map<String, List<String>> pins, Map<String, List<String>> picks) {
-            if (at == pools.size()) return true;
+            if (at == pools.size()) return sessionFree(row, picks, !pins.isEmpty());
             Source pool = pools.get(at);
             List<String> pinned = pins.get(pool.parameter());
             List<String> free = pool.elements().stream().filter(element -> slots(pool, element, pinned != null) > 0)
@@ -573,6 +623,19 @@ public final class Dealer {
                 else without.addAll(picks.get(pools.getFirst().parameter()));
             }
             return false;
+        }
+
+        /**
+         * Whether the complete row {@code picks} may take every session lock the start step gives it; the first lock
+         * found full is kept to say why. A pinned row ignores what later rows pin, as its elements' locks do.
+         */
+        private boolean sessionFree(int row, Map<String, List<String>> picks, boolean pinned) {
+            for (TakenLock lock : request.starts().of(new Row(row, picks))) {
+                if (lockFree(lock, pinned)) continue;
+                if (rowFull == null) rowFull = lock;
+                return false;
+            }
+            return true;
         }
 
         /** Tries each choice of {@code k} of {@code left} in order, until {@code then} takes one. */
@@ -737,19 +800,25 @@ public final class Dealer {
                     if (roomFor(pool, element, false) <= 0) continue;
                     for (TakenLock lock : pool.locks(element)) {
                         if (lockFree(lock, true) || !told.add(lock.scope())) continue;
-                        Optional<LiveRun> by = lockHolder(lock);
-                        if (fullLive(lock) && by.isPresent()) {
-                            reasons.add(new Reason(Reason.Kind.HELD, pool.parameter(), List.of(element), 1,
-                                    lock.words() + " is held by a run of " + by.get().bot()));
-                        } else {
-                            int capacity = LockRegistry.capacity(request.live(), lock);
-                            reasons.add(new Reason(Reason.Kind.INCOMPLETE, pool.parameter(), List.of(element), 1,
-                                    lock.words() + " is held by " + (capacity == 1 ? "one run"
-                                            : capacity + " runs") + " at a time"));
-                        }
+                        reasons.add(lockReason(pool.parameter(), List.of(element), lock));
                     }
                 }
             }
+            if (sessionFull != null && told.add(sessionFull.scope())) {
+                reasons.add(lockReason("", List.of(), sessionFull));
+            }
+        }
+
+        /** Why {@code lock} closed a row: a live run holds it, or the dealing filled it. */
+        private Reason lockReason(String pool, List<String> elements, TakenLock lock) {
+            Optional<LiveRun> by = lockHolder(lock);
+            if (fullLive(lock) && by.isPresent()) {
+                return new Reason(Reason.Kind.HELD, pool, elements, 1,
+                        lock.words() + " is held by a run of " + by.get().bot());
+            }
+            int capacity = capacity(lock);
+            return new Reason(Reason.Kind.INCOMPLETE, pool, elements, 1,
+                    lock.words() + " is held by " + (capacity == 1 ? "one run" : capacity + " runs") + " at a time");
         }
     }
 }

@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- The dealer sees session locks (2026-12-05, plan `2026-12-04-params-variants.md` phase 5d2): a complete candidate row
+  asks the start step its locks (`Dealer.Request.starting`, `Dealer.StartLocks`, filled with the row's keys and asked
+  once per row by `PooledRuns`); a row whose session lock is full goes on to its next candidate instead of being dealt
+  and refused at its hold, and the dealing says which lock closed it. Within one dealing a scope holds no more rows
+  than the least capacity any dealt row asked of it.
 - A run's keys (2026-12-05, plan `2026-12-04-params-variants.md` phase 5d): every parameter whose type implements
   bot-api's `Key` gives the run a key, its value the last layer's body (or the author's default) hashed with its type
   (`run.locks.RunKeys`, `run.variant.KeyTypes`); the first of a `Key.Identity` type keys it under `Key.Identity`'s

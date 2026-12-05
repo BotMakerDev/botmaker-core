@@ -5,10 +5,12 @@ package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
 import com.botmaker.core.run.locks.RunKeys;
+import com.botmaker.core.run.locks.TakenLock;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -163,9 +165,10 @@ public final class PooledRuns {
         List<String> failed = new ArrayList<>();
         record Held(Dealer.Row row, String runId) {}
         List<Held> held = new ArrayList<>();
+        Starts starts = new Starts(read, keys);
         Dealer.Dealing dealing = registry.locked(locked -> {
             Dealer.Dealing dealt = Dealer.deal(Dealer.Request.of(read.pools(), ask.runs(), locked.live())
-                    .pinned(ask.pins()).after(history));
+                    .pinned(ask.pins()).after(history).starting(row -> starts.of(row).locks()));
             if (ask.how() == SeveralAsk.How.COUNT) return dealt;
             if (allOrNone && !dealt.complete()) return dealt;
             for (Dealer.Row row : dealt.rows()) {
@@ -173,7 +176,7 @@ public final class PooledRuns {
                 // What the plugins say the run is (its scope, its world's session lock): taken with its row.
                 PoolSources.Start start;
                 try {
-                    start = read.start(row.picks()).filled(keys.of(row));
+                    start = starts.of(row).start();
                 } catch (Dealer.Failed | IOException e) {
                     failed.add("run " + (row.index() + 1) + ": " + e.getMessage());
                     continue;
@@ -228,5 +231,51 @@ public final class PooledRuns {
             for (int i = next; i < held.size(); i++) registry.release(held.get(i).runId());
         }
         return new Outcome(dealing, started, read.warnings(), failed, List.of(), List.of(), ask.how());
+    }
+
+    /**
+     * Each candidate row's start, asked once: the dealer asks it of every complete candidate, and the hold of each row
+     * dealt asks it again. A start that failed gives the dealer no lock, and fails the row at its hold.
+     */
+    private static final class Starts {
+
+        private final PoolSources.Read read;
+        private final Keys keys;
+        private final Map<Dealer.Row, Asked> asked = new HashMap<>();
+
+        Starts(PoolSources.Read read, Keys keys) {
+            this.read = read;
+            this.keys = keys;
+        }
+
+        /** {@code row}'s start; its notes play no part. */
+        Asked of(Dealer.Row row) {
+            return asked.computeIfAbsent(new Dealer.Row(row.index(), row.picks()), this::ask);
+        }
+
+        private Asked ask(Dealer.Row row) {
+            try {
+                return new Asked(read.start(row.picks()).filled(keys.of(row)), null);
+            } catch (IOException | RuntimeException | LinkageError e) {
+                // Whatever a plugin's step throws fails this row at its hold, never the whole dealing.
+                return new Asked(null, e);
+            }
+        }
+
+        /** A start, or why it failed. */
+        record Asked(PoolSources.Start answer, Throwable failure) {
+
+            /** The start's locks; none when it failed. */
+            List<TakenLock> locks() {
+                return answer == null ? List.of() : answer.locks();
+            }
+
+            PoolSources.Start start() throws IOException {
+                if (failure == null) return answer;
+                if (failure instanceof IOException io) throw io;
+                if (failure instanceof Dealer.Failed thrown) throw thrown;
+                throw new IOException("the start step failed: " + failure, failure);
+            }
+        }
     }
 }
