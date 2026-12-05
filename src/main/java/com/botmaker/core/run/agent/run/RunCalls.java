@@ -10,6 +10,7 @@ import com.botmaker.bot.params.ParamKey;
 import com.botmaker.bot.params.ValueSpeller;
 import com.botmaker.shared.ipc.TelemetryClient;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +76,21 @@ final class RunCalls implements Calls.Service {
         for (ValueSpeller speller : spellers()) {
             Optional<String> java = speller.java(value);
             if (java.isPresent()) return java;
+        }
+        return Optional.empty();
+    }
+
+    /** The value of {@code type} that {@code java} writes, by the run's speller; empty when none reads it. */
+    static Optional<Object> read(Type type, String java) {
+        for (ValueSpeller speller : spellers()) {
+            Optional<Object> value;
+            try {
+                value = speller.value(type, java);
+            } catch (AbstractMethodError older) {
+                // A speller of a bot-api before value(): it reads nothing.
+                continue;
+            }
+            if (value.isPresent()) return value;
         }
         return Optional.empty();
     }

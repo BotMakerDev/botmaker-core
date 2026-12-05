@@ -147,7 +147,11 @@ public final class AgentRun implements RunLines {
             RunCalls.serve(client);
         }
         // A change during the run is the core's to keep for the next runs.
-        if (client != null && botHas(ClassLoader.getSystemClassLoader(), KEPT_SERVICE)) RunKept.serve(client);
+        if (client != null && botHas(ClassLoader.getSystemClassLoader(), KEPT_SERVICE)) {
+            RunKept.serve(client);
+            // And another run's reading of a shared fact is this run's to hear.
+            RunPushed.serve(client);
+        }
         run.diag = DiagBridge.attach(run);
         BotPlugins.start(run);
         return run;

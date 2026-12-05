@@ -186,7 +186,8 @@ public final class CallRunner implements CallHost {
                 trace, channel, Optional.of(held), itsCalls, RunTelemetry.Keeper.of(
                         change -> kept.keep(RunVariants.Values.ofClosed(config).declared(), Map.of(), change.key(),
                                 change.java(), Instant.ofEpochMilli(change.atMillis()), label),
-                        () -> kept.ended("Facts of called run " + held.runId())));
+                        () -> kept.ended("Facts of called run " + held.runId()), kept.shared(),
+                        kept::sharedOf));
         Map<String, String> environment = new HashMap<>();
         for (String name : List.of(IpcEnv.PORT, IpcEnv.TOKEN)) {
             String value = channel.environment().get(name);

@@ -45,6 +45,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -200,6 +201,21 @@ public final class FactStore {
         if (!scope.owner().equals(owner)) {
             throw new IllegalArgumentException("facts of " + scope.owner() + " are not " + owner + "'s");
         }
+    }
+
+    /**
+     * Whether {@code scope} holds no reading of {@code fact} newer than {@code at}: a reading kept at {@code at} is the
+     * one stored, so another run may be told it. Always true in an owned scope.
+     */
+    public boolean newest(FactScope scope, ParamKey fact, Instant at) {
+        check(scope);
+        if (scope.owned()) return true;
+        AtomicBoolean newest = new AtomicBoolean();
+        locked(() -> {
+            newest.set(!newer(scope, entries(scope.folder()), fact, at));
+            return Optional.empty();
+        }).ifPresent(why -> System.err.println("[BotMaker] " + why));
+        return newest.get();
     }
 
     private List<BotValues.Entry> entries(String folder) {

@@ -10,18 +10,24 @@ import com.botmaker.shared.ipc.TelemetryFrame;
 import com.botmaker.shared.ipc.TelemetryServer;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.run.agent.run.CallAsk;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.run.agent.run.RunKept;
+import com.botmaker.core.run.agent.run.RunPushed;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.StoredStatus;
+import com.botmaker.core.run.values.FactScope;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -85,8 +91,23 @@ public final class RunTelemetry {
         /** The run's channel closed ({@link #close}): called once, after every change it kept. */
         default void ended() {}
 
-        /** {@code keep} for each change, then {@code ended} once the run's channel closed. */
-        static Keeper of(Function<RunKept.Change, Optional<String>> keep, Runnable ended) {
+        /** The shared fact scopes the run reads in: a reading another live run keeps there is pushed to it. */
+        default Set<FactScope> hears() {
+            return Set.of();
+        }
+
+        /** The shared fact scope a change of {@code key} is kept in; empty when it is no shared fact. */
+        default Optional<FactScope> sharedOf(ParamKey key) {
+            return Optional.empty();
+        }
+
+        /**
+         * {@code keep} for each change, then {@code ended} once the run's channel closed; the run hears the shared
+         * scopes {@code hears}, and {@code sharedOf} says where a change of a shared fact went.
+         */
+        static Keeper of(Function<RunKept.Change, Optional<String>> keep, Runnable ended, Set<FactScope> hears,
+                         Function<ParamKey, Optional<FactScope>> sharedOf) {
+            Set<FactScope> heard = Set.copyOf(hears);
             return new Keeper() {
                 @Override
                 public Optional<String> keep(RunKept.Change change) {
@@ -97,12 +118,57 @@ public final class RunTelemetry {
                 public void ended() {
                     ended.run();
                 }
+
+                @Override
+                public Set<FactScope> hears() {
+                    return heard;
+                }
+
+                @Override
+                public Optional<FactScope> sharedOf(ParamKey key) {
+                    return sharedOf.apply(key);
+                }
             };
         }
     }
 
     /** Each open channel whose run keeps its changes, to its relay: what {@link #close} tells the end. */
     private static final Map<TelemetryServer, Relay> KEEPING = new ConcurrentHashMap<>();
+    /** The live runs that read in each shared fact scope, by their relays: whom a reading kept there is pushed to. */
+    private static final Map<FactScope, Set<Relay>> HEARING = new ConcurrentHashMap<>();
+
+    /** {@code relay}'s run hears each shared scope its keeper reads in, until {@link #unheard}. */
+    static void heard(Relay relay) {
+        for (FactScope scope : relay.kept.hears()) {
+            HEARING.computeIfAbsent(scope, key -> ConcurrentHashMap.newKeySet()).add(relay);
+        }
+    }
+
+    /** {@code relay}'s run ended: it hears nothing more. */
+    static void unheard(Relay relay) {
+        for (FactScope scope : relay.kept.hears()) {
+            HEARING.computeIfPresent(scope, (key, relays) -> {
+                relays.remove(relay);
+                return relays.isEmpty() ? null : relays;
+            });
+        }
+    }
+
+    /**
+     * Pushes {@code change}, a reading {@code from}'s run kept in the shared {@code scope}, to every other live run of
+     * that scope (spec {@code 2026-12-04-params-variants-design.md} § Live runs): each holds it only when newer than
+     * its own. Never to its writer, which holds it already.
+     */
+    static void push(FactScope scope, Relay from, RunKept.Change change) {
+        for (Relay to : HEARING.getOrDefault(scope, Set.of())) {
+            if (to == from) continue;
+            try {
+                to.push(change);
+            } catch (RuntimeException e) {
+                System.err.println("[BotMaker] A reading could not be pushed to a live run: " + e.getMessage());
+            }
+        }
+    }
 
     /**
      * Closes {@code server}, a run's channel {@link #start} opened, and tells its keeper the run ended once the changes
@@ -112,7 +178,10 @@ public final class RunTelemetry {
         if (server == null) return;
         server.close();
         Relay relay = KEEPING.remove(server);
-        if (relay != null) relay.end();
+        if (relay != null) {
+            unheard(relay);
+            relay.end();
+        }
     }
 
     /** A listener that tells each line and frame as the protocol's event, what the core's clients hear. */
@@ -166,7 +235,10 @@ public final class RunTelemetry {
             TelemetryServer server = TelemetryServer.relaying(token, frame -> publish(events, listener, relay, frame),
                     null);
             relay.server.set(server);
-            if (kept != Keeper.NONE) KEEPING.put(server, relay);
+            if (kept != Keeper.NONE) {
+                KEEPING.put(server, relay);
+                heard(relay);
+            }
             pb.environment().put(IpcEnv.PORT, String.valueOf(server.port()));
             pb.environment().put(IpcEnv.TOKEN, token);
             return server;
@@ -198,6 +270,10 @@ public final class RunTelemetry {
                 relay.kept(question);
                 return;
             }
+            if (RunPushed.KIND.equals(question.kind())) {
+                relay.waits(question);
+                return;
+            }
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
                     question.choices(), question.line(), relay.runId(), question.plugin(),
                     relay.card(question.plugin())));
@@ -225,6 +301,10 @@ public final class RunTelemetry {
         private final ExecutorService keeping = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(), Thread.ofVirtual().name("run-kept").factory());
         private final Map<String, StoredStatus> last = new ConcurrentHashMap<>();
+        /** Readings of other runs waiting for the run's next {@link RunPushed#KIND} ask; its lock guards {@link #waiting}. */
+        private final List<RunKept.Change> pushes = new ArrayList<>();
+        /** The run's {@link RunPushed#KIND} ask held open, if any. */
+        private OptionalLong waiting = OptionalLong.empty();
         /** The run's server, to answer a call on; set once it is bound. */
         final AtomicReference<TelemetryServer> server = new AtomicReference<>();
 
@@ -246,7 +326,11 @@ public final class RunTelemetry {
             keeping.execute(() -> {
                 String why;
                 try {
-                    why = kept.keep(RunKept.Change.read(ask.prompt())).orElse("");
+                    RunKept.Change change = RunKept.Change.read(ask.prompt());
+                    why = kept.keep(change).orElse("");
+                    if (why.isEmpty() && !change.java().isEmpty()) {
+                        kept.sharedOf(change.key()).ifPresent(scope -> RunTelemetry.push(scope, this, change));
+                    }
                 } catch (IOException | RuntimeException e) {
                     why = "it could not be read: " + e.getMessage();
                 }
@@ -254,6 +338,59 @@ public final class RunTelemetry {
                 TelemetryServer to = server.get();
                 if (to != null) to.reply(new TelemetryEvent.Answer(ask.id(), why));
             });
+        }
+
+        /**
+         * The run waits for pushed readings by {@code ask} ({@link RunPushed#KIND}): answered at once with those
+         * waiting, else held open until the next {@link #push}.
+         */
+        void waits(TelemetryEvent.Ask ask) {
+            List<RunKept.Change> now;
+            synchronized (pushes) {
+                if (pushes.isEmpty()) {
+                    waiting = OptionalLong.of(ask.id());
+                    return;
+                }
+                now = List.copyOf(pushes);
+                pushes.clear();
+            }
+            answer(ask.id(), now);
+        }
+
+        /** Pushes {@code change} to the run: answers its waiting ask, else keeps it for the next one. */
+        void push(RunKept.Change change) {
+            long id;
+            synchronized (pushes) {
+                if (waiting.isEmpty()) {
+                    // Newest wins in the run, so only the newest waiting reading of a fact is kept for it.
+                    boolean newer = pushes.stream().noneMatch(earlier -> earlier.key().equals(change.key())
+                            && earlier.atMillis() >= change.atMillis());
+                    if (newer) {
+                        pushes.removeIf(earlier -> earlier.key().equals(change.key()));
+                        pushes.add(change);
+                    }
+                    return;
+                }
+                id = waiting.getAsLong();
+                waiting = OptionalLong.empty();
+            }
+            // A socket write to this run, off the writer's keeping thread: a stalled run delays no other.
+            Thread.ofVirtual().name("run-push").start(() -> answer(id, List.of(change)));
+        }
+
+        /** The readings pushed and not yet answered to the run, oldest first. */
+        List<RunKept.Change> pushed() {
+            synchronized (pushes) {
+                return List.copyOf(pushes);
+            }
+        }
+
+        private void answer(long id, List<RunKept.Change> changes) {
+            TelemetryServer to = server.get();
+            if (to == null || !to.reply(new TelemetryEvent.Answer(id, RunPushed.json(changes)))) {
+                // The run is not connected: its next ask gets them, unless a newer reading came meanwhile.
+                for (RunKept.Change change : changes) push(change);
+            }
         }
 
         /** Tells the keeper the run ended, after the changes queued before it. */

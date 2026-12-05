@@ -1009,7 +1009,8 @@ public class CodeExecutionService {
         return RunTelemetry.Keeper.of(
                 change -> kept.keep(BotMarks.declared(config, state, PluginHost.plugins()), started, change.key(),
                         change.java(), Instant.ofEpochMilli(change.atMillis()), label),
-                () -> kept.ended(runId.isEmpty() ? "Facts of a run" : "Facts of run " + runId));
+                () -> kept.ended(runId.isEmpty() ? "Facts of a run" : "Facts of run " + runId), kept.shared(),
+                kept::sharedOf);
     }
 
     private void stopTelemetry() {

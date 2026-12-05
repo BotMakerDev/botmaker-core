@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package com.botmaker.core.run;
 
+import com.botmaker.bot.Coordinate;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.run.agent.run.RunKept;
+import com.botmaker.core.run.agent.run.RunPushed;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.StoredStatus;
+import com.botmaker.core.run.values.FactScope;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.shared.ipc.TelemetryEvent;
 import com.botmaker.shared.ipc.TelemetryFrame;
@@ -19,7 +24,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -92,6 +102,103 @@ class RunTelemetryTest {
         assertEquals("Pick the tiles", carded.card().headline());
         assertTrue(carded.carded());
         assertFalse(((CoreEvent.InputAsked) told.get(2)).carded());
+    }
+
+    /** A shared reading one run keeps is pushed to each other live run of its scope, never to one of another scope. */
+    @Test
+    void sharedReadingPushedToOtherRunsOfScope() throws Exception {
+        RunTelemetry.Relay writer = hearing(MARKET);
+        RunTelemetry.Relay other = hearing(MARKET);
+        RunTelemetry.Relay elsewhere = hearing(new FactScope(OWNER, "b".repeat(24), false));
+        try {
+            RunKept.Change change = keptBy(writer);
+
+            assertEquals(List.of(change), other.pushed());
+            assertEquals(List.of(), elsewhere.pushed());
+        } finally {
+            for (RunTelemetry.Relay each : List.of(writer, other, elsewhere)) RunTelemetry.unheard(each);
+        }
+    }
+
+    /** The run that kept a reading is not told it back. */
+    @Test
+    void notToItsWriter() throws Exception {
+        RunTelemetry.Relay writer = hearing(MARKET);
+        try {
+            keptBy(writer);
+
+            assertEquals(List.of(), writer.pushed());
+        } finally {
+            RunTelemetry.unheard(writer);
+        }
+    }
+
+    /** A second reading of one fact waiting for the run replaces the first: the newest wins there too. */
+    @Test
+    void aWaitingReadingIsReplacedByTheNext() {
+        RunTelemetry.Relay relay = hearing(MARKET);
+        try {
+            relay.push(RunKept.Change.of(PRICE, "3", 1_000));
+            relay.push(RunKept.Change.of(PRICE, "4", 2_000));
+            relay.push(RunKept.Change.of(PRICE, "2", 1_500));
+
+            assertEquals(List.of(RunKept.Change.of(PRICE, "4", 2_000)), relay.pushed(), "by read time, not arrival");
+        } finally {
+            RunTelemetry.unheard(relay);
+        }
+    }
+
+    /** A run's wait is answered at once by the readings waiting for it; with none, the wait is held for the next one. */
+    @Test
+    void aWaitTakesWhatWaits() throws IOException {
+        RunTelemetry.Relay relay = hearing(MARKET);
+        try {
+            relay.push(RunKept.Change.of(PRICE, "3", 1_000));
+            RunTelemetry.publish(told::add, listener, relay, frameOf(new TelemetryEvent.Ask(2, RunPushed.KIND, "",
+                    List.of(), -1)));
+
+            // No channel to answer on: what was taken is kept for the next wait.
+            assertEquals(List.of(RunKept.Change.of(PRICE, "3", 1_000)), relay.pushed());
+            assertEquals(List.of(), told, "a wait for readings is never a client's");
+        } finally {
+            RunTelemetry.unheard(relay);
+        }
+    }
+
+    /** What the core answers a run's wait is what the run reads back. */
+    @Test
+    void pushedReadingsCrossAsJson() throws IOException {
+        List<RunKept.Change> changes = List.of(RunKept.Change.of(PRICE, "4", 2_000));
+
+        assertEquals(changes, RunPushed.read(RunPushed.json(changes)));
+    }
+
+    private static final Coordinate OWNER =Coordinate.of("com.example", "market");
+    private static final FactScope MARKET = new FactScope(OWNER, "a".repeat(24), false);
+    private static final ParamKey PRICE = new ParamKey(OWNER, "PRICE");
+
+    /** Counted down by each relay's keeper at its run's end. */
+    private final Map<RunTelemetry.Relay, CountDownLatch> ends = new ConcurrentHashMap<>();
+
+    /** A live run's relay that hears {@code scope} and keeps each change there. */
+    private RunTelemetry.Relay hearing(FactScope scope) {
+        CountDownLatch ended = new CountDownLatch(1);
+        RunTelemetry.Relay relay = new RunTelemetry.Relay(Optional.empty(), CallHost.NONE, RunTelemetry.Keeper.of(
+                change -> Optional.empty(), ended::countDown, Set.of(scope), key -> Optional.of(scope)));
+        ends.put(relay, ended);
+        RunTelemetry.heard(relay);
+        return relay;
+    }
+
+    /** The change of {@link #PRICE} {@code writer}'s run kept, once its keeping thread is done. */
+    private RunKept.Change keptBy(RunTelemetry.Relay writer) throws Exception {
+        RunKept.Change change = RunKept.Change.of(PRICE, "7", 5_000);
+        RunTelemetry.publish(told::add, listener, writer, frameOf(new TelemetryEvent.Ask(1, RunKept.KIND,
+                change.json(), List.of(), -1)));
+        writer.end();
+        assertTrue(ends.get(writer).await(5, TimeUnit.SECONDS));
+        assertEquals(List.of(), told, "a kept change is never a client's");
+        return change;
     }
 
     private static byte[] frameOf(TelemetryEvent event) throws IOException {

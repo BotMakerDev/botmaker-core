@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Shared readings reach live runs (2026-12-05, plan `2026-12-04-params-variants.md` phase 5g): a reading a run keeps in
+  a shared fact scope is pushed to every other live run reading in that scope, never back to its writer
+  (`RunTelemetry.push`). A run waits for pushes by a `RunPushed.KIND` ask the core holds open and answers once a reading
+  comes; a reading waiting for the run's next ask is replaced only by a newer one of the same fact. Only a reading the
+  store kept is pushed, never one a newer stored reading won over (`FactStore.newest`). The run holds it only when newer
+  than its own and than its forget (`ParamsMemory.heard`); one whose parameter it cannot find yet (before the runtime
+  gives its groups, or while a generation reloads) waits and is tried each second. A forget is not pushed.
 - Values per identity (2026-12-05, plan `2026-12-04-params-variants.md` phase 5f): a bot's first parameter whose type
   implements bot-api's `Key.Identity` is the run's identity, and each identity keeps its own edits in the bot's values
   on this PC, under `identity/<hash>/` (`BotValues.identity`, the folder an HMAC of the identity's value under this PC's

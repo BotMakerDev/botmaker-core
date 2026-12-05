@@ -404,6 +404,8 @@ public final class RunVariants {
         private final boolean factsOnly;
         private final Optional<String> identity;
         private final Set<FactScope> written = ConcurrentHashMap.newKeySet();
+        /** The scope each fact the run kept went to, by its key. */
+        private final Map<ParamKey, FactScope> scopes = new ConcurrentHashMap<>();
 
         private Kept(ProjectConfig config, Map<GroupName, FactScope> facts, boolean factsOnly,
                      Optional<String> identity) {
@@ -437,7 +439,29 @@ public final class RunVariants {
             Optional<FactScope> scope = declared.of(key).map(each -> facts.get(each.group()));
             if (scope.isEmpty() && factsOnly) return Optional.of("this run keeps no change for the next runs");
             scope.ifPresent(written::add);
-            return RunVariants.keep(config, declared, started, facts, identity, key, java, at, label);
+            Optional<String> why = RunVariants.keep(config, declared, started, facts, identity, key, java, at, label);
+            // A shared reading is another run's to hear only when it is the one stored: an older one lost to a newer.
+            scopes.remove(key);
+            if (why.isEmpty() && scope.isPresent()
+                    && FactStore.of(HostFolders.root(), scope.get().owner()).newest(scope.get(), key, at)) {
+                scopes.put(key, scope.get());
+            }
+            return why;
+        }
+
+        /** The shared scopes the run reads facts in: what another live run keeps there is pushed to it. */
+        public Set<FactScope> shared() {
+            Set<FactScope> out = new LinkedHashSet<>();
+            for (FactScope scope : facts.values()) if (!scope.owned()) out.add(scope);
+            return out;
+        }
+
+        /**
+         * The shared scope the run's last {@link #keep} of {@code key} stored its reading in; empty for any other
+         * parameter, and for a reading a newer one won over.
+         */
+        public Optional<FactScope> sharedOf(ParamKey key) {
+            return Optional.ofNullable(scopes.get(key)).filter(scope -> !scope.owned());
         }
 
         /** The run ended: each scope it wrote facts in is committed, that folder only, as {@code label}. */
