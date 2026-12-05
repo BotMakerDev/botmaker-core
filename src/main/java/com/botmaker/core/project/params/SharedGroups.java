@@ -64,23 +64,42 @@ public final class SharedGroups {
      * @param declared its parameters
      * @param shapes   the shape of each parameter's type it does not own, read with its own plugins
      * @param values   where its edits are kept: the top's own, or the top's {@link BotValues#calls} of it
+     * @param plugins  the version of each plugin it was read with, by its coordinate; absent when its jar says none
      */
     public record Bot(Coordinate bot, String version, BotMarks.Declared declared, Map<ParamKey, TypeShape> shapes,
-                      BotValues values) {
+                      BotValues values, Map<Coordinate, String> plugins) {
 
         public Bot {
             Objects.requireNonNull(bot, "bot");
             shapes = Map.copyOf(shapes);
+            plugins = Map.copyOf(plugins);
         }
     }
 
     /**
      * One bot's side of a group.
      *
-     * @param body the Java the user gave it; empty when it follows its author's default
+     * @param body          the Java the user gave it; empty when it follows its author's default
+     * @param pluginVersion the version of the parameter's plugin this bot is read with; empty when unknown or its own
      */
     public record Member(Coordinate bot, String version, ParamDeclaration declared, BotValues values,
-                         Optional<String> body) {
+                         Optional<String> body, Optional<String> pluginVersion) {
+
+        /** The Java it runs on, for showing: its edit, else its author's default; empty when neither reads as one. */
+        public Optional<String> java() {
+            if (body.isPresent()) return body;
+            return Optional.ofNullable(value()).map(Expression::toString);
+        }
+
+        /** Gives this member alone {@code java}, the user's own typing; empty when written, else why not. */
+        public Optional<String> set(String java, String label) {
+            return values.write(declared, java, label);
+        }
+
+        /** Puts this member back on its author's default; empty when done, else why not. */
+        public Optional<String> follow(String label) {
+            return values.forget(declared.key(), label);
+        }
 
         /** The value it runs on: its edit, else its declaration's body; null when neither reads as one expression. */
         Expression value() {
@@ -139,11 +158,23 @@ public final class SharedGroups {
                 List<Member> members = cards.computeIfAbsent(new Card(key, shape), any -> new ArrayList<>());
                 if (members.stream().anyMatch(member -> member.bot().equals(bot.bot()))) continue;
                 members.add(new Member(bot.bot(), bot.version(), declared, bot.values(),
-                        Optional.ofNullable(bodies.get(key))));
+                        Optional.ofNullable(bodies.get(key)), Optional.ofNullable(bot.plugins().get(key.owner()))));
             }
         }
         List<Group> out = new ArrayList<>();
         cards.forEach((card, members) -> out.add(new Group(card.key(), card.shape(), members)));
+        return out;
+    }
+
+    /** {@code bot}'s own parameters, those its key names it as owner: never shared, set for it alone. */
+    public static List<Member> own(Bot bot) {
+        Map<ParamKey, String> bodies = bot.values().bodies();
+        List<Member> out = new ArrayList<>();
+        for (ParamDeclaration declared : bot.declared().parameters()) {
+            if (!declared.key().owner().equals(bot.bot())) continue;
+            out.add(new Member(bot.bot(), bot.version(), declared, bot.values(),
+                    Optional.ofNullable(bodies.get(declared.key())), Optional.empty()));
+        }
         return out;
     }
 
@@ -188,7 +219,7 @@ public final class SharedGroups {
      */
     public static List<Group> of(Path top, boolean devMode, Variants.Libraries libraries, List<String> skipped)
             throws IOException {
-        return of(read(top, devMode, libraries, skipped));
+        return of(bots(top, devMode, libraries, skipped));
     }
 
     /**
@@ -208,8 +239,11 @@ public final class SharedGroups {
         }
     }
 
-    /** The top bot and each bot of its tree on this PC, read. */
-    static List<Bot> read(Path top, boolean devMode, Variants.Libraries libraries, List<String> skipped)
+    /**
+     * The top bot and each bot of its tree on this PC, read: slow, every bot is built. A window keeps them and asks
+     * {@link #of(List)} again after each edit, which reads only the values.
+     */
+    public static List<Bot> bots(Path top, boolean devMode, Variants.Libraries libraries, List<String> skipped)
             throws IOException {
         ProjectConfig config = ProjectConfig.forDirectory(top);
         BotValues own = RunVariants.values(config)
@@ -241,7 +275,8 @@ public final class SharedGroups {
             ValueGrammar grammar = ClasspathGrammar.of(base.classpath(), loader);
             List<Class<?>> groups = groupClasses(base.classes(), base.config(), loader);
             Map<String, Coordinate> markers = new LinkedHashMap<>(values.owners());
-            markers.putAll(pluginMarkers(groups));
+            Map<Coordinate, String> plugins = new HashMap<>();
+            markers.putAll(pluginMarkers(groups, plugins));
             BotMarks.Declared declared = BotMarks.declared(base.config(), markers);
             Map<ParamKey, TypeShape> shapes = new HashMap<>();
             for (ParamDeclaration parameter : declared.parameters()) {
@@ -253,7 +288,7 @@ public final class SharedGroups {
                     // A type whose signature or plugin does not load has no shape: it shares nothing.
                 }
             }
-            return new Bot(coordinate, version, declared, shapes, values);
+            return new Bot(coordinate, version, declared, shapes, values, plugins);
         }
     }
 
@@ -278,8 +313,11 @@ public final class SharedGroups {
         return out;
     }
 
-    /** Each plugin marker a method of {@code groups} carries, to the plugin whose jar holds it. */
-    private static Map<String, Coordinate> pluginMarkers(List<Class<?>> groups) {
+    /**
+     * Each plugin marker a method of {@code groups} carries, to the plugin whose jar holds it; each plugin's version,
+     * when its jar sits in a Maven repository's layout, into {@code versions}.
+     */
+    private static Map<String, Coordinate> pluginMarkers(List<Class<?>> groups, Map<Coordinate, String> versions) {
         Map<String, Coordinate> out = new LinkedHashMap<>();
         Map<Path, Optional<Coordinate>> jars = new HashMap<>();
         for (Class<?> group : groups) {
@@ -299,8 +337,11 @@ public final class SharedGroups {
                 for (Annotation mark : annotations) {
                     Class<? extends Annotation> type = mark.annotationType();
                     if (!isPluginMarker(type) || out.containsKey(type.getCanonicalName())) continue;
-                    jarOf(type).flatMap(jar -> jars.computeIfAbsent(jar, SharedGroups::pluginOf))
-                            .ifPresent(owner -> out.put(type.getCanonicalName(), owner));
+                    Optional<Path> jar = jarOf(type);
+                    Optional<Coordinate> owner = jar.flatMap(at -> jars.computeIfAbsent(at, SharedGroups::pluginOf));
+                    if (owner.isEmpty()) continue;
+                    out.put(type.getCanonicalName(), owner.get());
+                    repositoryVersion(jar.get(), owner.get()).ifPresent(v -> versions.putIfAbsent(owner.get(), v));
                 }
             }
         }
@@ -328,6 +369,22 @@ public final class SharedGroups {
     private static Optional<Coordinate> pluginOf(Path jar) {
         return PluginPoms.read(jar).stream().findFirst()
                 .map(pom -> Coordinate.of(pom.coordinate().groupId(), pom.coordinate().artifactId()));
+    }
+
+    /**
+     * The version of {@code jar} as a repository lays it out, {@code <artifactId>/<version>/<artifactId>-<version>…};
+     * else empty (a module's {@code target/} jar among them).
+     */
+    static Optional<String> repositoryVersion(Path jar, Coordinate plugin) {
+        Path versionDir = jar.getParent();
+        Path artifactDir = versionDir == null ? null : versionDir.getParent();
+        if (artifactDir == null || artifactDir.getFileName() == null || jar.getFileName() == null
+                || !artifactDir.getFileName().toString().equals(plugin.artifactId())) {
+            return Optional.empty();
+        }
+        String version = versionDir.getFileName().toString();
+        String file = jar.getFileName().toString();
+        return file.startsWith(plugin.artifactId() + "-" + version) ? Optional.of(version) : Optional.empty();
     }
 
     /** The generic return type of {@code parameter}'s method, its group loaded by {@code loader}: the bot's or a library's. */

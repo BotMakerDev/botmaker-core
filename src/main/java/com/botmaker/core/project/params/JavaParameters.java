@@ -3,6 +3,10 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.calls.CalledBots;
+import com.botmaker.core.project.StudioProjectSettings;
+import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.project.params.JavaParameterEdits;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.project.params.ParameterRow;
@@ -277,6 +281,43 @@ public final class JavaParameters {
         // Not written (a bot keeping no values on this PC, a parameter with no id): empty, never the old row as if stored.
         if (!writeValue(config, state, parameter, value)) return Optional.empty();
         return reread(config, state, parameter.className(), parameter.name(), grammar);
+    }
+
+    /**
+     * The bot and the bots it calls, read for the Parameters window's shared cards ({@link SharedGroups#bots}): slow,
+     * so off the UI thread; empty when the bot calls none. A called bot that does not read is said in {@code skipped}.
+     */
+    public static List<SharedGroups.Bot> tree(ProjectConfig config, List<String> skipped) throws IOException {
+        Path top = config.projectPath();
+        if (CalledBots.links(top).isEmpty()) return List.of();
+        return SharedGroups.bots(top, StudioProjectSettings.devModeIn(top), Variants.Libraries.MAVEN, skipped);
+    }
+
+    /** {@code parameter}'s key, by its declaration; empty for a field or a method with no id. */
+    public static Optional<ParamKey> key(ProjectConfig config, ProjectState state, JavaParameter parameter) {
+        return ThisPcValues.of(config, state).flatMap(mine -> mine.declaration(config, parameter))
+                .map(ParamDeclaration::key);
+    }
+
+    /**
+     * What a shared edit did: {@code row} the edited parameter as it now stands, {@code refused} why a bot was not
+     * written. Both may be present: the bots written before a refusal keep their value.
+     */
+    public record SharedSet(Optional<ParameterRow> row, Optional<String> refused) {}
+
+    /**
+     * Sets {@code value} for every bot of {@code shared}, the card {@code parameter} heads, one commit (plan
+     * params-variants phase 7). This PC's values only: an identity's edits are the top bot's alone.
+     */
+    public static SharedSet setShared(ProjectConfig config, ProjectState state, JavaParameter parameter,
+                                      SharedGroups.Group shared, JavaValue value) {
+        if (parameter == null || !parameter.editable()) {
+            return new SharedSet(Optional.empty(), Optional.of("This parameter is not edited here."));
+        }
+        Optional<String> refused = shared.set(value, "Set " + parameter.name() + " for " + shared.members().size()
+                + " bots");
+        return new SharedSet(reread(config, state, parameter.className(), parameter.name(), PluginHost.grammar()),
+                refused);
     }
 
     /**

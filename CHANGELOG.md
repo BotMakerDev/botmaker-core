@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- The Parameters window's tree (2026-12-05, plan `2026-12-04-params-variants.md` phase 7): `SharedGroups.bots` (was
+  `read`) is public, so a window reads the tree once and asks `of(List)` again after each edit; a `Bot` carries each
+  plugin's version (from its jar's repository folder) and a `Member` its `pluginVersion`, its Java for showing
+  (`java()`), `set` for one bot and `follow` back to its author's default; `SharedGroups.own` lists a bot's own
+  parameters. `JavaParameters.tree`, `key` and `setShared` (a `SharedSet`: the row as stored and why a bot was not written) serve
+  Studio's window.
 - Shared plugin parameters (2026-12-05, plan `2026-12-04-params-variants.md` phase 6): `project.params.SharedGroups`
   groups the plugin parameters of a top bot and the bots it calls by key and `TypeShape`, each bot read with its own
   plugins (its base build loaded, its plugins' markers found by their jars' poms); a bot's own parameter is never

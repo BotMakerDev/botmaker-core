@@ -120,6 +120,26 @@ class SharedGroupsTest {
         SharedGroups.Bot called = own(farm.calls(SIGN_IN), SIGN_IN);
 
         assertEquals(List.of(), SharedGroups.of(List.of(top, called)), "each bot's GOLD is its own key");
+
+        SharedGroups.Member gold = SharedGroups.own(called).getFirst();
+        assertEquals(Optional.of("0"), gold.java(), "its author's default");
+        assertEquals(Optional.empty(), gold.set("4", "Set gold"));
+        assertEquals(Optional.of("4"), farm.calls(SIGN_IN).body(new ParamKey(SIGN_IN, "GOLD")));
+        assertEquals(Optional.of("4"), SharedGroups.own(called).getFirst().java(), "kept for this bot alone");
+        assertEquals(Optional.empty(), farm.body(new ParamKey(FARM, "GOLD")));
+    }
+
+    @Test
+    void memberSetApartAndBack() {
+        BotValues farm = BotValues.of(config, FARM);
+        List<SharedGroups.Bot> bots = List.of(bot(farm, FARM, "5", INT), bot(farm.calls(SIGN_IN), SIGN_IN, "5", INT));
+        SharedGroups.Member signIn = SharedGroups.of(bots).getFirst().of(SIGN_IN).orElseThrow();
+        assertEquals(Optional.of("1.4"), signIn.pluginVersion());
+
+        assertEquals(Optional.empty(), signIn.set("2", "Set apart"));
+        assertTrue(SharedGroups.of(bots).getFirst().mixed());
+        assertEquals(Optional.empty(), signIn.follow("Follow its author"));
+        assertFalse(SharedGroups.of(bots).getFirst().mixed(), "back on the default 5");
     }
 
     @Test
@@ -142,6 +162,15 @@ class SharedGroupsTest {
         assertEquals(Optional.empty(), farm.calls(later).body(DELAY), "set apart: it follows its author");
     }
 
+    @Test
+    void pluginVersionFromRepositoryLayout() {
+        Coordinate sdk = Coordinate.of("com.github.BotMakerDev", "botmaker-sdk");
+        assertEquals(Optional.of("1.2.0"), SharedGroups.repositoryVersion(
+                Path.of("/m2/com/github/BotMakerDev/botmaker-sdk/1.2.0/botmaker-sdk-1.2.0.jar"), sdk));
+        assertEquals(Optional.empty(), SharedGroups.repositoryVersion(
+                Path.of("/src/botmaker-sdk/target/botmaker-sdk-1.3.0-SNAPSHOT.jar"), sdk), "a module's own build");
+    }
+
     /** {@code bot}'s one group, holding the SDK's {@code DELAY}, its default {@code body}, its type as {@code shape}. */
     private static SharedGroups.Bot bot(BotValues values, Coordinate bot, String body, TypeShape shape) {
         String type = shape instanceof TypeShape.OfEnum ? "Mode" : "int";
@@ -160,7 +189,7 @@ class SharedGroupsTest {
                 """.formatted(bot.groupId(), type, body));
         ParamIds.Owners owners = new ParamIds.Owners(bot, Set.of(), Map.of("com.example.sdk.SdkValue", SDK));
         BotMarks.Declared declared = declared(group, owners);
-        return new SharedGroups.Bot(bot, "1.0", declared, Map.of(DELAY, shape), values);
+        return new SharedGroups.Bot(bot, "1.0", declared, Map.of(DELAY, shape), values, Map.of(SDK, "1.4"));
     }
 
     /** {@code bot}'s own {@code GOLD}, its marker its own; shaped as if foreign, which must not share it. */
@@ -190,7 +219,7 @@ class SharedGroupsTest {
                 """.formatted(bot.groupId()));
         ParamIds.Owners owners = new ParamIds.Owners(bot, ParamIds.botMarkers(List.of(marker)), Map.of());
         return new SharedGroups.Bot(bot, "1.0", declared(group, owners),
-                Map.of(new ParamKey(bot, "GOLD"), INT), values);
+                Map.of(new ParamKey(bot, "GOLD"), INT), values, Map.of());
     }
 
     private static BotMarks.Declared declared(CompilationUnit group, ParamIds.Owners owners) {
