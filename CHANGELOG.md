@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Facts shared across bots (2026-12-05, plan `2026-12-04-params-variants.md` phase 5h): a library-bot is a bot whose
+  pom says `<botmaker.library>true</botmaker.library>`, linked as a called bot is (`<type>bmk</type>`).
+  `calls.LinkedLibraries` finds each one the bot links (its folder in dev mode, else its `.bmk` unpacked below the
+  cache), compiles it against the bot's jars with its pom as `META-INF/maven/<g>/<a>/pom.xml`, and puts its classes and
+  resources on the bot's classpath (the open project's resolve and `Variants.Libraries.MAVEN`). A library is never
+  called: the call chain and `Bots.java` leave it out. Its markers own their ids in every bot that links it
+  (`ParamIds.Owners.libraryMarkers`), `BotMarks.declared` holds its groups, and a variant reads a library group's source
+  from the library. So two bots using one library's facts read and write one store, under the library's coordinate;
+  a bot's own facts stay its own. The store records the newest library version that asked (`FactStore.NEWEST`): a
+  newer version repairs once (its read drops facts it no longer declares or declares as another type; never at an equal
+  version, so a library half-edited in dev mode wipes nothing), and an older version may not write a fact the store
+  holds as another type; both decided under the store's lock. A side run gets the libraries too. A library's `.bmk` is
+  unpacked whole or not at all, its pom written atomically, and its parsed `params/` reused until a file changes.
 - Shared readings reach live runs (2026-12-05, plan `2026-12-04-params-variants.md` phase 5g): a reading a run keeps in
   a shared fact scope is pushed to every other live run reading in that scope, never back to its writer
   (`RunTelemetry.push`). A run waits for pushes by a `RunPushed.KIND` ask the core holds open and answers once a reading

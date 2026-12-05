@@ -140,6 +140,8 @@ public final class CalledBots {
             Link link = queue.poll();
             if (found.containsKey(link.bot()) || self.filter(link.bot()::equals).isPresent()) continue;
             Source source = find(caller, link.bot(), link.version(), devMode, places);
+            // A library-bot is on the caller's classpath, never called (LinkedLibraries).
+            if (LinkedLibraries.isLibrary(source)) continue;
             List<Link> below = linksOf(source);
             found.put(link.bot(), new Found(link.version(), source, below));
             queue.addAll(below);

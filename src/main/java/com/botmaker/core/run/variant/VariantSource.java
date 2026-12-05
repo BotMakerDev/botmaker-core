@@ -4,6 +4,7 @@
 package com.botmaker.core.run.variant;
 
 import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.project.params.GroupName;
@@ -16,6 +17,7 @@ import com.botmaker.java.parse.JavaLevel;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -98,10 +100,22 @@ public final class VariantSource {
         return sources;
     }
 
-    /** The group's file under the bot's source root: a group is a top-level class of {@code params/}. */
+    /**
+     * The group's file under the bot's source root, else under a library-bot's it links (plan phase 5h): a group is a
+     * top-level class of {@code params/}.
+     */
     private static String read(ProjectConfig bot, GroupName group) {
+        Path file = group.file(bot.sourceRoot());
+        if (!Files.isRegularFile(file)) {
+            for (Path root : LinkedLibraries.sourceRoots(bot.projectPath())) {
+                if (Files.isRegularFile(group.file(root))) {
+                    file = group.file(root);
+                    break;
+                }
+            }
+        }
         try {
-            return Files.readString(group.file(bot.sourceRoot()));
+            return Files.readString(file);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

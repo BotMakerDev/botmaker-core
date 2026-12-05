@@ -69,10 +69,13 @@ public final class CalledInputs {
     public static List<BotsWriter.Pinned> linked(JavaLevel level, Path project, boolean devMode, ValueGrammar grammar) {
         List<BotsWriter.Pinned> out = new ArrayList<>();
         for (CalledBots.Link link : CalledBots.links(project)) {
+            CalledBots.Source source = CalledBots.find(project, link.bot(), link.version(), devMode,
+                    CalledBots.Places.ofThisPcOffline());
+            // A library-bot is never called, so Bots.java writes it no builder.
+            if (LinkedLibraries.isLibrary(source)) continue;
             List<DeclaredInputs.Setter> setters;
             try {
-                setters = DeclaredInputs.setters(of(level, link.bot().coordinate(), CalledBots.find(project, link.bot(), link.version(), devMode,
-                        CalledBots.Places.ofThisPcOffline()), grammar));
+                setters = DeclaredInputs.setters(of(level, link.bot().coordinate(), source, grammar));
             } catch (IOException | RuntimeException e) {
                 setters = List.of();
             }

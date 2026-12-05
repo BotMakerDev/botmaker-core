@@ -239,6 +239,12 @@ per user.
   `RunTelemetry.close`: the keeper's `ended` runs after the changes already heard. A called run keeps its facts only
   (`Kept.factsOnly`) and, like a tree's, starts on no plugin's start (`PoolSources.Start.NONE`); a side or Home run
   opens no channel and keeps none.
+  A library-bot (2026-12-05, phase 5h) is a linked bot whose pom sets `<botmaker.library>true</botmaker.library>`:
+  `calls.LinkedLibraries` compiles it against the linking bot's jars, its pom inside as `META-INF/maven/<g>/<a>/`
+  (how a run's `ParamKey.of` knows the library owns its marker), and puts it on the bot's classpath; it is never
+  called. Its markers own their ids (`ParamIds.Owners.libraryMarkers`), so its facts are one store under its
+  coordinate for every bot linking it; a newer library version than any that asked repairs once, never an equal one,
+  and an older one may not write a fact the store holds as another type, both under the store's lock (`FactStore.at`).
 
 ## Rules
 

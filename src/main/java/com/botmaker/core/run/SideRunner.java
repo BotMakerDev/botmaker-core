@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run;
 
+import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.run.agent.RunEnd;
 import com.botmaker.core.run.claims.HeldRun;
@@ -94,7 +95,10 @@ public final class SideRunner implements SideRuns {
         if (!resolved.problems().isEmpty()) {
             throw new IOException("Its libraries did not resolve: " + resolved.problems().getFirst());
         }
-        Variants.Base base = Variants.base(dir, any -> resolved.jars());
+        // The library-bots it links too (plan params-variants phase 5h).
+        List<String> jars = new ArrayList<>(resolved.jars());
+        jars.addAll(LinkedLibraries.classpath(dir, resolved.jars()));
+        Variants.Base base = Variants.base(dir, any -> jars);
         ProjectConfig config = base.config();
         Variants.Variant build = RunVariants.forRun(base, RunVariants.Values.ofClosed(config));
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));

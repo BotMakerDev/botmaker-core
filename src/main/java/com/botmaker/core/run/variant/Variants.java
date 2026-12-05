@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run.variant;
 
+import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.runtime.JavacRelease;
@@ -70,7 +71,10 @@ public final class Variants {
             if (!resolved.problems().isEmpty()) {
                 throw new IOException("Its libraries did not resolve: " + resolved.problems().getFirst());
             }
-            return resolved.jars();
+            // The library-bots it links, compiled against its jars (plan params-variants phase 5h).
+            List<String> jars = new ArrayList<>(resolved.jars());
+            jars.addAll(LinkedLibraries.classpath(dir, resolved.jars()));
+            return jars;
         };
 
         List<String> jars(Path dir) throws IOException;

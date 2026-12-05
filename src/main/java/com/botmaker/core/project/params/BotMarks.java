@@ -5,6 +5,7 @@ package com.botmaker.core.project.params;
 
 import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectFile;
@@ -200,8 +201,15 @@ public final class BotMarks {
             source(state, file).ifPresent(text -> units.add(BotParser.syntax(text)));
         }
         ParamIds.Owners owners = ownersOf.apply(bot.get(), units);
+        // The library-bots' own groups, owned by each library (plan params-variants phase 5h); never the bot's.
+        List<CompilationUnit> all = new ArrayList<>(units);
+        for (LinkedLibraries.Library library : LinkedLibraries.of(config.projectPath())) {
+            List<CompilationUnit> own = library.paramsUnits();
+            owners = owners.withLibrary(library.owner(), own);
+            all.addAll(own);
+        }
         List<ParamDeclaration> out = new ArrayList<>();
-        for (CompilationUnit unit : units) {
+        for (CompilationUnit unit : all) {
             for (Object each : unit.types()) {
                 if (!(each instanceof TypeDeclaration type) || BotAnnotation.PARAM.on(type) == null) continue;
                 GroupName group = GroupName.of(type);
@@ -216,7 +224,7 @@ public final class BotMarks {
         Map<ParamKey, ParamKey> renamed = new LinkedHashMap<>();
         find(config, state).ifPresent(marker -> source(state, marker.file()).ifPresent(text ->
                 BotMarker.renames(text, marker.name()).forEach((from, to) -> renamed.put(
-                        new ParamKey(owners.bot(), from), new ParamKey(owners.bot(), to)))));
+                        new ParamKey(bot.get(), from), new ParamKey(bot.get(), to)))));
         return new Declared(out, renamed);
     }
 

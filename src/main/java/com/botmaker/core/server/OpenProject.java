@@ -6,6 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.calls.CallLinks;
+import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.assist.AssistTurn;
 import com.botmaker.core.assist.LiveBot;
 import com.botmaker.core.edit.CoreEditor;
@@ -182,11 +183,21 @@ public final class OpenProject implements AutoCloseable {
             }
 
             private static MavenService.Resolution resolved(ProjectConfig config) throws IOException {
+                MavenService.Resolution resolution;
                 try {
-                    return MavenService.resolve(config.projectPath(), ProgressReporter.NONE);
+                    resolution = MavenService.resolve(config.projectPath(), ProgressReporter.NONE);
                 } catch (RuntimeException e) {
                     throw new IOException("Couldn't resolve the bot's libraries: " + e.getMessage(), e);
                 }
+                // The library-bots it links, compiled against its jars (plan params-variants phase 5h).
+                List<String> jars = new ArrayList<>(resolution.jars());
+                List<String> problems = new ArrayList<>(resolution.problems());
+                try {
+                    jars.addAll(LinkedLibraries.classpath(config.projectPath(), resolution.jars()));
+                } catch (IOException | RuntimeException e) {
+                    problems.add(e.getMessage());
+                }
+                return new MavenService.Resolution(jars, problems);
             }
 
             @Override

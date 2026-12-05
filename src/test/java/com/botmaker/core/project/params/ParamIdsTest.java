@@ -110,6 +110,49 @@ class ParamIdsTest {
         assertEquals(Optional.empty(), ParamIds.keyOf(method(farm, "gold"), owners(MARKER, farm)));
     }
 
+    /** A library-bot's marker owns its ids in every bot that links it: the library's coordinate, never the bot's. */
+    @Test
+    void libraryMarkerOwnsIds() {
+        Coordinate library = Coordinate.of("com.example", "market");
+        CompilationUnit marker = SourceParser.parse(JavaLevel.LATEST, """
+                package com.market.params.bot;
+
+                import com.botmaker.bot.params.Param;
+
+                @Param.Marker
+                public @interface MarketParam {
+                    Id value();
+
+                    enum Id { PRICE }
+                }
+                """);
+        CompilationUnit prices = SourceParser.parse(JavaLevel.LATEST, """
+                package com.market.params.bot;
+
+                import com.botmaker.bot.params.Param;
+
+                @Param
+                public class Prices {
+                    @MarketParam(MarketParam.Id.PRICE)
+                    public static int price() { return 0; }
+                }
+                """);
+        Coordinate quests = Coordinate.of("com.example", "quests");
+        ParamIds.Owners farm = owners(MARKER).withLibrary(library, List.of(marker, prices));
+        ParamIds.Owners other = new ParamIds.Owners(quests, Set.of(), plugins())
+                .withLibrary(library, List.of(marker, prices));
+
+        ParamKey price = new ParamKey(library, "PRICE");
+        assertEquals(Optional.of(price), ParamIds.keyOf(method(prices, "price"), farm));
+        assertEquals(Optional.of(price), ParamIds.keyOf(method(prices, "price"), other), "one id in both bots");
+        CompilationUnit own = group("""
+                    @FarmParam(FarmParam.Id.GOLD)
+                    public int gold() { return 1; }
+                """);
+        assertEquals(Optional.of(new ParamKey(BOT, "GOLD")), ParamIds.keyOf(method(own, "gold"), farm),
+                "the bot's own marker stays the bot's");
+    }
+
     @Test
     void aBotWhoseCoordinateIsAPluginsIsRefused() {
         CompilationUnit farm = group("");

@@ -55,14 +55,32 @@ public final class ParamIds {
      *
      * @param bot           the bot's coordinate
      * @param botMarkers    the canonical names of the bot's own markers ({@link #botMarkers})
-     * @param pluginMarkers each plugin marker's canonical name, to its plugin's coordinate
+     * @param pluginMarkers  each plugin marker's canonical name, to its plugin's coordinate
+     * @param libraryMarkers each marker a library-bot the bot links declares, to the library's coordinate (plan phase
+     *                       5h): the library owns its ids in every bot that links it
      */
-    public record Owners(Coordinate bot, Set<String> botMarkers, Map<String, Coordinate> pluginMarkers) {
+    public record Owners(Coordinate bot, Set<String> botMarkers, Map<String, Coordinate> pluginMarkers,
+                         Map<String, Coordinate> libraryMarkers) {
 
         public Owners {
             Objects.requireNonNull(bot, "bot");
             botMarkers = Set.copyOf(botMarkers);
             pluginMarkers = Map.copyOf(pluginMarkers);
+            libraryMarkers = Map.copyOf(libraryMarkers);
+        }
+
+        /** The owners of a bot that links no library. */
+        public Owners(Coordinate bot, Set<String> botMarkers, Map<String, Coordinate> pluginMarkers) {
+            this(bot, botMarkers, pluginMarkers, Map.of());
+        }
+
+        /** These owners and the markers of {@code library}'s own {@code units}, owned by {@code library}. */
+        public Owners withLibrary(Coordinate library, Collection<CompilationUnit> units) {
+            Map<String, Coordinate> libraries = new LinkedHashMap<>(libraryMarkers);
+            for (String marker : ParamIds.botMarkers(units)) {
+                if (!botMarkers.contains(marker)) libraries.putIfAbsent(marker, library);
+            }
+            return new Owners(bot, botMarkers, pluginMarkers, libraries);
         }
 
         /** The owners of {@code units}' marks: the bot's markers found in them, the plugins' from {@code plugins}. */
@@ -149,6 +167,11 @@ public final class ParamIds {
             owners.pluginMarkers().forEach((marker, plugin) -> {
                 if (SourceNames.refersTo(annotation.getTypeName(), marker)) {
                     out.add(new Mark(plugin, marker, constant.get()));
+                }
+            });
+            owners.libraryMarkers().forEach((marker, library) -> {
+                if (SourceNames.refersTo(annotation.getTypeName(), marker)) {
+                    out.add(new Mark(library, marker, constant.get()));
                 }
             });
         }

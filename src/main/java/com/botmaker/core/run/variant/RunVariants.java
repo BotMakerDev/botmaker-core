@@ -5,6 +5,7 @@ package com.botmaker.core.run.variant;
 
 import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.ParamKey;
+import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.project.BotIdentity;
 import com.botmaker.core.project.ProjectConfig;
@@ -236,7 +237,7 @@ public final class RunVariants {
                 FactStore.of(HostFolders.root(), scope.owner()).commit(scope.folder(), "Facts of an earlier run")
                         .ifPresent(why -> System.err.println("[BotMaker] " + why));
             }
-            layers.add(factsLayer(values.declared(), scopes));
+            layers.add(factsLayer(base.config(), values.declared(), scopes));
         }
         Map<GroupName, String> sources;
         try {
@@ -311,12 +312,23 @@ public final class RunVariants {
         return null;
     }
 
+    /**
+     * The facts {@code owner} declares, as the bot in {@code config} reads them: a library-bot's at the version the bot
+     * links, so the newest version serves and repairs them (plan phase 5h); the bot's own at none, its one writer.
+     */
+    static FactStore store(ProjectConfig config, Coordinate owner) {
+        Optional<String> version = LinkedLibraries.of(config.projectPath()).stream()
+                .filter(library -> library.owner().equals(owner)).map(LinkedLibraries.Library::version).findFirst();
+        return FactStore.of(HostFolders.root(), owner).at(version);
+    }
+
     /** The facts kept in each group's scope, as a layer carrying their read times. */
-    private static VariantSource.Layer factsLayer(BotMarks.Declared declared, Map<GroupName, FactScope> scopes) {
+    private static VariantSource.Layer factsLayer(ProjectConfig config, BotMarks.Declared declared,
+                                                  Map<GroupName, FactScope> scopes) {
         Map<ParamKey, String> bodies = new LinkedHashMap<>();
         Map<ParamKey, Instant> kept = new LinkedHashMap<>();
         for (FactScope scope : new LinkedHashSet<>(scopes.values())) {
-            FactStore.of(HostFolders.root(), scope.owner()).facts(scope.folder(), declared).forEach((fact, value) -> {
+            store(config, scope.owner()).facts(scope.folder(), declared).forEach((fact, value) -> {
                 boolean ofThisScope = declared.of(fact).map(each -> scope.equals(scopes.get(each.group())))
                         .orElse(false);
                 if (!ofThisScope) return;
@@ -382,7 +394,7 @@ public final class RunVariants {
         if (parameter.isEmpty()) return Optional.of("the bot declares no parameter " + key + " now");
         FactScope scope = facts.get(parameter.get().group());
         if (scope != null) {
-            FactStore store = FactStore.of(HostFolders.root(), scope.owner());
+            FactStore store = store(config, scope.owner());
             return java.isEmpty() ? store.forget(scope, key, at) : store.keep(scope, parameter.get(), java, at);
         }
         Optional<BotValues> values = values(config);

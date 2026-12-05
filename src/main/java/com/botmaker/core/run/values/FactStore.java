@@ -15,6 +15,8 @@ import com.botmaker.java.grammar.TypeNodes;
 import com.botmaker.java.parse.JavaLevel;
 import org.apache.maven.model.Model;
 import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
+import org.eclipse.aether.util.version.GenericVersionScheme;
+import org.eclipse.aether.version.InvalidVersionSpecificationException;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
@@ -46,6 +48,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -77,21 +80,38 @@ public final class FactStore {
     /** A fact a run read: its value's Java and when it was read. */
     public record Fact(String java, Instant at) {}
 
+    /** The file naming the newest version of the owner's declarations that read or kept facts here. */
+    static final String NEWEST = "newest-version";
+    private static final GenericVersionScheme VERSIONS = new GenericVersionScheme();
+
     private final ValueProject project;
     private final Path root;
     private final Coordinate owner;
     private final Object lock;
+    /** The version of the owner's declarations this store is asked through; empty when unknown. */
+    private final Optional<String> version;
 
-    private FactStore(Path root, Coordinate owner) {
+    private FactStore(Path root, Coordinate owner, Optional<String> version) {
         this.project = new ValueProject(root, "the facts of " + owner.artifactId() + " on this PC");
         this.root = root;
         this.owner = owner;
         this.lock = LOCKS.computeIfAbsent(root.toAbsolutePath().normalize(), key -> new Object());
+        this.version = version.filter(text -> !text.isBlank());
     }
 
     /** The facts {@code owner} declares, under {@code configRoot}; nothing is made on disk yet. */
     public static FactStore of(Path configRoot, Coordinate owner) {
-        return new FactStore(folder(configRoot, owner), owner);
+        return new FactStore(folder(configRoot, owner), owner, Optional.empty());
+    }
+
+    /**
+     * This store asked by a bot whose declarations of the owner's facts are at {@code version}: the bot's own version,
+     * or the version of a library-bot it links (plan phase 5h). The store records the newest version that asked; a
+     * newer one repairs once, its {@link #facts} dropping what its declarations no longer take, and an older version may
+     * not write a fact whose type the store holds differently. Empty: neither.
+     */
+    public FactStore at(Optional<String> version) {
+        return new FactStore(root, owner, version);
     }
 
     /** {@code <configRoot>/facts/<groupId>/<artifactId>}, each part a folder name {@link Coordinate} checked. */
@@ -111,6 +131,18 @@ public final class FactStore {
     public Map<ParamKey, Fact> facts(String folder, BotMarks.Declared declared) {
         Map<ParamKey, ParamDeclaration> byKey = new LinkedHashMap<>();
         for (ParamDeclaration each : declared.parameters()) byKey.putIfAbsent(each.key(), each);
+        if (version.isPresent() && Files.isDirectory(root.resolve(folder))) {
+            // A version newer than the newest that asked repairs, once: what it no longer declares, or declares of
+            // another type, goes. Never at an equal version, so a library half-edited in dev mode wipes nothing.
+            // Decided under the lock, against what another core may have written meanwhile.
+            change(folder, (entries, owners) -> {
+                if (!upgrades()) return;
+                entries.removeIf(entry -> {
+                    ParamDeclaration now = byKey.get(entry.key());
+                    return now == null || !TypeNodes.same(entry.method().getReturnType2(), now.type());
+                });
+            }).ifPresent(why -> System.err.println("[BotMaker] " + why));
+        }
         Map<ParamKey, Fact> out = new LinkedHashMap<>();
         // Under the file lock too: another core may be writing this scope.
         Optional<String> unread = locked(() -> {
@@ -138,12 +170,21 @@ public final class FactStore {
         check(scope);
         Expression value = SourceParser.expression(JavaLevel.LATEST, java);
         if (value == null) return Optional.of("“" + java + "” is not a value Java reads.");
+        AtomicReference<String> reshaped = new AtomicReference<>();
         Optional<String> kept = change(scope.folder(), (entries, owners) -> {
+            // Under the lock: an older version may not write a fact a newer one keeps as another type.
+            if (older() && entries.stream().anyMatch(entry -> entry.key().equals(fact.key())
+                    && !TypeNodes.same(entry.method().getReturnType2(), fact.type()))) {
+                reshaped.set(fact.key() + " is kept as another type by a newer version of " + owner + " ("
+                        + newest().orElse("") + ") than this bot's (" + version.orElse("") + ").");
+                return;
+            }
             if (newer(scope, entries, fact.key(), at)) return;
             entries.removeIf(entry -> entry.key().equals(fact.key()));
             entries.add(BotValues.Entry.of(fact, value).kept(at));
             owners.put(fact.marker(), fact.key().owner());
         });
+        if (reshaped.get() != null) return Optional.of(reshaped.get());
         if (kept.isEmpty() && !scope.owned()) commitLater(scope.folder());
         return kept;
     }
@@ -181,7 +222,10 @@ public final class FactStore {
         return locked(() -> {
             if (!project.isProject() || !Files.isDirectory(root.resolve(folder))) return Optional.empty();
             try {
-                project.vcs().checkpointOnly(VersionOrigin.SAVE, label, List.of(folder, BotValues.OWNERS));
+                // A commit of only some paths refuses one git never saw: the version file is there once one asked.
+                List<String> paths = Files.isRegularFile(root.resolve(NEWEST))
+                        ? List.of(folder, BotValues.OWNERS, NEWEST) : List.of(folder, BotValues.OWNERS);
+                project.vcs().checkpointOnly(VersionOrigin.SAVE, label, paths);
                 return Optional.empty();
             } catch (IOException | RuntimeException e) {
                 return Optional.of("Could not record \"" + label + "\" in " + project.whose() + ": " + e.getMessage());
@@ -195,6 +239,47 @@ public final class FactStore {
         TIMER.schedule(() -> commit(folder, "Shared facts")
                         .ifPresent(why -> System.err.println("[BotMaker] " + why)),
                 SHARED_COMMIT.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    /** The newest version of the owner's declarations that wrote here; empty before any. */
+    private Optional<String> newest() {
+        try {
+            Path file = root.resolve(NEWEST);
+            return Files.isRegularFile(file) ? Optional.of(Files.readString(file).strip()).filter(t -> !t.isEmpty())
+                    : Optional.empty();
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Whether this store is asked at a version no older than the newest that wrote here: it serves and repairs. */
+    private boolean serves() {
+        if (version.isEmpty()) return false;
+        Optional<String> newest = newest();
+        return newest.isEmpty() || compare(version.get(), newest.get()) >= 0;
+    }
+
+    /** Whether this store is asked at a version newer than the newest that wrote here: it repairs once. */
+    private boolean upgrades() {
+        if (version.isEmpty()) return false;
+        Optional<String> newest = newest();
+        return newest.isPresent() && compare(version.get(), newest.get()) > 0;
+    }
+
+    /** Whether this store is asked at a version older than the newest that wrote here. */
+    private boolean older() {
+        if (version.isEmpty()) return false;
+        Optional<String> newest = newest();
+        return newest.isPresent() && compare(version.get(), newest.get()) < 0;
+    }
+
+    /** Maven's order of versions; text order for one Maven cannot read. */
+    private static int compare(String a, String b) {
+        try {
+            return VERSIONS.parseVersion(a).compareTo(VERSIONS.parseVersion(b));
+        } catch (InvalidVersionSpecificationException unread) {
+            return a.compareTo(b);
+        }
     }
 
     private void check(FactScope scope) {
@@ -234,7 +319,10 @@ public final class FactStore {
             change.apply(entries, owners);
             Map<Path, String> after = new TreeMap<>();
             BotValues.layOut(scope, entries, after);
-            if (before.equals(after) && owners.equals(BotValues.readOwners(root))) return Optional.empty();
+            boolean newVersion = serves() && !version.equals(newest());
+            if (before.equals(after) && owners.equals(BotValues.readOwners(root)) && !newVersion) {
+                return Optional.empty();
+            }
             Optional<String> made = project.ready(this::writePom, IGNORED);
             if (made.isPresent()) return made;
             try {
@@ -247,6 +335,7 @@ public final class FactStore {
                     Files.writeString(each.getKey(), each.getValue());
                 }
                 BotValues.writeOwners(root, owners);
+                if (newVersion) Files.writeString(root.resolve(NEWEST), version.orElseThrow() + "\n");
             } catch (IOException | UncheckedIOException e) {
                 return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
             }
