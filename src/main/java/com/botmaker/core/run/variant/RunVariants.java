@@ -221,8 +221,11 @@ public final class RunVariants {
     private static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts,
                                List<VariantSource.Layer> last) throws IOException {
         List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
-        // The identity comes from this PC's values and the row, never from its own edits: they cannot change who it is.
-        RunKeys keys = keys(base, values, more);
+        // The identity comes from this PC's values, the row and a caller's sets, never from its own edits: they cannot
+        // change who it is. A called run is who its caller says, so its facts are that identity's.
+        List<VariantSource.Layer> keyed = new ArrayList<>(more);
+        keyed.addAll(last);
+        RunKeys keys = keys(base, values, keyed);
         Optional<String> identity;
         try {
             identity = values.own().isEmpty() ? Optional.empty() : Identities.folder(keys);

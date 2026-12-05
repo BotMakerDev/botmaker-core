@@ -4,8 +4,10 @@
 package com.botmaker.core.run.variant;
 
 import com.botmaker.bot.params.Param;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarker;
+import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.run.claims.PoolSources;
 import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.locks.ScopeKey;
@@ -36,6 +38,7 @@ class RunKeysTest {
     private static final String PLAYER = "com.keybot.Shapes$Player";
     private static final String IDENTITY = "com.botmaker.bot.keys.Key$Identity";
     private static final ScopeKey.Part WORLD = new ScopeKey.Part("sdk.GameAxis", "WORLD", "w1");
+    private static final GroupName GAME = new GroupName(List.of("com", "keybot", "params", "bot"), "Game");
 
     @TempDir
     Path root;
@@ -69,6 +72,25 @@ class RunKeysTest {
         assertTrue(nobody.of(IDENTITY).isEmpty(), "none() is no identity: " + nobody);
         assertTrue(nobody.of(PLAYER).isEmpty());
         assertTrue(nobody.of(SERVER).isPresent(), "the other keys stay");
+    }
+
+    /** A caller's set of the called bot's identity keys the called run, so its facts are that account's. */
+    @Test
+    void aCallsSetKeysTheCalledRun() throws Exception {
+        ProjectConfig config = project(root.resolve("called"), "s12", "Shapes.Player.none()");
+        Variants.Base base = Variants.base(config.projectPath(), RunKeysTest::botApi);
+        RunVariants.Values values = RunVariants.Values.ofClosed(config);
+        ParamKey player = values.declared().at(GAME, "player").orElseThrow().key();
+
+        RunKeys alice = RunVariants.called(base, values, List.of(), new VariantSource.Layer("the call's sets",
+                Map.of(player, "Shapes.Player.of(\"alice\")"))).keys();
+        RunKeys bob = RunVariants.called(base, values, List.of(), new VariantSource.Layer("the call's sets",
+                Map.of(player, "Shapes.Player.of(\"bob\")"))).keys();
+
+        assertTrue(alice.of(IDENTITY).isPresent(), alice.toString());
+        assertNotEquals(alice.of(IDENTITY), bob.of(IDENTITY));
+        assertEquals(keysOf("s12", "Shapes.Player.of(\"alice\")").of(IDENTITY), alice.of(IDENTITY),
+                "set or default, one account is one key");
     }
 
     @Test

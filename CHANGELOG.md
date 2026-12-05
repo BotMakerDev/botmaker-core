@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A called bot's facts follow the account its caller set (2026-12-05, plan `2026-12-04-params-variants.md` phase 10):
+  a called run's keys read the call's sets too, so `Bots.x().account(a).run()` files what the called bot read under
+  `a`, and a call for another account starts without it. Before, every called run of a bot shared one folder.
 - `mark_params` (2026-12-05, plan `2026-12-04-params-variants.md` phase 10, the user's call): an MCP tool that gives
   each parameter of the bot with no id a constant of the bot's own marker (`BotMarks.markAll`), the marker written
   first when the bot has none. A bot made before ids had no way to run or be called: phase 8 removed the open-time
