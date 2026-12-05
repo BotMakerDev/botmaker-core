@@ -218,6 +218,11 @@ per user.
   open runs on `run.variant.Variants` (a base per source hash, a variant of changed groups over it, below
   `target/botmaker-variants/`), never `target/classes`; the open bot's base is its own compile (`Variants.over`). A
   run's change of a `DURING_RUN` parameter comes back as a `RunKept.KIND` ask, kept by the run's `RunTelemetry.Keeper`.
+  Values per identity (2026-12-05, phase 5f): the bot's first parameter of a `Key.Identity` type is the run's identity
+  (`run.variant.Identities`); its own edits are `BotValues.identity(<hash>)`, laid between this PC's values and the
+  pool row, the identity itself read without them. The Parameters window's pick is bound around its own calls only
+  (`ThisPcValues.as`, a `ScopedValue`), never kept in `ProjectState`: the Runner, a run page and the assistant always
+  see this PC's values.
   A fact is kept too (2026-12-05, phase 5e): a group carrying bot-api's `params.Facts`, the bot's whatever its plugins
   (the user's call), whose `scope` names the key types it is filed by (`run.variant.FactGroups` reads it off the base's
   classes by binary name, the bot's copy not being the core's class; a scope that does not read drops the group). Its

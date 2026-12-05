@@ -119,6 +119,9 @@ public final class BotValues {
     /** Where the values of each bot a bot calls are kept, in its own project. */
     public static final String CALLS = "calls";
 
+    /** Where an identity's own values are kept, in the bot's project: a folder per identity, named by its hash. */
+    public static final String IDENTITY = "identity";
+
     private final ValueProject project;
     /** Where these values' files are: the project's folder, or a called bot's folder under its {@value #CALLS}. */
     private final Path root;
@@ -140,10 +143,10 @@ public final class BotValues {
         });
     }
 
-    private BotValues(BotValues top, Coordinate called) {
+    private BotValues(BotValues top, Path root, Coordinate bot) {
         this.project = top.project;
-        this.root = top.root.resolve(CALLS).resolve(called.groupId()).resolve(called.artifactId());
-        this.bot = called;
+        this.root = root;
+        this.bot = bot;
         this.projectBot = top.projectBot;
         this.lock = top.lock;
         this.history = top.history;
@@ -163,7 +166,24 @@ public final class BotValues {
      */
     public BotValues calls(Coordinate called) {
         if (!root.equals(project.folder())) throw new IllegalStateException("only a top bot keeps its calls' values");
-        return new BotValues(this, called);
+        return new BotValues(this, root.resolve(CALLS).resolve(called.groupId()).resolve(called.artifactId()), called);
+    }
+
+    /**
+     * The values of one identity of this bot (spec § Values per account): kept in this bot's project under
+     * {@code identity/<folder>/}, each change a commit of it and undone by its {@link #history}. They lie over this
+     * PC's values for a run of that identity, and under its pool row.
+     *
+     * @param folder the identity's folder name, its keyed hash ({@link ScopeHash}): 24 hex digits
+     * @throws IllegalStateException    on a view already: only the bot's own values have identities
+     * @throws IllegalArgumentException when {@code folder} is not such a hash
+     */
+    public BotValues identity(String folder) {
+        if (!root.equals(project.folder())) throw new IllegalStateException("only a bot's own values have identities");
+        if (folder == null || !folder.matches("[0-9a-f]{24}")) {
+            throw new IllegalArgumentException("not an identity's folder name: " + folder);
+        }
+        return new BotValues(this, root.resolve(IDENTITY).resolve(folder), bot);
     }
 
     /**

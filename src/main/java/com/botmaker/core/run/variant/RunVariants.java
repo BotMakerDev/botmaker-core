@@ -53,6 +53,9 @@ public final class RunVariants {
     /** The layer of the facts kept on this PC, as a refusal names it. */
     public static final String FACTS = "the facts kept on this PC";
 
+    /** The layer of the run's identity's own values, as a refusal names it. */
+    public static final String IDENTITY = "the values of the run's identity";
+
     private static final ClassDesc LIST = ClassDesc.of("java.util.List");
 
     private RunVariants() {}
@@ -64,15 +67,21 @@ public final class RunVariants {
      *
      * @param declared what the bot declares now ({@link BotMarks#declared})
      * @param thisPc   the user's values over it; empty when the bot's pom names no coordinate
+     * @param own      the bot's own values on this PC, whose identities' edits a run of one lays over {@code thisPc};
+     *                 empty for a called bot, whose values its top keeps
      */
-    public record Values(BotMarks.Declared declared, VariantSource.Layer thisPc) {
+    public record Values(BotMarks.Declared declared, VariantSource.Layer thisPc, Optional<BotValues> own) {
+
+        public Values {
+            Objects.requireNonNull(own, "own");
+        }
 
         /** The values of the open bot: its plugins are loaded, so {@code declared} knows their marks. */
         public static Values of(ProjectConfig config, BotMarks.Declared declared) {
             Optional<BotValues> values = values(config);
-            if (values.isEmpty()) return new Values(declared, new VariantSource.Layer(THIS_PC, Map.of()));
+            if (values.isEmpty()) return new Values(declared, new VariantSource.Layer(THIS_PC, Map.of()), values);
             values.get().refit(declared);
-            return new Values(declared, new VariantSource.Layer(THIS_PC, values.get().bodies()));
+            return new Values(declared, new VariantSource.Layer(THIS_PC, values.get().bodies()), values);
         }
 
         /**
@@ -82,7 +91,7 @@ public final class RunVariants {
         public static Values ofClosed(ProjectConfig config) {
             Optional<BotValues> values = values(config);
             BotMarks.Declared declared = BotMarks.declared(config, values.map(BotValues::owners).orElse(Map.of()));
-            return values.isEmpty() ? new Values(declared, new VariantSource.Layer(THIS_PC, Map.of()))
+            return values.isEmpty() ? new Values(declared, new VariantSource.Layer(THIS_PC, Map.of()), values)
                     : of(config, declared);
         }
 
@@ -96,7 +105,7 @@ public final class RunVariants {
             owners.putAll(stored.owners());
             BotMarks.Declared declared = BotMarks.declared(config, owners);
             stored.refit(declared);
-            return new Values(declared, new VariantSource.Layer(THIS_PC, stored.bodies()));
+            return new Values(declared, new VariantSource.Layer(THIS_PC, stored.bodies()), Optional.empty());
         }
 
         /**
@@ -140,13 +149,17 @@ public final class RunVariants {
      * @param variant what it runs
      * @param facts   each facts group of the bot to the {@link FactScope} its facts are kept in for this run: what the
      *                run's keeper files a fact it reads in
-     * @param keys    the run's value of each key type ({@link #keys}): what fills its locks' key parts
+     * @param keys     the run's value of each key type ({@link #keys}): what fills its locks' key parts
+     * @param identity the folder of the identity the run is ({@link Identities#folder}), whose edits it started on;
+     *                 empty for a run of none, or a called run
      */
-    public record Start(Variants.Variant variant, Map<GroupName, FactScope> facts, RunKeys keys) {
+    public record Start(Variants.Variant variant, Map<GroupName, FactScope> facts, RunKeys keys,
+                        Optional<String> identity) {
 
         public Start {
             facts = Map.copyOf(facts);
             Objects.requireNonNull(keys, "keys");
+            Objects.requireNonNull(identity, "identity");
         }
     }
 
@@ -182,18 +195,32 @@ public final class RunVariants {
     }
 
     /**
-     * {@code base} with {@code values}, then each of {@code more} in order, then the facts kept in each group's scope
-     * ({@code facts}), compiled over it; {@code base} itself when no layer changes a group. Facts of a scope the run
-     * owns that an earlier run left uncommitted (a core that stopped mid-run) are committed first.
+     * {@code base} with {@code values}, then the edits of the identity the run is (spec § Values per account), then each
+     * of {@code more} in order, then the facts kept in each group's scope ({@code facts}), compiled over it; {@code base}
+     * itself when no layer changes a group. Facts of a scope the run owns that an earlier run left uncommitted (a core
+     * that stopped mid-run) are committed first.
      *
      * @throws IOException naming the parameter and the layer when a value is not Java, or the group it changes does not
-     *                     compile; or when this PC's facts cannot be named
+     *                     compile; or when this PC's facts or identities cannot be named
      */
     public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts)
             throws IOException {
         List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
-        layers.addAll(more);
+        // The identity comes from this PC's values and the row, never from its own edits: they cannot change who it is.
         RunKeys keys = keys(base, values, more);
+        Optional<String> identity;
+        try {
+            identity = values.own().isEmpty() ? Optional.empty() : Identities.folder(keys);
+            if (identity.isPresent()) {
+                BotValues mine = values.own().get().identity(identity.get());
+                mine.refit(values.declared());
+                Map<ParamKey, String> bodies = mine.bodies();
+                if (!bodies.isEmpty()) layers.add(new VariantSource.Layer(IDENTITY, bodies));
+            }
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        }
+        layers.addAll(more);
         Map<GroupName, FactGroups.Group> groups = FactGroups.of(base.classpath(), values.declared());
         PoolSources.Start run = facts.run().filled(keys);
         Map<GroupName, FactScope> scopes;
@@ -219,7 +246,7 @@ public final class RunVariants {
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
-        return new Start(Variants.variant(base, sources), scopes, keys);
+        return new Start(Variants.variant(base, sources), scopes, keys, identity);
     }
 
     /** {@link #start}'s variant: a run whose facts are not kept. */
@@ -251,7 +278,7 @@ public final class RunVariants {
     }
 
     /** Whether {@code written} is a call {@code Type.none()}: a key's "no value", which keys nothing. */
-    private static boolean isNone(String written) {
+    static boolean isNone(String written) {
         return JavaValue.parse(written).map(JavaValue::node)
                 .filter(MethodInvocation.class::isInstance).map(MethodInvocation.class::cast)
                 .filter(call -> call.getName().getIdentifier().equals("none") && call.arguments().isEmpty()
@@ -265,7 +292,7 @@ public final class RunVariants {
     }
 
     /** {@code java} written one way, so the same value spelled twice keys the same facts; as it is when it cannot be. */
-    private static String written(String java) {
+    static String written(String java) {
         try {
             return JavaValue.parse(java).map(Canonical::of).orElse(java.strip());
         } catch (Canonical.Unwritten e) {
@@ -274,7 +301,7 @@ public final class RunVariants {
     }
 
     /** The value {@code declaration} returns, its author's default, {@linkplain #written written}; null when none. */
-    private static String defaultOf(ParamDeclaration declaration) {
+    static String defaultOf(ParamDeclaration declaration) {
         if (declaration.method().getBody() == null) return null;
         for (Object statement : declaration.method().getBody().statements()) {
             if (statement instanceof ReturnStatement returned && returned.getExpression() != null) {
@@ -340,6 +367,17 @@ public final class RunVariants {
     public static Optional<String> keep(ProjectConfig config, BotMarks.Declared declared, Map<ParamKey, String> started,
                                         Map<GroupName, FactScope> facts, ParamKey key, String java, Instant at,
                                         String label) {
+        return keep(config, declared, started, facts, Optional.empty(), key, java, at, label);
+    }
+
+    /**
+     * {@link #keep(ProjectConfig, BotMarks.Declared, Map, Map, ParamKey, String, Instant, String)} of a run of the
+     * identity whose folder is {@code identity} ({@link Start#identity}): a change of a parameter that identity has an
+     * edit of goes to that edit, so its next run starts on it; any other to this PC's values.
+     */
+    public static Optional<String> keep(ProjectConfig config, BotMarks.Declared declared, Map<ParamKey, String> started,
+                                        Map<GroupName, FactScope> facts, Optional<String> identity, ParamKey key,
+                                        String java, Instant at, String label) {
         Optional<ParamDeclaration> parameter = declared.of(key);
         if (parameter.isEmpty()) return Optional.of("the bot declares no parameter " + key + " now");
         FactScope scope = facts.get(parameter.get().group());
@@ -349,9 +387,11 @@ public final class RunVariants {
         }
         Optional<BotValues> values = values(config);
         if (values.isEmpty()) return Optional.of("the bot's pom names no coordinate, so it keeps no values on this PC");
-        if (!java.isEmpty()) return values.get().write(parameter.get(), java, label);
+        BotValues target = identity.map(folder -> values.get().identity(folder))
+                .filter(mine -> mine.body(key).isPresent()).orElse(values.get());
+        if (!java.isEmpty()) return target.write(parameter.get(), java, label);
         String before = started.get(key);
-        return before == null ? values.get().forget(key, label) : values.get().write(parameter.get(), before, label);
+        return before == null ? target.forget(key, label) : target.write(parameter.get(), before, label);
     }
 
     /**
@@ -362,22 +402,33 @@ public final class RunVariants {
         private final ProjectConfig config;
         private final Map<GroupName, FactScope> facts;
         private final boolean factsOnly;
+        private final Optional<String> identity;
         private final Set<FactScope> written = ConcurrentHashMap.newKeySet();
 
-        private Kept(ProjectConfig config, Map<GroupName, FactScope> facts, boolean factsOnly) {
+        private Kept(ProjectConfig config, Map<GroupName, FactScope> facts, boolean factsOnly,
+                     Optional<String> identity) {
             this.config = config;
             this.facts = Map.copyOf(facts);
             this.factsOnly = factsOnly;
+            this.identity = identity;
         }
 
         /** A run that keeps every change: the open bot's runs. */
         public static Kept all(ProjectConfig config, Map<GroupName, FactScope> facts) {
-            return new Kept(config, facts, false);
+            return all(config, facts, Optional.empty());
+        }
+
+        /**
+         * A run of the identity whose folder is {@code identity} that keeps every change, a change of a parameter the
+         * identity has an edit of going to that edit.
+         */
+        public static Kept all(ProjectConfig config, Map<GroupName, FactScope> facts, Optional<String> identity) {
+            return new Kept(config, facts, false, identity);
         }
 
         /** A run that keeps only its facts, its other changes lasting the run: a called run. */
         public static Kept factsOnly(ProjectConfig config, Map<GroupName, FactScope> facts) {
-            return new Kept(config, facts, true);
+            return new Kept(config, facts, true, Optional.empty());
         }
 
         /** {@link RunVariants#keep} of one change, refused when it is not a fact and this run keeps only facts. */
@@ -386,7 +437,7 @@ public final class RunVariants {
             Optional<FactScope> scope = declared.of(key).map(each -> facts.get(each.group()));
             if (scope.isEmpty() && factsOnly) return Optional.of("this run keeps no change for the next runs");
             scope.ifPresent(written::add);
-            return RunVariants.keep(config, declared, started, facts, key, java, at, label);
+            return RunVariants.keep(config, declared, started, facts, identity, key, java, at, label);
         }
 
         /** The run ended: each scope it wrote facts in is committed, that folder only, as {@code label}. */

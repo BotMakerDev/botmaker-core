@@ -27,6 +27,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A bot's values on this PC: only what the user changed, by id, each change a commit, refitted without loss. */
@@ -68,6 +69,32 @@ class BotValuesTest {
         ProjectConfig config = project("tries");
 
         assertTrue(values().write(declared(config, TRIES), "1 +", "Set tries").isPresent());
+    }
+
+    @Test
+    void identityValuesAreApartAndInTheBotsHistory() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        BotValues alice = values.identity("a".repeat(24));
+
+        assertEquals(Optional.empty(), alice.write(declared(config, TRIES), "9", "Set tries for alice"));
+
+        assertEquals(Optional.of("9"), alice.body(TRIES));
+        assertEquals(Optional.empty(), values.body(TRIES), "this PC's values do not see an identity's");
+        assertEquals(Optional.empty(), values.identity("b".repeat(24)).body(TRIES));
+        assertEquals(values.folder().resolve(BotValues.IDENTITY).resolve("a".repeat(24)), alice.folder());
+        assertTrue(new ProjectVcs(values.folder()).history().stream()
+                        .anyMatch(each -> each.message().contains("alice")),
+                "an identity's edit is a commit of the bot's values");
+    }
+
+    @Test
+    void anIdentityIsAHashNeverAName() {
+        BotValues values = values();
+
+        assertThrows(IllegalArgumentException.class, () -> values.identity("alice"));
+        assertThrows(IllegalArgumentException.class, () -> values.identity("../" + "a".repeat(21)));
+        assertThrows(IllegalStateException.class, () -> values.identity("a".repeat(24)).identity("b".repeat(24)));
     }
 
     @Test

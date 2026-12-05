@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Values per identity (2026-12-05, plan `2026-12-04-params-variants.md` phase 5f): a bot's first parameter whose type
+  implements bot-api's `Key.Identity` is the run's identity, and each identity keeps its own edits in the bot's values
+  on this PC, under `identity/<hash>/` (`BotValues.identity`, the folder an HMAC of the identity's value under this PC's
+  secret). A run starts on this PC's values, then its identity's edits, then its pool row, then its facts
+  (`RunVariants.Start.identity`); a change it makes during the run of a parameter its identity has an edit of goes to
+  that edit. The identity comes from this PC's values and the row, never from its own edits. `ThisPcValues` shows and
+  edits the identity bound around a call by `ThisPcValues.as` (the Parameters window's own calls only); the identity
+  parameter is never edited per identity, nor made the starting value from one.
+  `CodeExecutionService.identities` lists the identities the Parameters window offers: the parameter's value now, then
+  its pools' candidates, read off the last compile.
 - Fact scopes (2026-12-05, plan `2026-12-04-params-variants.md` phase 5e): a run's facts are filed by its scope, not by
   its starting values. A facts group is one marked by bot-api's `params.Facts`, so a bot with no plugin keeps facts
   too; its scope is the run's start scope, every axis part and the key parts the group names, owned when it holds a

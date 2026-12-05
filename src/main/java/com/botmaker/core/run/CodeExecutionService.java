@@ -24,10 +24,10 @@ import com.botmaker.core.plugin.HostServices;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.params.BotMarks;
-import com.botmaker.core.project.params.GroupName;
 import com.botmaker.core.run.values.BotValues;
-import com.botmaker.core.run.values.FactScope;
 import com.botmaker.core.project.params.JavaParameter;
+import com.botmaker.core.project.params.ParamDeclaration;
+import com.botmaker.core.run.variant.Identities;
 import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.VariantSource;
 import com.botmaker.core.run.variant.Variants;
@@ -54,6 +54,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -343,7 +344,7 @@ public class CodeExecutionService {
                 ProcessBuilder pb = new ProcessBuilder(command)
                         .directory(config.projectPath().toFile());
 
-                startTelemetry(pb, held, start.facts(), calls);
+                startTelemetry(pb, held, start, calls);
                 readyHostValues();
                 currentRunningProcess = pb.start();
                 Variants.use(variant, currentRunningProcess.onExit());
@@ -757,13 +758,24 @@ public class CodeExecutionService {
      */
     private PoolSources.Read pools(StudioServices services, List<PoolSources.Declared> plugins, Path classes)
             throws PooledRuns.Refused {
+        return pools(config, state, services, plugins, classes);
+    }
+
+    /**
+     * {@link #pools(StudioServices, List, Path)} of the bot at {@code config}: also what the Parameters window's identity
+     * picker reads ({@link #identities}).
+     */
+    private static PoolSources.Read pools(ProjectConfig config, ProjectState state, StudioServices services,
+                                          List<PoolSources.Declared> plugins, Path classes)
+            throws PooledRuns.Refused {
+        String bot = SeveralRuns.bot(config.projectPath());
         // With no host services a plugin's pool has nothing to read its candidates from: the bot's own only.
-        if (services == null) return PoolSources.ofBot(bot(), JavaParameters.pools(config, state));
+        if (services == null) return PoolSources.ofBot(bot, JavaParameters.pools(config, state));
         HostParamScope scope = HostParamScope.over(services.pluginValues());
         try {
             List<JavaParameter> applying = JavaParameters.scan(config, state).stream().filter(scope::shown).toList();
             return PoolSources.of(plugins, BoundMethods.of(applying, config.sourceRoot(), classes),
-                    BoundMethods.ofType(applying, config.sourceRoot(), classes), PluginHost.grammar(), services, bot(), JavaParameters.pools(config, state));
+                    BoundMethods.ofType(applying, config.sourceRoot(), classes), PluginHost.grammar(), services, bot, JavaParameters.pools(config, state));
         } catch (Dealer.Failed e) {
             throw new PooledRuns.Refused(e.getMessage());
         } catch (RuntimeException | LinkageError e) {
@@ -800,6 +812,39 @@ public class CodeExecutionService {
             throw new PooledRuns.Refused("The plugins' pools could not be read: " + e);
         }
         return plugins;
+    }
+
+    /**
+     * The Parameters window's identity picker for the bot at {@code config} (spec § Values per account): its parameter
+     * whose type is a {@code Key.Identity}, and the identities it can be, its value now then every candidate of the pools
+     * that fill it. Read off the bot's last compile ({@link ProjectConfig#compiledOutputPath}) and its files, never an
+     * editor's state, so any thread may ask: empty when there is no compile, or the bot has no identity parameter. A
+     * pool that cannot be read offers nothing.
+     *
+     * @param jars the bot's resolved classpath, read where the editor's state is
+     */
+    public static Optional<Identities.Picker> identities(ProjectConfig config, List<String> jars) {
+        ProjectState state = null;
+        Path classes = config.compiledOutputPath();
+        if (!Files.isDirectory(classes)) return Optional.empty();
+        List<String> classpath = new ArrayList<>(List.of(classes.toString()));
+        classpath.addAll(jars);
+        BotMarks.Declared declared = BotMarks.declared(config, state, PluginHost.plugins());
+        Optional<ParamDeclaration> parameter;
+        try {
+            parameter = Identities.parameter(classpath, declared).flatMap(declared::of);
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+        if (parameter.isEmpty()) return Optional.empty();
+        Optional<PoolSources.Read> read;
+        try {
+            read = Optional.of(pools(config, state, HostServices.forProject(config), declaredPools(), classes));
+        } catch (PooledRuns.Refused e) {
+            read = Optional.empty();
+        }
+        return Optional.of(Identities.picker(parameter.get(),
+                Identities.current(RunVariants.values(config), parameter.get()), read));
     }
 
     private PooledRuns.Outcome startSeveralCompiled(ProjectState.Snapshot snapshot, SeveralAsk ask,
@@ -852,7 +897,7 @@ public class CodeExecutionService {
                     // its trace stays in its log, out of the one run's view.
                     TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
                             Optional.of(HeldRun.dealt(registry, runId)), calls,
-                            keeper(runId, start.facts()));
+                            keeper(runId, start));
                     Process process;
                     try {
                         process = builder.start();
@@ -943,23 +988,24 @@ public class CodeExecutionService {
      * Starts the loopback telemetry server (the Trace tab, and plugins' {@code Runs} listeners) and passes its
      * port and a random token to the bot. Best-effort: if it fails to bind, the bot still runs, untraced.
      */
-    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, Map<GroupName, FactScope> facts,
-                                CallHost calls) {
+    private void startTelemetry(ProcessBuilder pb, Optional<HeldRun> held, RunVariants.Start start, CallHost calls) {
         stopTelemetry();
         this.telemetryServer = RunTelemetry.start(events, telemetry, pb, held, calls,
-                keeper(held.map(HeldRun::runId).orElse(""), facts));
+                keeper(held.map(HeldRun::runId).orElse(""), start));
     }
 
     /**
-     * What keeps the changes the run {@code runId} makes during it: the values on this PC, for the next runs, read as
-     * they are when it starts (what a forget puts back), and its facts under the keys it started with ({@code facts},
-     * {@link RunVariants.Start#facts}). The parameters are read at each change, so one the user marks meanwhile is
-     * found.
+     * What keeps the changes the run {@code runId} makes during it: the values on this PC and of its identity
+     * ({@link RunVariants.Start#identity}), for the next runs, read as they are when it starts (what a forget puts
+     * back), and its facts under the keys it started with ({@link RunVariants.Start#facts}). The parameters are read at
+     * each change, so one the user marks meanwhile is found.
      */
-    RunTelemetry.Keeper keeper(String runId, Map<GroupName, FactScope> facts) {
-        Map<ParamKey, String> started = RunVariants.values(config).map(BotValues::bodies).orElse(Map.of());
+    RunTelemetry.Keeper keeper(String runId, RunVariants.Start start) {
+        Optional<BotValues> values = RunVariants.values(config);
+        Map<ParamKey, String> started = new LinkedHashMap<>(values.map(BotValues::bodies).orElse(Map.of()));
+        start.identity().ifPresent(folder -> values.ifPresent(mine -> started.putAll(mine.identity(folder).bodies())));
         String label = runId.isEmpty() ? "Changed during a run" : "Changed during run " + runId;
-        RunVariants.Kept kept = RunVariants.Kept.all(config, facts);
+        RunVariants.Kept kept = RunVariants.Kept.all(config, start.facts(), start.identity());
         return RunTelemetry.Keeper.of(
                 change -> kept.keep(BotMarks.declared(config, state, PluginHost.plugins()), started, change.key(),
                         change.java(), Instant.ofEpochMilli(change.atMillis()), label),

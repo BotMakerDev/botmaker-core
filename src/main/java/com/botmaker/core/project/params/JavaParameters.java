@@ -140,9 +140,12 @@ public final class JavaParameters {
         return ThisPcValues.of(config, state).map(mine -> mine.overlay(config, declared)).orElse(declared);
     }
 
-    /** The values on this PC that no parameter takes any more, kept until each is matched or discarded. */
+    /**
+     * The values on this PC, or of the picked identity ({@link ThisPcValues#as}), that no parameter takes any more,
+     * kept until each is matched or discarded.
+     */
     public static List<BotValues.Orphan> orphans(ProjectConfig config, ProjectState state) {
-        return ThisPcValues.of(config, state).map(mine -> mine.values().orphans()).orElse(List.of());
+        return ThisPcValues.of(config, state).map(mine -> mine.edited().orphans()).orElse(List.of());
     }
 
     /**
@@ -156,13 +159,13 @@ public final class JavaParameters {
         if (mine.isEmpty()) return Optional.of("The bot's pom names no coordinate, so it keeps no values on this PC.");
         Optional<ParamDeclaration> to = mine.get().declaration(config, parameter);
         if (to.isEmpty()) return Optional.of(parameter.name() + " has no id to take a value by.");
-        return mine.get().values().match(orphan, to.get(), "Matched " + orphan.method() + " to " + parameter.name());
+        return mine.get().edited().match(orphan, to.get(), "Matched " + orphan.method() + " to " + parameter.name());
     }
 
     /** Deletes {@code orphan} from this PC's values; empty when done, else why not. */
     public static Optional<String> discardOrphan(ProjectConfig config, ProjectState state, BotValues.Orphan orphan) {
         return ThisPcValues.of(config, state)
-                .map(mine -> mine.values().discard(orphan, "Discarded " + orphan.method()))
+                .map(mine -> mine.edited().discard(orphan, "Discarded " + orphan.method()))
                 .orElse(Optional.of("The bot's pom names no coordinate, so it keeps no values on this PC."));
     }
 
@@ -833,7 +836,8 @@ public final class JavaParameters {
             // A group's value is the user's on this PC, never the declaration's body: that is the author's default.
             Optional<ThisPcValues> mine = ThisPcValues.of(config, state);
             Optional<ParamDeclaration> declared = mine.flatMap(values -> values.declaration(config, parameter));
-            return declared.isPresent() && mine.get().values()
+            // With an identity picked, its own values; the identity parameter itself is never one of them.
+            return declared.isPresent() && mine.get().refusal(declared.get()).isEmpty() && mine.get().edited()
                     .write(declared.get(), initializer, "Set " + parameter.name()).isEmpty();
         }
         return rewrite(config, state, parameter.file(), source -> JavaParameterEdits.setValue(
@@ -902,6 +906,8 @@ public final class JavaParameters {
      */
     public static boolean makeStarting(ProjectConfig config, ProjectState state, JavaParameter parameter) {
         if (config == null || parameter == null || !parameter.group()) return false;
+        // An identity's value is its own: making it everyone's starting value is done from this PC's values.
+        if (ThisPcValues.picked().isPresent()) return false;
         Optional<JavaValue> shown = parameter.row().value();
         if (shown.isEmpty()) return false;
         boolean[] holds = {false};
@@ -917,10 +923,13 @@ public final class JavaParameters {
         return changed;
     }
 
-    /** Drops this PC's value of {@code parameter}, one commit; nothing when it has none. */
+    /**
+     * Drops this PC's value of {@code parameter}, or the picked identity's, one commit; nothing when it has none. An
+     * identity's reset leaves this PC's value, which it then follows.
+     */
     private static void dropMine(ProjectConfig config, ProjectState state, JavaParameter parameter, String label) {
         ThisPcValues.of(config, state).ifPresent(mine -> mine.declaration(config, parameter)
-                .ifPresent(declared -> mine.values().forget(declared.key(), label)));
+                .ifPresent(declared -> mine.edited().forget(declared.key(), label)));
     }
 
     /**
