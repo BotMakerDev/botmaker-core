@@ -96,6 +96,18 @@ class ManagedRepairsTest {
     }
 
     @Test
+    void aValueWhoseIdTheEnumDroppedIsRemovedToo(@TempDir Path dir) {
+        ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
+        Path greetings = holder(config, "Greetings");
+        BotIndex index = index(config, Map.of(greetings, GREETINGS.replace("GREETING_V1", "GREETING_V0")
+                .formatted(config.mainPackage())));
+
+        ManagedRepairs.Planned plan = ManagedRepairs.plan(index, LIVE, GRAMMAR, NOTE);
+
+        assertEquals(Set.of(greetings), plan.deleted(), "a constant the classpath lacks still marks the value");
+    }
+
+    @Test
     void aValueTheBotStillNamesIsKeptUnmarked(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
         Path greetings = holder(config, "Greetings");
