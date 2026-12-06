@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- `device install` with a file on the reference device keeps the game as a layer (2026-12-06, shared's
+  `Layers.fromFile`). While the reference runs, the install is refused, because it boots the AVD writable once no
+  copy of it runs. A Play-page install (`pkg`) on a reference is refused: a running copy forgets it.
 - A called bot's facts follow the account its caller set (2026-12-05, plan `2026-12-04-params-variants.md` phase 10):
   a called run's keys read the call's sets too, so `Bots.x().account(a).run()` files what the called bot read under
   `a`, and a call for another account starts without it. Before, every called run of a bot shared one folder.

@@ -22,6 +22,7 @@ import com.botmaker.shared.emulator.checks.EmulatorChecks;
 import com.botmaker.shared.emulator.checks.Fixes;
 import com.botmaker.shared.emulator.config.InstanceFacts;
 import com.botmaker.shared.emulator.google.SignInsRunning;
+import com.botmaker.shared.emulator.reference.Layers;
 import com.botmaker.shared.launch.EmulatorAppLauncher;
 import com.botmaker.shared.tools.UserDirs;
 
@@ -536,10 +537,16 @@ final class DeviceTools {
                 throw new IllegalArgumentException(install.file() + " is no file on this computer; give its absolute "
                         + "path.");
             }
+            // A reference device keeps a game as a layer, saved by a writable boot once none of its copies runs.
+            if (Layers.referenceOf(instance).isPresent()) return result(Layers.fromFile(instance, file, null));
             return result(EmulatorInstall.fromFile(running(instance), file, null));
         }
         if (install.pkg() == null || install.pkg().isBlank()) {
             throw new IllegalArgumentException("install needs a file, or a package for its Play page.");
+        }
+        if (Layers.referenceOf(instance).isPresent()) {
+            throw new IllegalArgumentException(instance.name() + " is a reference device: what is installed on a "
+                    + "running copy is gone when it stops. Install the game from its file.");
         }
         return result(EmulatorInstall.openStorePage(running(instance), pkg(install.pkg()), null));
     }
