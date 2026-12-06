@@ -8,6 +8,7 @@ import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.locks.TakenLock;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -163,35 +164,8 @@ public final class PooledRuns {
         DealHistory history = DealHistory.of(project);
         boolean allOrNone = ask.how() == SeveralAsk.How.ALL_OR_NONE;
         List<String> failed = new ArrayList<>();
-        record Held(Dealer.Row row, String runId) {}
         List<Held> held = new ArrayList<>();
-        Starts starts = new Starts(read, keys);
-        Dealer.Dealing dealing = registry.locked(locked -> {
-            Dealer.Dealing dealt = Dealer.deal(Dealer.Request.of(read.pools(), ask.runs(), locked.live())
-                    .pinned(ask.pins()).after(history).starting(row -> starts.of(row).locks()));
-            if (ask.how() == SeveralAsk.How.COUNT) return dealt;
-            if (allOrNone && !dealt.complete()) return dealt;
-            for (Dealer.Row row : dealt.rows()) {
-                String runId = RunRegistry.newRunId();
-                // What the plugins say the run is (its scope, its world's session lock): taken with its row.
-                PoolSources.Start start;
-                try {
-                    start = starts.of(row).start();
-                } catch (Dealer.Failed | IOException e) {
-                    failed.add("run " + (row.index() + 1) + ": " + e.getMessage());
-                    continue;
-                }
-                Optional<RunRegistry.Conflict> conflict = locked.hold(LiveRun.ofThisProcess(runId, bot,
-                        row.holds(read.pools()), row.locks(read.pools())).starting(start.scope(), start.locks()));
-                if (conflict.isPresent()) failed.add("run " + (row.index() + 1) + ": " + conflict.get().words());
-                else held.add(new Held(row, runId));
-            }
-            if (allOrNone && !failed.isEmpty()) {
-                for (Held one : held) locked.release(one.runId());
-                held.clear();
-            }
-            return dealt;
-        });
+        Dealer.Dealing dealing = dealAndHold(bot, read, ask, registry, history, new Starts(read, keys), held, failed);
         if (held.isEmpty() && ask.how() != SeveralAsk.How.START) {
             // Nothing held: a count, or all or none that fell short. Nothing is kept as the last dealing either.
             return new Outcome(dealing, List.of(), read.warnings(), failed, List.of(), List.of(), ask.how());
@@ -231,6 +205,104 @@ public final class PooledRuns {
             for (int i = next; i < held.size(); i++) registry.release(held.get(i).runId());
         }
         return new Outcome(dealing, started, read.warnings(), failed, List.of(), List.of(), ask.how());
+    }
+
+    /**
+     * A lone run's row (spec {@code 2026-12-06-tool-walks-and-rests-design.md} § Lone runs dealt): dealt as {@code
+     * runs:1} deals it, against the live runs, honouring the pools' sharing, claiming and locks and the deal history,
+     * held as the core's own until the run's process has it ({@link HeldRun#movedTo}), and kept as the bot's last
+     * dealing. Closing the {@link Dealt#held} run frees it.
+     *
+     * @param pins as {@code run_bot} writes them: {@code pool=value}, or {@code 1:pool=value}
+     * @throws Refused with the dealer's words when no row is free, or with why a pin does not read
+     */
+    public static Dealt dealOne(String bot, Path project, PoolSources.Read read, List<String> pins,
+                                RunRegistry registry, Keys keys) throws Refused {
+        SeveralAsk ask;
+        try {
+            ask = SeveralAsk.pinned(1, SeveralAsk.How.START, pins == null ? List.of() : pins);
+        } catch (IllegalArgumentException e) {
+            throw new Refused(e.getMessage());
+        }
+        DealHistory history = DealHistory.of(project);
+        List<String> failed = new ArrayList<>();
+        List<Held> held = new ArrayList<>();
+        Dealer.Dealing dealing;
+        try {
+            dealing = dealAndHold(bot, read, ask, registry, history, new Starts(read, keys), held, failed);
+        } catch (UncheckedIOException | IllegalStateException e) {
+            // A hold made before the lock's release failed is this core's own: freed now, not at its end.
+            for (Held one : held) {
+                try {
+                    registry.release(one.runId());
+                } catch (RuntimeException left) {
+                    System.err.println("Run " + one.runId() + " stays held until BotMaker ends: " + left);
+                }
+            }
+            throw new Refused("the live runs could not be read: " + e.getMessage());
+        }
+        if (held.isEmpty()) {
+            // Dealt but not held (a lock full at the hold, a start step that threw): the failure is the whole why.
+            if (dealing.complete() && !failed.isEmpty()) throw new Refused(String.join("; ", failed));
+            List<String> why = new ArrayList<>(dealing.reasons().stream().map(Dealer.Reason::words).toList());
+            why.addAll(failed);
+            throw new Refused(dealing.words().split(": ", 2)[0]
+                    + (why.isEmpty() ? "" : ": " + String.join("; ", why)));
+        }
+        Held one = held.getFirst();
+        history.after(List.of(one.row())).keep(project);
+        return new Dealt(one.row(), HeldRun.owning(registry, one.runId()), read.warnings());
+    }
+
+    /**
+     * A lone run's dealt row.
+     *
+     * @param held     the run that holds it, live in the registry: close it at the run's end
+     * @param warnings what the run should be told (a pool that did not read)
+     */
+    public record Dealt(Dealer.Row row, HeldRun held, List<String> warnings) {
+
+        public Dealt {
+            warnings = List.copyOf(warnings);
+        }
+    }
+
+    private record Held(Dealer.Row row, String runId) {}
+
+    /**
+     * Deals {@code ask} under the registry's lock and holds each row dealt, adding it to {@code held}, or the reason it
+     * was not to {@code failed}; all or none holds none unless every row is.
+     */
+    private static Dealer.Dealing dealAndHold(String bot, PoolSources.Read read, SeveralAsk ask, RunRegistry registry,
+                                              DealHistory history, Starts starts, List<Held> held,
+                                              List<String> failed) {
+        boolean allOrNone = ask.how() == SeveralAsk.How.ALL_OR_NONE;
+        return registry.locked(locked -> {
+            Dealer.Dealing dealt = Dealer.deal(Dealer.Request.of(read.pools(), ask.runs(), locked.live())
+                    .pinned(ask.pins()).after(history).starting(row -> starts.of(row).locks()));
+            if (ask.how() == SeveralAsk.How.COUNT) return dealt;
+            if (allOrNone && !dealt.complete()) return dealt;
+            for (Dealer.Row row : dealt.rows()) {
+                String runId = RunRegistry.newRunId();
+                // What the plugins say the run is (its scope, its world's session lock): taken with its row.
+                PoolSources.Start start;
+                try {
+                    start = starts.of(row).start();
+                } catch (Dealer.Failed | IOException e) {
+                    failed.add("run " + (row.index() + 1) + ": " + e.getMessage());
+                    continue;
+                }
+                Optional<RunRegistry.Conflict> conflict = locked.hold(LiveRun.ofThisProcess(runId, bot,
+                        row.holds(read.pools()), row.locks(read.pools())).starting(start.scope(), start.locks()));
+                if (conflict.isPresent()) failed.add("run " + (row.index() + 1) + ": " + conflict.get().words());
+                else held.add(new Held(row, runId));
+            }
+            if (allOrNone && !failed.isEmpty()) {
+                for (Held one : held) locked.release(one.runId());
+                held.clear();
+            }
+            return dealt;
+        });
     }
 
     /**

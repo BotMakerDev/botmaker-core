@@ -939,21 +939,23 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     }
 
     @Override
-    public String runBot() {
+    public String runBot(List<String> pins) {
         Optional<Path> home = homeBot();
         if (home.isPresent()) {
-            CoreEvent.RunsStarted started = startRuns(home.get(), SeveralAsk.of(1), UUID.randomUUID().toString());
+            CoreEvent.RunsStarted started = startRuns(home.get(), SeveralAsk.pinned(1, SeveralAsk.How.START, pins),
+                    UUID.randomUUID().toString());
             String name = home.get().getFileName().toString();
             if (started.runs().isEmpty()) throw new IllegalArgumentException(name + " did not start: " + started.words());
             return "Started " + name + " without opening it, run " + started.runs().getFirst().runId()
                     + ". read_trace and run_state with its run_id read it; stop with it ends it.";
         }
-        return started("the bot", Request.Run::new);
+        return started("the bot", id -> new Request.Run(id, pins));
     }
 
     @Override
-    public String runEntry(RunEntries.Declared entry, String arguments) {
-        return started(entry.title(), id -> new Request.RunEntry(id, entry.title(), entry.mainClass(), arguments));
+    public String runEntry(RunEntries.Declared entry, String arguments, List<String> pins) {
+        return started(entry.title(), id -> new Request.RunEntry(id, entry.title(), entry.mainClass(), arguments,
+                pins));
     }
 
     @Override

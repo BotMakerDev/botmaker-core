@@ -77,8 +77,19 @@ public sealed interface Request {
     record Compile(long id) implements Request {
     }
 
-    /** Compiles and runs the bot; accepted once it started to, how it goes told as {@code CoreEvent}s. */
-    record Run(long id) implements Request {
+    /**
+     * Compiles and runs the bot, dealt a row of its pools with {@code pins} ({@code pool=value}, as {@code run_bot}
+     * writes them; none: the dealer's pick); accepted once it started to, how it goes told as {@code CoreEvent}s.
+     */
+    record Run(long id, List<String> pins) implements Request {
+        public Run {
+            pins = pins == null ? List.of() : List.copyOf(pins);
+        }
+
+        /** A run dealt the dealer's pick, as ▶ Run asks it. */
+        public Run(long id) {
+            this(id, List.of());
+        }
     }
 
     /**
@@ -117,10 +128,11 @@ public sealed interface Request {
 
     /**
      * As {@link Run}, with a plugin's declared run {@code title} as the JVM's main, {@code mainClass}, and its
-     * {@code arguments} as {@code RunEntry.arguments} checked them ({@code ""}: none).
+     * {@code arguments} as {@code RunEntry.arguments} checked them ({@code ""}: none), dealt with {@code pins}.
      */
-    record RunEntry(long id, String title, String mainClass, String arguments) implements Request {
+    record RunEntry(long id, String title, String mainClass, String arguments, List<String> pins) implements Request {
         public RunEntry {
+            pins = pins == null ? List.of() : List.copyOf(pins);
             if (mainClass == null || !SourceVersion.isName(mainClass)) {
                 throw new IllegalArgumentException("a declared run names its class");
             }
@@ -133,7 +145,12 @@ public sealed interface Request {
 
         /** A start with no arguments, as a toolbar button or a plugin's window asks it. */
         public RunEntry(long id, String title, String mainClass) {
-            this(id, title, mainClass, "");
+            this(id, title, mainClass, "", List.of());
+        }
+
+        /** A start with {@code arguments}, dealt the dealer's pick. */
+        public RunEntry(long id, String title, String mainClass, String arguments) {
+            this(id, title, mainClass, arguments, List.of());
         }
     }
 

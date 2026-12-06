@@ -182,22 +182,31 @@ public class CodeExecutionService {
      * for its whole life, which is also what makes "the console shows what this run compiled" true.
      */
     public void runCode(ProjectState.Snapshot snapshot) {
+        runCode(snapshot, List.of());
+    }
+
+    /**
+     * {@link #runCode(ProjectState.Snapshot)}, its row dealt with {@code pins} ({@code pool=value}, as {@code run_bot}
+     * writes them).
+     */
+    public void runCode(ProjectState.Snapshot snapshot, List<String> pins) {
         // entryClassName(), not mainClassName(): the entry class is named after the project only in a
         // project Studio created and the user has not renamed. One made from a published template
         // keeps its author's class name, which is the whole point of a template arriving as shipped.
-        launch(snapshot, null, null, () -> new Launch(null, config.entryClassName(), List.of()));
+        launch(snapshot, null, null, pins, () -> new Launch(null, config.entryClassName(), List.of()));
     }
 
     /**
      * Runs a plugin's declared run {@code title} as {@link #runCode} runs the bot — compile, version, run folder,
-     * telemetry, the end-of-run dialog — with {@code mainClass} as the JVM's main and the bot's value holders
-     * ({@link TrialCaller#holderBinaryNames}) as its arguments, and {@code arguments}, as {@code RunEntry.arguments}
-     * gave them, its {@code RunArguments}. Call it on the FX thread: the sources are read now.
+     * telemetry, the end-of-run dialog, a dealt row with {@code pins} — with {@code mainClass} as the JVM's main and
+     * the bot's value holders ({@link TrialCaller#holderBinaryNames}) as its arguments, and {@code arguments}, as
+     * {@code RunEntry.arguments} gave them, its {@code RunArguments}. Call it on the FX thread: the sources are read now.
      */
-    public void runEntry(ProjectState.Snapshot snapshot, String title, String mainClass, String arguments) {
+    public void runEntry(ProjectState.Snapshot snapshot, String title, String mainClass, String arguments,
+                         List<String> pins) {
         Supplier<BotIndex> index = BotSources.prepareIndex(config, state);
-        launch(snapshot, null, null, () -> new Launch(title, mainClass, TrialCaller.holderBinaryNames(index.get()),
-                arguments));
+        launch(snapshot, null, null, pins, () -> new Launch(title, mainClass,
+                TrialCaller.holderBinaryNames(index.get()), arguments));
     }
 
     /**
@@ -208,11 +217,14 @@ public class CodeExecutionService {
      * @param label what is tried, for the status line
      */
     public void tryCode(ProjectState.Snapshot snapshot, TrialCaller.Source caller, String label) {
-        launch(snapshot, caller, label, null);
+        launch(snapshot, caller, label, List.of(), null);
     }
 
-    /** {@code run} is what a run (not a try) starts, asked for off the FX thread once the compile passed. */
-    private void launch(ProjectState.Snapshot snapshot, TrialCaller.Source trial, String label,
+    /**
+     * {@code run} is what a run (not a try) starts, asked for off the FX thread once the compile passed; a run is dealt
+     * a row with {@code pins}, a try nothing.
+     */
+    private void launch(ProjectState.Snapshot snapshot, TrialCaller.Source trial, String label, List<String> pins,
                         Supplier<Launch> run) {
         // Claimed before the check and the compile: a second request meanwhile (a double click, an assistant's second
         // call) would otherwise check again and compile beside the first, putting two bots on the game.
@@ -261,27 +273,31 @@ public class CodeExecutionService {
                 CallHost calls;
                 try {
                     if (trial == null) {
-                        // Live in the registry like a pooled run, holding what its plugins say it starts as (its
-                        // world's session) before it starts: what it plays on it claims against them, and the fact
-                        // scopes those locks cover are its own.
+                        // Dealt one row as runs:1 is (spec 2026-12-06-tool-walks-and-rests-design.md): live in the
+                        // registry holding its row's candidates and what its plugins say it starts as (its world's
+                        // session) before it starts, so the fact scopes those locks cover are its own.
                         Variants.Base base = base(snapshot);
                         RunVariants.Values values = values();
-                        PoolSources.Start alone = aloneStart().filled(RunVariants.keys(base, values, List.of()));
-                        held = HeldRun.open(RunRegistry.ofThisPc(), bot(), "", alone);
-                        // A registry that could not be written holds nothing: then it owns no scope either.
-                        start = RunVariants.start(base, values, List.of(), held.isPresent()
-                                ? RunVariants.Facts.held(alone) : RunVariants.Facts.unheld(alone));
-                        // Every bot it may call is built before it starts: a value that does not compile refuses it.
-                        calls = CallRunner.of(config.projectPath(), List.of(), Map.of()).prepare();
+                        PoolSources.Read read = pools(HostServices.forProject(config), declaredPools(),
+                                config.compiledOutputPath());
+                        PooledRuns.Dealt dealt = PooledRuns.dealOne(bot(), config.projectPath(), read, pins,
+                                RunRegistry.ofThisPc(), row -> RunVariants.keys(base, values,
+                                        List.of(RunVariants.row(row, read, values.declared()))));
+                        held = Optional.of(dealt.held());
+                        dealt.warnings().forEach(warning -> status("Warning: " + warning));
+                        VariantSource.Layer layer = RunVariants.row(dealt.row(), read, values.declared());
+                        start = RunVariants.start(base, values, List.of(layer),
+                                RunVariants.Facts.held(read.start(dealt.row().picks())));
+                        // Every bot it may call is built before it starts, the row the whole tree's: a value that does
+                        // not compile refuses it.
+                        calls = CallRunner.of(config.projectPath(), List.of(layer), RunVariants.byType(dealt.row()))
+                                .prepare();
                     } else {
                         start = start(snapshot);
                         calls = CallHost.NONE;
                     }
                 } catch (IOException e) {
                     status((trial == null ? "Run" : "Try") + " refused: " + e.getMessage());
-                    return;
-                } catch (HeldRun.Busy busy) {
-                    status("Run refused: " + busy.getMessage() + ".");
                     return;
                 } catch (PooledRuns.Refused | Dealer.Failed unread) {
                     status("Run refused: " + unread.getMessage());

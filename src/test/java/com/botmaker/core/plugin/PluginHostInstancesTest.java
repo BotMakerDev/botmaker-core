@@ -193,7 +193,7 @@ class PluginHostInstancesTest {
         }
 
         @Override
-        public void startEntry(String title, String mainClass, String arguments) {
+        public void startEntry(String title, String mainClass, String arguments, List<String> pins) {
         }
 
         @Override

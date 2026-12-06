@@ -41,6 +41,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -66,6 +67,48 @@ class PooledRunsTest {
         assertEquals(2, registry.live().size(), "held while they run");
         for (PooledRuns.Started run : outcome.started()) assertEquals(0, finished(run.process()).exit());
         awaitEmpty(registry);
+    }
+
+    @Test
+    void aLoneRunIsDealtTheFirstFreeRowHeldUntilItCloses(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+
+        PooledRuns.Dealt dealt = PooledRuns.dealOne("bot", dir.resolve("bot"), read(FIRST, SECOND), List.of(),
+                registry, PooledRuns.Keys.NONE);
+
+        assertTrue(dealt.row().picks().values().iterator().next().getFirst().contains(FIRST), dealt.row().toString());
+        assertEquals(1, registry.live().size(), "held from its deal");
+        dealt.held().close();
+        assertEquals(0, registry.live().size(), "freed at its close");
+    }
+
+    @Test
+    void aLoneRunsPinPicksAnotherCandidate(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        PoolSources.Read read = read(FIRST, SECOND);
+        String pool = read.pools().getFirst().parameter();
+
+        PooledRuns.Dealt dealt = PooledRuns.dealOne("bot", dir.resolve("bot"), read,
+                List.of(pool + "=\"" + SECOND + "\""), registry, PooledRuns.Keys.NONE);
+
+        assertTrue(dealt.row().picks().get(pool).getFirst().contains(SECOND), dealt.row().toString());
+        dealt.held().close();
+    }
+
+    @Test
+    void aLoneRunIsRefusedInTheDealersWordsWhenEveryRowIsHeld(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        PooledRuns.Dealt first = PooledRuns.dealOne("bot", dir.resolve("bot"), read(FIRST), List.of(), registry,
+                PooledRuns.Keys.NONE);
+
+        PooledRuns.Refused refused = assertThrows(PooledRuns.Refused.class, () -> PooledRuns.dealOne("bot",
+                dir.resolve("bot"), read(FIRST), List.of(), registry, PooledRuns.Keys.NONE));
+
+        assertTrue(refused.getMessage().startsWith("0 of 1 can run: "), refused.getMessage());
+        assertEquals(1, registry.live().size(), "the refused run holds nothing");
+        first.held().close();
+        assertThrows(PooledRuns.Refused.class, () -> PooledRuns.dealOne("bot", dir.resolve("bot"), read(FIRST),
+                List.of("5:x=y"), registry, PooledRuns.Keys.NONE), "a pin past run 1 does not read");
     }
 
     @Test

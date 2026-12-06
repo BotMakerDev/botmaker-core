@@ -53,8 +53,8 @@ final class RunTools {
                Boolean dry_run,
                @Describe(value = "with runs: start none unless all can", optional = true)
                Boolean all_or_none,
-               @Describe(value = "with runs: fixed picks, pool=value or run:pool=value (run from 1), as a dry run "
-                       + "writes them", optional = true)
+               @Describe(value = "fixed picks, pool=value or, with runs, run:pool=value (run from 1), as a dry run "
+                       + "writes them; one run is dealt a row too", optional = true)
                List<String> pins,
                @Describe(value = "with entry: its parameters as JSON, listed by a bad entry's "
                        + "refusal ({\"minutes\": 5})", optional = true)
@@ -263,10 +263,12 @@ final class RunTools {
             if (ask.how() == SeveralAsk.How.COUNT || driver.notOpen()) return several(driver.runSeveral(ask));
             return idle(log, () -> several(driver.runSeveral(ask)));
         }
-        if (Boolean.TRUE.equals(call.dry_run()) || Boolean.TRUE.equals(call.all_or_none())
-                || (call.pins() != null && !call.pins().isEmpty())) {
-            throw new IllegalArgumentException("dry_run, all_or_none and pins go with runs.");
+        if (Boolean.TRUE.equals(call.dry_run()) || Boolean.TRUE.equals(call.all_or_none())) {
+            throw new IllegalArgumentException("dry_run and all_or_none go with runs.");
         }
+        List<String> pins = call.pins() == null ? List.of() : call.pins();
+        // Read now, so a pin written wrong is refused before the run compiles.
+        SeveralAsk.pinned(1, SeveralAsk.How.START, pins);
         // The run log counts one run only: several of this bot that go leave no room for another.
         List<RunRegistry.LiveRun> going = driver.projectDir().map(dir -> SeveralRuns.of(driver.registry(), dir))
                 .orElse(List.of());
@@ -280,12 +282,12 @@ final class RunTools {
         }
         if (call.entry() == null || call.entry().isBlank()) {
             if (present(call.args())) throw new IllegalArgumentException("args go with entry: the bot's main takes none.");
-            if (driver.notOpen()) return driver.runBot();
-            return started(log, call.seconds(), driver::runBot);
+            if (driver.notOpen()) return driver.runBot(pins);
+            return started(log, call.seconds(), () -> driver.runBot(pins));
         }
         RunEntries.Declared entry = RunEntries.require(call.entry());
         String arguments = arguments(entry, call.args());
-        return started(log, call.seconds(), () -> driver.runEntry(entry, arguments));
+        return started(log, call.seconds(), () -> driver.runEntry(entry, arguments, pins));
     }
 
     /** {@code args}, a JSON object, checked against what {@code entry} takes; refused in the schema's words. */

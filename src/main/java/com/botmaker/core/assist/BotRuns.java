@@ -9,6 +9,7 @@ import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -30,14 +31,17 @@ public interface BotRuns {
         return false;
     }
 
-    /** ▶ Run the bot, as the toolbar does. */
-    String runBot();
+    /**
+     * ▶ Run the bot, as the toolbar does, dealt a row of its pools with {@code pins} ({@code pool=value}; empty: the
+     * dealer's pick).
+     */
+    String runBot(List<String> pins);
 
     /**
      * ▶ Run {@code entry}, a plugin's declared run, instead of the bot's {@code main}, as its toolbar button does,
-     * with {@code arguments} as {@code RunEntry.arguments} checked them ({@code ""}: none).
+     * with {@code arguments} as {@code RunEntry.arguments} checked them ({@code ""}: none), dealt with {@code pins}.
      */
-    String runEntry(RunEntries.Declared entry, String arguments);
+    String runEntry(RunEntries.Declared entry, String arguments, List<String> pins);
 
     /**
      * Compiles once and starts the runs {@code ask} asks for, each dealt a row of its pools (spec

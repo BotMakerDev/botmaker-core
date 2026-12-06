@@ -193,8 +193,14 @@ public final class CoreClient implements AutoCloseable {
         return ask(new Request.Compile(ids.incrementAndGet()), ANSWER_TIMEOUT);
     }
 
+    /** ▶ Run, dealt the dealer's pick. */
     public EditResult run() throws IOException {
-        return ask(new Request.Run(ids.incrementAndGet()), ANSWER_TIMEOUT);
+        return run(List.of());
+    }
+
+    /** ▶ Run, its row dealt with {@code pins} (empty: the dealer's pick). */
+    public EditResult run(List<String> pins) throws IOException {
+        return ask(new Request.Run(ids.incrementAndGet(), pins), ANSWER_TIMEOUT);
     }
 
     /**
@@ -233,9 +239,13 @@ public final class CoreClient implements AutoCloseable {
         }
     }
 
-    /** A plugin's declared run, with {@code arguments} as {@code RunEntry.arguments} gave them ({@code ""}: none). */
-    public EditResult runEntry(String title, String mainClass, String arguments) throws IOException {
-        return ask(new Request.RunEntry(ids.incrementAndGet(), title, mainClass, arguments), ANSWER_TIMEOUT);
+    /**
+     * A plugin's declared run, with {@code arguments} as {@code RunEntry.arguments} gave them ({@code ""}: none), its
+     * row dealt with {@code pins} (empty: the dealer's pick).
+     */
+    public EditResult runEntry(String title, String mainClass, String arguments, List<String> pins)
+            throws IOException {
+        return ask(new Request.RunEntry(ids.incrementAndGet(), title, mainClass, arguments, pins), ANSWER_TIMEOUT);
     }
 
     /** A ▶ Try, planned by the core; see {@link Request.Try}. */

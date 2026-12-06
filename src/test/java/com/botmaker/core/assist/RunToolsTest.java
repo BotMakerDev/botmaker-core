@@ -62,13 +62,17 @@ class RunToolsTest {
             return Optional.of(project);
         }
 
+        List<String> pinned;
+
         @Override
-        public String runBot() {
+        public String runBot(List<String> pins) {
+            pinned = pins;
             return "Started the bot.";
         }
 
         @Override
-        public String runEntry(RunEntries.Declared entry, String arguments) {
+        public String runEntry(RunEntries.Declared entry, String arguments, List<String> pins) {
+            pinned = pins;
             return "Started " + entry;
         }
 
@@ -119,14 +123,22 @@ class RunToolsTest {
                 new RunTools.Run(null, 30, 2, null, null, null, null)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
                 new RunTools.Run(null, null, 2, null, null, List.of("5:Sdk#instance=x"), null)));
-        // A dry run, all or none and pins are a start of several runs' only.
+        // A dry run and all or none are a start of several runs' only; one run's pin names run 1 at most.
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
                 new RunTools.Run(null, null, null, true, null, null, null)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, null, null, null, null, List.of("Sdk#instance=x"), null)));
+                new RunTools.Run(null, null, null, null, null, List.of("2:Sdk#instance=x"), null)));
         // The bot's main takes no arguments.
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
                 new RunTools.Run(null, null, null, null, null, null, "{\"minutes\": 1}")));
+        assertEquals(null, bot.asked);
+    }
+
+    @Test
+    void oneRunTakesPinsToo() {
+        Fake bot = new Fake();
+        RunTools.run(bot, idleLog(), new RunTools.Run(null, null, null, null, null, List.of("Sdk#instance=x"), null));
+        assertEquals(List.of("Sdk#instance=x"), bot.pinned);
         assertEquals(null, bot.asked);
     }
 

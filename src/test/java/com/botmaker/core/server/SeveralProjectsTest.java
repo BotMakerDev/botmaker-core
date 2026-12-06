@@ -141,7 +141,7 @@ class SeveralProjectsTest {
         try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
             Projects open = core.projects();
             open.open(a);
-            open.runBot();
+            open.runBot(List.of());
             OpenProject running = open.project(a).orElseThrow();
             awaitTrue(running::running, () -> "a's bot never ran");
 

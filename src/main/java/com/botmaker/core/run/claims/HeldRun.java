@@ -16,10 +16,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * One run that was dealt nothing, live in the registry from its start to its end (spec
- * {@code 2026-11-26-run-places-design.md} §5): ▶ Run, {@code run_bot}, a plugin's own run and a side run. It holds no
- * element, so its start is never refused; what it plays on it claims itself, and that claim is checked against every
- * other run's, pooled ones included. A debug session and ▶ Try are not held: their claims are granted unchecked.
+ * One run live in the registry from its start to its end (spec {@code 2026-11-26-run-places-design.md} §5): a lone
+ * run (▶ Run, {@code run_bot}, a plugin's own run), held on the row {@link PooledRuns#dealOne} dealt it (2026-12-06),
+ * and a side run or a call, which hold no element; what it plays on it claims itself, and that claim is checked against
+ * every other run's. A debug session and ▶ Try are not held: their claims are granted unchecked.
  */
 public final class HeldRun implements AutoCloseable {
 
@@ -42,6 +42,11 @@ public final class HeldRun implements AutoCloseable {
      */
     public static HeldRun dealt(RunRegistry registry, String runId) {
         return new HeldRun(registry, runId, false);
+    }
+
+    /** The lone run {@link PooledRuns#dealOne} held as {@code runId}: closing it frees its row. */
+    static HeldRun owning(RunRegistry registry, String runId) {
+        return new HeldRun(registry, runId, true);
     }
 
     /**

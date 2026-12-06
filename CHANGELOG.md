@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **Every lone run is dealt a row** (2026-12-06, the user's call; plan `2026-12-06-tool-walks-and-rests.md` phase 1):
+  ▶ Run, `run_bot` without `runs` and a plugin's run entry deal one row as `runs:1` does (`PooledRuns.dealOne`),
+  under the registry's lock, against the live runs and the deal history; the run's variant compiles that row, its calls
+  get it, and its `HeldRun` holds it until the run ends. With nothing free it is refused in the dealer's words. Before,
+  a lone run held no candidate, so a pooled parameter (a Google account) kept its blank default. `Request.Run` and
+  `Request.RunEntry` carry `pins`, `run_bot` takes `pins` without `runs`, and `HostRuns` serves the contract's
+  `Runs.start(entry, arguments, pins)`. A debug run and a ▶ Try stay undealt. A registry folder that cannot be written
+  now refuses a lone run ("the live runs could not be read"), where it used to start with its claims unchecked: a
+  dealing without the live runs could put two runs on one account.
+
 - A pool for a type fills the whole call tree (2026-12-06, the user's call): what it dealt a pooled run (the SDK's
   `type:GoogleAccount`) is written into each called bot's own parameters of exactly that type too, in their order
   (`RunVariants.byType`, `TreeVariants`). A caller writes `Calls.call(Bots.X)` with no set, and the bot it calls signs

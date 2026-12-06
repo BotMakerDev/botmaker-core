@@ -54,9 +54,10 @@ public final class HostRuns implements Runs {
 
         /**
          * Runs the declared entry titled {@code title} with main class {@code mainClass}, as its toolbar button does,
-         * handed {@code arguments}, {@link RunEntry#arguments}' text ({@code ""}: none).
+         * handed {@code arguments}, {@link RunEntry#arguments}' text ({@code ""}: none), its row dealt with
+         * {@code pins} (empty: the dealer's pick).
          */
-        void startEntry(String title, String mainClass, String arguments);
+        void startEntry(String title, String mainClass, String arguments, List<String> pins);
 
         void stop();
 
@@ -165,6 +166,12 @@ public final class HostRuns implements Runs {
     /** As {@link #start(RunEntry)}, handed {@code arguments}; refused, with a status line, when one does not fit. */
     @Override
     public void start(RunEntry entry, Map<String, ?> arguments) {
+        start(entry, arguments, List.of());
+    }
+
+    /** As {@link #start(RunEntry, Map)}, its row dealt with {@code pins}; the core refuses one that does not read. */
+    @Override
+    public void start(RunEntry entry, Map<String, ?> arguments, List<String> pins) {
         if (entry == null) return;
         if (running) {
             requests.status("Can't start " + entry.title() + ": a run is going.");
@@ -185,7 +192,7 @@ public final class HostRuns implements Runs {
             // A button gives none, nor does the shell's botmaker tool; the assistant's run_bot gives them.
             requests.status("Can't start " + entry.title() + " without its arguments: run_bot with args starts it.");
         } else {
-            requests.startEntry(entry.title(), entry.mainClass(), text);
+            requests.startEntry(entry.title(), entry.mainClass(), text, pins == null ? List.of() : List.copyOf(pins));
         }
     }
 

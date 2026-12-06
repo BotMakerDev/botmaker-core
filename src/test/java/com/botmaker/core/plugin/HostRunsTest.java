@@ -35,8 +35,9 @@ class HostRunsTest {
         }
 
         @Override
-        public void startEntry(String title, String mainClass, String arguments) {
-            asked.add(("entry " + title + " " + mainClass + " " + arguments).strip());
+        public void startEntry(String title, String mainClass, String arguments, List<String> pins) {
+            asked.add(("entry " + title + " " + mainClass + " " + arguments).strip()
+                    + (pins.isEmpty() ? "" : " pinned " + String.join(",", pins)));
         }
 
         @Override
@@ -63,6 +64,12 @@ class HostRunsTest {
     void startEntryAsksTheHost() {
         runs(true).start(EXPLORE);
         assertEquals(List.of("entry Keep exploring " + Explore.class.getName()), asked);
+    }
+
+    @Test
+    void anEntrysPinsReachTheHost() {
+        runs(true).start(EXPLORE, Map.of(), List.of("place=ld-1"));
+        assertEquals(List.of("entry Keep exploring " + Explore.class.getName() + " pinned place=ld-1"), asked);
     }
 
     /** A run's arguments: what it explores toward, optional. */

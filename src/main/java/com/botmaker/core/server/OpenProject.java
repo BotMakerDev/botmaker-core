@@ -733,13 +733,13 @@ public final class OpenProject implements AutoCloseable {
             case Request.Compile compile -> started(() -> execution.compileCode(state.snapshot()));
             case Request.Run run -> {
                 companions.asked(null, execution.isRunning());
-                yield started(() -> execution.runCode(state.snapshot()));
+                yield started(() -> execution.runCode(state.snapshot(), run.pins()));
             }
             case Request.RunEntry entry -> {
                 // Busy from the run's claim on, while it still compiles too: a start then is refused, its ask kept out.
                 companions.asked(declaredEntry(entry.title(), entry.mainClass()), execution.isRunning());
                 yield started(() -> execution.runEntry(state.snapshot(), entry.title(), entry.mainClass(),
-                        entry.arguments()));
+                        entry.arguments(), entry.pins()));
             }
             // Never here: ask starts it apart, since its start leaves the project's thread.
             case Request.RunSeveral several -> new EditResult.Refused("Several runs are asked through ask.");
@@ -1110,8 +1110,8 @@ public final class OpenProject implements AutoCloseable {
         }
 
         @Override
-        public void startEntry(String title, String mainClass, String arguments) {
-            ask(new Request.RunEntry(0, title, mainClass, arguments));
+        public void startEntry(String title, String mainClass, String arguments, List<String> pins) {
+            ask(new Request.RunEntry(0, title, mainClass, arguments, pins));
         }
 
         @Override
