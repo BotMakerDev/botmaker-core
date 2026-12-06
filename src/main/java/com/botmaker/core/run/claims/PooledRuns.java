@@ -115,6 +115,8 @@ public final class PooledRuns {
                     : started.size() + " of " + dealing.asked() + " started";
             List<String> why = new ArrayList<>();
             if (how != SeveralAsk.How.COUNT) why.addAll(dealing.reasons().stream().map(Dealer.Reason::words).toList());
+            // A count lists every rest touching the bot's pools, even one that cost no run.
+            else why.addAll(dealing.resting());
             why.addAll(failed);
             if (how == SeveralAsk.How.ALL_OR_NONE && started.isEmpty()) why.add("all or none was asked, so none started");
             if (!claims.isEmpty()) {
@@ -279,7 +281,8 @@ public final class PooledRuns {
         boolean allOrNone = ask.how() == SeveralAsk.How.ALL_OR_NONE;
         return registry.locked(locked -> {
             Dealer.Dealing dealt = Dealer.deal(Dealer.Request.of(read.pools(), ask.runs(), locked.live())
-                    .pinned(ask.pins()).after(history).starting(row -> starts.of(row).locks()));
+                    .pinned(ask.pins()).after(history).starting(row -> starts.of(row).locks())
+                    .resting(locked.rests()));
             if (ask.how() == SeveralAsk.How.COUNT) return dealt;
             if (allOrNone && !dealt.complete()) return dealt;
             for (Dealer.Row row : dealt.rows()) {

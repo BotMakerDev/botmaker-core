@@ -18,8 +18,14 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -44,6 +50,82 @@ class RunRegistryTest {
 
     private static LiveRun run(String id, String bot, Hold... holds) {
         return LiveRun.ofThisProcess(id, bot, List.of(holds));
+    }
+
+    /** A clock the test moves. */
+    private static final class Moving extends Clock {
+        private Instant now = Instant.parse("2026-12-06T18:00:00Z");
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    @Test
+    void aRunRestsWhatItOrItsCallerHoldsUntilItsTimeAndAPastRestIsDropped() throws IOException {
+        Moving clock = new Moving();
+        RunRegistry registry = new RunRegistry(dir, RunRegistry.Alive.PROCESSES, clock);
+        Hold main = Hold.bot("farm", ACCOUNT, "GameAccount.MAIN");
+        assertTrue(registry.hold(run("r1", "farm", main)).isEmpty());
+        assertTrue(registry.hold(LiveRun.calledBy("r2", "helper", List.of(), List.of(), "r1")).isEmpty());
+
+        assertTrue(registry.rest("r1", List.of("type:x.Nothing"), clock.now.plusSeconds(60), "why").isEmpty(),
+                "it holds nothing for that parameter");
+        assertTrue(registry.rest("gone", List.of(ACCOUNT), clock.now.plusSeconds(60), "why").isEmpty(),
+                "a run that is not live rests nothing");
+
+        RunRegistry.Rest rest = registry.rest("r2", List.of("type:x.Nothing", ACCOUNT),
+                clock.now.plus(Duration.ofHours(3)), "Google locked it").getFirst();
+        assertTrue(rest.rests(main), "a called run rests its caller's hold");
+        assertEquals("helper", rest.bot());
+        assertEquals(List.of(rest), registry.rests());
+        // A second rest of the same element replaces the first.
+        RunRegistry.Rest again = registry.rest("r1", List.of(ACCOUNT), clock.now.plus(Duration.ofHours(1)), "again")
+                .getFirst();
+        assertEquals(List.of(again), registry.rests());
+        assertTrue(registry.live().stream().map(LiveRun::runId).toList().containsAll(List.of("r1", "r2")),
+                "the rests file is not read as a run");
+
+        clock.now = clock.now.plus(Duration.ofHours(2));
+        assertTrue(registry.rests().isEmpty(), "past its time");
+        assertEquals("[]", Files.readString(dir.resolve(".rests")), "dropped from the file");
+    }
+
+    @Test
+    void clearEndsOneRestByItsIdOrEveryRest() {
+        RunRegistry registry = registry();
+        Hold main = Hold.bot("farm", ACCOUNT, "GameAccount.MAIN");
+        Hold alt = Hold.bot("farm", ACCOUNT, "GameAccount.ALT");
+        Hold instance = Hold.plugin(SDK, INSTANCE, "Place.of(\"one\")");
+        Hold mail = Hold.plugin(SDK, "type:x.GoogleAccount", "GoogleAccount.of(\"jane.doe@example.com\")");
+        Hold work = Hold.plugin(SDK, "type:x.GoogleAccount", "GoogleAccount.of(\"work@example.com\")");
+        assertTrue(registry.hold(run("r1", "farm", main, instance)).isEmpty());
+        assertTrue(registry.hold(run("r2", "farm", alt, mail, work)).isEmpty());
+        Instant later = Instant.now().plus(Duration.ofHours(1));
+        RunRegistry.Rest first = registry.rest("r1", List.of(ACCOUNT), later, "a").getFirst();
+        registry.rest("r1", List.of(INSTANCE), later, "b").getFirst();
+        registry.rest("r2", List.of(ACCOUNT), later, "c").getFirst();
+        List<RunRegistry.Rest> both = registry.rest("r2", List.of("type:x.GoogleAccount"), later, "locked");
+        assertEquals(2, both.size(), "every element held under the key rests");
+        assertTrue(both.getFirst().words().startsWith("GoogleAccount.of(\"j…@example.com\") rests until "),
+                both.getFirst().words());
+
+        assertTrue(registry.clear(Optional.of("nope")).isEmpty());
+        assertEquals(List.of(first), registry.clear(Optional.of(first.id())));
+        assertEquals(4, registry.rests().size());
+        assertEquals(4, registry.clear(Optional.empty()).size());
+        assertTrue(registry.rests().isEmpty());
     }
 
     @Test

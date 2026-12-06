@@ -5,6 +5,7 @@ package com.botmaker.core.assist;
 
 import com.botmaker.core.project.ProjectInfo;
 import com.botmaker.core.project.ProjectManager;
+import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.plugin.api.assist.AssistantTool;
 import com.botmaker.plugin.api.assist.Describe;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -96,7 +97,8 @@ public final class CoreHome {
 
     /**
      * {@code core_status}, {@code quit_core}, {@code close_project} and {@code reload_plugins}, the core itself, and
-     * {@code operations}, what its bound plugins offer ({@link Operations}).
+     * {@code operations}, what its bound plugins offer ({@link Operations}), and {@code rests}, the pool candidates runs
+     * rested ({@link RestTools}).
      */
     public static List<SyncToolSpecification> lasting(McpJsonMapper json, Host host) {
         List<AssistantTool<?>> tools = new ArrayList<>();
@@ -115,6 +117,7 @@ public final class CoreHome {
         tools.add(said("reload_plugins", "Resolve the open project's libraries again and bind its plugins again, as "
                 + "after its pom changed (a local build in dev mode included).", host::reloadPlugins));
         tools.add(Operations.tool(host));
+        tools.add(RestTools.tool(RunRegistry.ofThisPc()));
         return tools.stream().map(tool -> McpTools.served(json, tool)).toList();
     }
 

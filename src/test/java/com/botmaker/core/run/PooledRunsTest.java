@@ -33,6 +33,8 @@ import java.io.Writer;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -93,6 +95,28 @@ class PooledRunsTest {
 
         assertTrue(dealt.row().picks().get(pool).getFirst().contains(SECOND), dealt.row().toString());
         dealt.held().close();
+    }
+
+    @Test
+    void aRestedCandidateIsLeftOutOfALoneRunUntilItsRestIsCleared(@TempDir Path dir) throws Exception {
+        RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
+        PooledRuns.Dealt first = PooledRuns.dealOne("bot", dir.resolve("bot"), read(FIRST), List.of(), registry,
+                PooledRuns.Keys.NONE);
+        String parameter = first.row().picks().keySet().iterator().next();
+        assertEquals(1, registry.rest(first.held().runId(), List.of(parameter), Instant.now().plus(Duration.ofHours(3)),
+                "Google locked it").size());
+        first.held().close();
+
+        PooledRuns.Refused refused = assertThrows(PooledRuns.Refused.class, () -> PooledRuns.dealOne("bot",
+                dir.resolve("bot"), read(FIRST), List.of(), registry, PooledRuns.Keys.NONE));
+        assertTrue(refused.getMessage().startsWith("0 of 1 can run: "), refused.getMessage());
+        assertTrue(refused.getMessage().contains("rests until"), refused.getMessage());
+        assertTrue(refused.getMessage().endsWith(": Google locked it"), refused.getMessage());
+        assertTrue(registry.live().isEmpty(), "the refused run holds nothing");
+
+        assertEquals(1, registry.clear(Optional.empty()).size());
+        PooledRuns.dealOne("bot", dir.resolve("bot"), read(FIRST), List.of(), registry, PooledRuns.Keys.NONE)
+                .held().close();
     }
 
     @Test

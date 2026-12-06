@@ -21,13 +21,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -196,6 +202,52 @@ public final class RunRegistry {
     }
 
     /**
+     * A candidate no run of any bot on this PC is dealt until {@code untilMillis} (2026-12-06, spec
+     * {@code 2026-12-06-tool-walks-and-rests-design.md} § Rests): what bot-api's {@code Rests.rest} named, the hold of
+     * the run that rested it.
+     *
+     * @param id   short, for the user to clear it by
+     * @param hold the element rested, as the run held it; its share plays no part
+     * @param bot  the bot whose run rested it
+     * @param why  the run's words
+     */
+    public record Rest(String id, Hold hold, long untilMillis, String bot, String why) {
+
+        private static final DateTimeFormatter TODAY = DateTimeFormatter.ofPattern("HH:mm");
+        private static final DateTimeFormatter LATER = DateTimeFormatter.ofPattern("MMM d HH:mm", Locale.ENGLISH);
+        /** An e-mail address's name part, all but its first character masked. */
+        private static final Pattern EMAIL = Pattern.compile("([A-Za-z0-9])[A-Za-z0-9._%+-]*@");
+
+        public Rest {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(hold, "hold");
+            Objects.requireNonNull(bot, "bot");
+            why = why == null ? "" : why;
+        }
+
+        /** Whether it still rests at {@code nowMillis}. */
+        public boolean restsAt(long nowMillis) {
+            return untilMillis > nowMillis;
+        }
+
+        /** Whether {@code other} names its element. */
+        public boolean rests(Hold other) {
+            return hold.sameElement(other);
+        }
+
+        /**
+         * {@code "<element> rests until 21:40: <why>"}, the day too when it is not within a day, each e-mail address's
+         * name masked ({@code j…@example.com}): these words reach traces, refusals and the assistant.
+         */
+        public String words() {
+            ZonedDateTime until = Instant.ofEpochMilli(untilMillis).atZone(ZoneId.systemDefault());
+            boolean soon = untilMillis - System.currentTimeMillis() < Duration.ofDays(1).toMillis();
+            return EMAIL.matcher(hold.element() + " rests until " + (soon ? TODAY : LATER).format(until)
+                    + (why.isBlank() ? "" : ": " + why)).replaceAll("$1…@");
+        }
+    }
+
+    /**
      * Why a run was not held: {@code element} (an element as the grammar writes it, or a lock in words) is already
      * held by as many live runs as it allows, {@code by} among them.
      */
@@ -240,6 +292,21 @@ public final class RunRegistry {
 
         /** {@link RunRegistry#status}. */
         Optional<StoredStatus> status(String runId, String plugin, TelemetryEvent.Status status);
+
+        /** The rests not past their time, oldest first; a past one is dropped from the file as it is read. */
+        List<Rest> rests();
+
+        /**
+         * Rests every element {@code runId}, or a run that called it, holds under the first of {@code parameters} it
+         * holds any under, until {@code until}, each in place of an earlier rest of it. Empty when the run is not live
+         * or holds none of them.
+         *
+         * @param parameters pool parameters as a hold names them, tried in order
+         */
+        List<Rest> rest(String runId, List<String> parameters, Instant until, String why);
+
+        /** Ends the rest {@code id}, or every rest for none; what it ended. */
+        List<Rest> clear(Optional<String> id);
     }
 
     /** A new run id. */
@@ -255,6 +322,8 @@ public final class RunRegistry {
     private static final long START_TOLERANCE_MILLIS = 1000;
     private static final String SUFFIX = ".json";
     private static final String LOCK_FILE = ".lock";
+    /** The rests, one JSON list; not a {@link #SUFFIX} name, which a run's entry has. */
+    private static final String RESTS_FILE = ".rests";
     /** Lenient on what it does not know: another BotMaker version's run is still a live run. */
     private static final ObjectMapper JSON = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -263,10 +332,17 @@ public final class RunRegistry {
 
     private final Path folder;
     private final Alive alive;
+    private final Clock clock;
 
     public RunRegistry(Path folder, Alive alive) {
+        this(folder, alive, Clock.systemUTC());
+    }
+
+    /** A registry whose rests end by {@code clock}. */
+    public RunRegistry(Path folder, Alive alive, Clock clock) {
         this.folder = folder.toAbsolutePath().normalize();
         this.alive = alive;
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     /** The folder of the live runs: what a run's agent opens to check its claims. */
@@ -316,6 +392,21 @@ public final class RunRegistry {
      */
     public Optional<StoredStatus> status(String runId, String plugin, TelemetryEvent.Status status) {
         return locked(registry -> registry.status(runId, plugin, status));
+    }
+
+    /** {@link Locked#rests}, under the lock. */
+    public List<Rest> rests() {
+        return locked(Locked::rests);
+    }
+
+    /** {@link Locked#rest}, under the lock. */
+    public List<Rest> rest(String runId, List<String> parameters, Instant until, String why) {
+        return locked(registry -> registry.rest(runId, parameters, until, why));
+    }
+
+    /** {@link Locked#clear}, under the lock. */
+    public List<Rest> clear(Optional<String> id) {
+        return locked(registry -> registry.clear(id));
     }
 
     /** {@code work} under the registry's lock, for a starter that reads, deals and holds in one step. */
@@ -547,6 +638,82 @@ public final class RunRegistry {
                 claims.remove(key);
                 write(withClaims(run, claims));
             });
+        }
+
+        @Override
+        public List<Rest> rests() {
+            List<Rest> all = readRests();
+            long now = clock.millis();
+            List<Rest> active = all.stream().filter(rest -> rest.restsAt(now)).toList();
+            if (active.size() != all.size()) writeRests(active);
+            return active;
+        }
+
+        @Override
+        public List<Rest> rest(String runId, List<String> parameters, Instant until, String why) {
+            List<LiveRun> live = live();
+            Optional<LiveRun> run = live.stream().filter(other -> other.runId().equals(runId)).findFirst();
+            if (run.isEmpty()) return List.of();
+            // Its own holds first, then each caller's: a called run's row is its caller's, lent.
+            List<LiveRun> holders = new ArrayList<>(List.of(run.get()));
+            for (String caller : callers(run.get(), live)) {
+                live.stream().filter(other -> other.runId().equals(caller)).findFirst().ifPresent(holders::add);
+            }
+            for (String parameter : parameters) {
+                for (LiveRun holder : holders) {
+                    // Every element held under it: a pool taking several, or a type's pool filling several parameters.
+                    List<Rest> rested = holder.holds().stream().filter(one -> one.parameter().equals(parameter))
+                            .map(hold -> new Rest(UUID.randomUUID().toString().substring(0, 8), hold.sharedBy(1),
+                                    until.toEpochMilli(), run.get().bot(), why))
+                            .toList();
+                    if (rested.isEmpty()) continue;
+                    List<Rest> kept = new ArrayList<>(rests().stream()
+                            .filter(other -> rested.stream().noneMatch(rest -> other.rests(rest.hold()))).toList());
+                    kept.addAll(rested);
+                    writeRests(kept);
+                    return rested;
+                }
+            }
+            return List.of();
+        }
+
+        @Override
+        public List<Rest> clear(Optional<String> id) {
+            List<Rest> all = rests();
+            List<Rest> ended = all.stream().filter(rest -> id.map(rest.id()::equals).orElse(true)).toList();
+            if (!ended.isEmpty()) writeRests(all.stream().filter(rest -> !ended.contains(rest)).toList());
+            return ended;
+        }
+
+        /** Every rest in the file, past ones too; none for no file, or one this registry did not write whole. */
+        private List<Rest> readRests() {
+            Path file = folder.resolve(RESTS_FILE);
+            if (!Files.exists(file)) return List.of();
+            byte[] bytes;
+            try {
+                bytes = Files.readAllBytes(file);
+            } catch (IOException e) {
+                // A rest that cannot be read could be dealt over: nothing is dealt.
+                throw new UncheckedIOException("Could not read the rests in " + folder, e);
+            }
+            try {
+                return List.of(JSON.readValue(bytes, Rest[].class));
+            } catch (IOException | RuntimeException e) {
+                return List.of();
+            }
+        }
+
+        /** The rests, written whole then moved over the old file, as a run's entry is. */
+        private void writeRests(List<Rest> rests) {
+            Path file = folder.resolve(RESTS_FILE);
+            Path partial = folder.resolve(RESTS_FILE + ".partial");
+            try {
+                Files.write(partial, JSON.writeValueAsBytes(rests));
+                Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                deleteQuietly(partial);
+                throw new UncheckedIOException("Could not keep the rests in " + folder, e);
+            }
         }
 
         private Optional<LiveRun> find(String runId) {

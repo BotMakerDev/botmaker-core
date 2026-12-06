@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A run rests a pool's candidate** (2026-12-06, plan `2026-12-06-tool-walks-and-rests.md` phase 2): the agent
+  serves bot-api's `Rests` (`RunRests`), which rests what the run, or a run that called it, holds for a parameter, else
+  by its type's pool, in the run registry's `.rests` file, written under its lock; a rest past its time is dropped as
+  it is read. Every dealing leaves a resting candidate out (`Dealer.Request.resting`), a pin's too, and says
+  "… rests until 21:40: why" (`Reason.Kind.RESTING`) where it is why fewer runs fit; a dry run lists every rest of the
+  bot's pools. The core's MCP tool `rests` lists them (an e-mail address masked) and clears one by its id, or all.
 - **Every lone run is dealt a row** (2026-12-06, the user's call; plan `2026-12-06-tool-walks-and-rests.md` phase 1):
   ▶ Run, `run_bot` without `runs` and a plugin's run entry deal one row as `runs:1` does (`PooledRuns.dealOne`),
   under the registry's lock, against the live runs and the deal history; the run's variant compiles that row, its calls

@@ -5,6 +5,7 @@ package com.botmaker.core.run.claims;
 
 import com.botmaker.core.run.claims.RunRegistry.Hold;
 import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.run.claims.RunRegistry.Rest;
 import com.botmaker.core.run.locks.LockRegistry;
 import com.botmaker.core.run.locks.ScopeKey;
 import com.botmaker.core.run.locks.TakenLock;
@@ -244,7 +245,9 @@ public final class Dealer {
             /** An element is held by another live run, in a pool that falls short. */
             HELD,
             /** A row's pin could not be dealt as given. */
-            PIN
+            PIN,
+            /** An element rests ({@link Request#rests}), in a pool that falls short. */
+            RESTING
         }
 
         public Reason {
@@ -262,14 +265,17 @@ public final class Dealer {
      * @param last   what each row held last time, and when each element was last used
      * @param starts the session locks the start step gives a whole row: a row whose lock has no room is not dealt,
      *               and the row goes on to its next candidate
+     * @param rests  the rests not past their time: a resting element is dealt to no row, a pin's included
      */
     public record Request(List<Source> pools, int runs, List<LiveRun> live,
-                          Map<Integer, Map<String, List<String>>> pins, DealHistory last, StartLocks starts) {
+                          Map<Integer, Map<String, List<String>>> pins, DealHistory last, StartLocks starts,
+                          List<Rest> rests) {
 
         public Request {
             pools = List.copyOf(pools);
             live = List.copyOf(live);
             pins = Map.copyOf(pins);
+            rests = List.copyOf(rests);
             Objects.requireNonNull(last, "last");
             Objects.requireNonNull(starts, "starts");
             if (runs < 0) throw new IllegalArgumentException("runs " + runs + " < 0");
@@ -283,22 +289,27 @@ public final class Dealer {
 
         /** {@code runs} rows from {@code pools}, with no pin and no memory of an earlier dealing. */
         public static Request of(List<Source> pools, int runs, List<LiveRun> live) {
-            return new Request(pools, runs, live, Map.of(), DealHistory.NONE, StartLocks.NONE);
+            return new Request(pools, runs, live, Map.of(), DealHistory.NONE, StartLocks.NONE, List.of());
         }
 
         /** This request, with {@code pins}. */
         public Request pinned(Map<Integer, Map<String, List<String>>> pins) {
-            return new Request(pools, runs, live, pins, last, starts);
+            return new Request(pools, runs, live, pins, last, starts, rests);
         }
 
         /** This request, remembering {@code last}. */
         public Request after(DealHistory last) {
-            return new Request(pools, runs, live, pins, last, starts);
+            return new Request(pools, runs, live, pins, last, starts, rests);
         }
 
         /** This request, each row asking {@code starts} its session locks. */
         public Request starting(StartLocks starts) {
-            return new Request(pools, runs, live, pins, last, starts);
+            return new Request(pools, runs, live, pins, last, starts, rests);
+        }
+
+        /** This request, leaving out what {@code rests} name. */
+        public Request resting(List<Rest> rests) {
+            return new Request(pools, runs, live, pins, last, starts, rests);
         }
     }
 
@@ -319,12 +330,19 @@ public final class Dealer {
      * @param asked   how many rows were asked for
      * @param rows    the complete, free rows found, by index
      * @param reasons why there are fewer than asked; none when every row was dealt
+     * @param resting the rests of the pools' elements that no reason tells, in words: what a count lists beside them
      */
-    public record Dealing(int asked, List<Row> rows, List<Reason> reasons) {
+    public record Dealing(int asked, List<Row> rows, List<Reason> reasons, List<String> resting) {
 
         public Dealing {
             rows = List.copyOf(rows);
             reasons = List.copyOf(reasons);
+            resting = List.copyOf(resting);
+        }
+
+        /** A dealing touching no rest. */
+        public Dealing(int asked, List<Row> rows, List<Reason> reasons) {
+            this(asked, rows, reasons, List.of());
         }
 
         /** How many runs can start: the number of complete, free rows. */
@@ -447,7 +465,7 @@ public final class Dealer {
                 else dry = true;
             }
             if (rows.size() < request.runs()) explain(rows.size());
-            return new Dealing(request.runs(), rows, reasons);
+            return new Dealing(request.runs(), rows, reasons, restingWords());
         }
 
         /**
@@ -568,6 +586,9 @@ public final class Dealer {
                                 ? pool.get().name() + " takes " + pool.get().perRun() + " different elements"
                                 : pick.stream().filter(element -> !pool.get().elements().contains(element)).findFirst()
                                         .map(element -> element + " is not in " + pool.get().name())
+                                        .or(() -> pick.stream()
+                                                .flatMap(element -> restOf(pool.get(), element).stream())
+                                                .findFirst().map(Rest::words))
                                         .orElseGet(() -> pick.stream()
                                                 .filter(element -> held(pool.get(), element)
                                                         >= share(pool.get(), element))
@@ -666,6 +687,7 @@ public final class Dealer {
          * later rows pin.
          */
         private int slots(Source pool, String element, boolean pinned) {
+            if (restOf(pool, element).isPresent()) return 0;
             if (!pool.locks(element).stream().allMatch(lock -> lockFree(lock, pinned))) return 0;
             return roomFor(pool, element, pinned);
         }
@@ -674,6 +696,25 @@ public final class Dealer {
         private int roomFor(Source pool, String element, boolean pinned) {
             return share(pool, element) - held(pool, element) - counted(taken, pool.parameter(), element)
                     - (pinned ? 0 : counted(reserved, pool.parameter(), element));
+        }
+
+        /** The rest of {@code element}, if it rests. */
+        private Optional<Rest> restOf(Source pool, String element) {
+            Hold asked = pool.hold(element);
+            return request.rests().stream().filter(rest -> rest.rests(asked)).findFirst();
+        }
+
+        /** The words of each rest of the pools' elements that no {@link Reason.Kind#RESTING} reason tells. */
+        private List<String> restingWords() {
+            Set<String> told = new HashSet<>();
+            for (Reason reason : reasons) if (reason.kind() == Reason.Kind.RESTING) told.add(reason.words());
+            List<String> out = new ArrayList<>();
+            for (Source pool : pools) {
+                for (String element : pool.elements()) {
+                    restOf(pool, element).map(Rest::words).filter(words -> !told.contains(words)).ifPresent(out::add);
+                }
+            }
+            return out;
         }
 
         /** How many live runs hold {@code element}. */
@@ -749,11 +790,15 @@ public final class Dealer {
             for (Source pool : pools) {
                 // As longs: an element any number of runs share counts Integer.MAX_VALUE.
                 long all = pool.elements().stream().mapToLong(element -> share(pool, element)).sum();
-                long room = pool.elements().stream()
+                long room = pool.elements().stream().filter(element -> restOf(pool, element).isEmpty())
                         .mapToLong(element -> Math.max(0, share(pool, element) - held(pool, element))).sum();
                 long needed = (long) request.runs() * pool.perRun();
-                // Another run's hold is a reason only where the pool falls short.
+                // Another run's hold, or a rest, is a reason only where the pool falls short.
                 if (needed > room) {
+                    for (String element : pool.elements()) {
+                        restOf(pool, element).ifPresent(rest -> reasons.add(new Reason(Reason.Kind.RESTING,
+                                pool.parameter(), List.of(element), 1, rest.words())));
+                    }
                     for (String element : pool.elements()) {
                         if (held(pool, element) >= share(pool, element)) {
                             String by = holder(pool, element).map(LiveRun::bot).orElse("another bot");

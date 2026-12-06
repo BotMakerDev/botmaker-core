@@ -70,6 +70,30 @@ class DealerTest {
     }
 
     @Test
+    void aRestingElementIsDealtToNoRowAndSaysWhyOnlyWhereThePoolFallsShort() {
+        RunRegistry.Rest rest = new RunRegistry.Rest("ab12cd34", Hold.bot("farm", ACCOUNT, "a1"),
+                System.currentTimeMillis() + 3_600_000, "farm", "Google locked it");
+
+        Dealing one = Dealer.deal(Request.of(List.of(accounts(2)), 1, List.of()).resting(List.of(rest)));
+        assertEquals(List.of("a2"), picked(one, ACCOUNT));
+        assertTrue(one.reasons().isEmpty(), "one run fits beside the rest");
+        assertEquals(1, one.resting().size(), "a count still lists it");
+        assertTrue(one.resting().getFirst().startsWith("a1 rests until "), one.resting().getFirst());
+
+        Dealing two = Dealer.deal(Request.of(List.of(accounts(2)), 2, List.of()).resting(List.of(rest)));
+        assertEquals(1, two.capacity());
+        Reason resting = ofKind(two, Reason.Kind.RESTING).getFirst();
+        assertEquals(List.of("a1"), resting.elements());
+        assertTrue(resting.words().endsWith(": Google locked it"), resting.words());
+        assertTrue(two.resting().isEmpty(), "told once, as the reason");
+
+        Dealing pinned = Dealer.deal(Request.of(List.of(accounts(2)), 1, List.of())
+                .pinned(Map.of(0, Map.of(ACCOUNT, List.of("a1")))).resting(List.of(rest)));
+        assertEquals(0, pinned.capacity());
+        assertTrue(ofKind(pinned, Reason.Kind.PIN).getFirst().words().startsWith("Run 1's pin: a1 rests until "));
+    }
+
+    @Test
     void nineInstancesAndElevenAccountsMakeSevenRowsWhenTwoInstancesHaveNoAccount() {
         Dealing dealing = Dealer.deal(Request.of(
                 List.of(instances(9), accounts(11).narrowedBy(linkedUpTo(7))), 11, List.of()));
