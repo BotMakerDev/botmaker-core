@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A plugin's run pins are values** (2026-12-06): `HostRuns.start` writes each `Pin.of` value with the bot's grammar
+  as the dealing writes an element (`Canonical`), hands a `Pin.written` one on as its user wrote it, and refuses the
+  start, on the status line, when a value does not write.
 - **A run rests a pool's candidate** (2026-12-06, plan `2026-12-06-tool-walks-and-rests.md` phase 2): the agent
   serves bot-api's `Rests` (`RunRests`), which rests what the run, or a run that called it, holds for a parameter, else
   by its type's pool, in the run registry's `.rests` file, written under its lock; a rest past its time is dropped as

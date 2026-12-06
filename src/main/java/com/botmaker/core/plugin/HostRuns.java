@@ -6,9 +6,13 @@ package com.botmaker.core.plugin;
 import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.api.TraceLine;
+import com.botmaker.core.run.claims.Canonical;
+import com.botmaker.java.grammar.ValueGrammar;
+import com.botmaker.plugin.api.run.Pin;
 import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.RunProperty;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -171,8 +175,17 @@ public final class HostRuns implements Runs {
 
     /** As {@link #start(RunEntry, Map)}, its row dealt with {@code pins}; the core refuses one that does not read. */
     @Override
-    public void start(RunEntry entry, Map<String, ?> arguments, List<String> pins) {
+    public void start(RunEntry entry, Map<String, ?> arguments, List<Pin> pins) {
         if (entry == null) return;
+        List<String> written = new ArrayList<>();
+        for (Pin pin : pins == null ? List.<Pin>of() : pins) {
+            Optional<String> text = written(pin, PluginHost.grammar());
+            if (text.isEmpty()) {
+                requests.status("Can't start " + entry.title() + ": its pin of " + pin.pool() + " does not write.");
+                return;
+            }
+            written.add(text.get());
+        }
         if (running) {
             requests.status("Can't start " + entry.title() + ": a run is going.");
             return;
@@ -192,7 +205,21 @@ public final class HostRuns implements Runs {
             // A button gives none, nor does the shell's botmaker tool; the assistant's run_bot gives them.
             requests.status("Can't start " + entry.title() + " without its arguments: run_bot with args starts it.");
         } else {
-            requests.startEntry(entry.title(), entry.mainClass(), text, pins == null ? List.of() : List.copyOf(pins));
+            requests.startEntry(entry.title(), entry.mainClass(), text, List.copyOf(written));
+        }
+    }
+
+    /**
+     * {@code pin} as the dealing reads one, {@code pool=value}: a written pin as its user wrote it, a value written by
+     * {@code grammar} as the dealing writes an element ({@link Canonical}); empty when the value does not write.
+     */
+    static Optional<String> written(Pin pin, ValueGrammar grammar) {
+        if (pin.written().isPresent()) return pin.written();
+        if (grammar == null) return Optional.empty();
+        try {
+            return grammar.spellAny(pin.value()).map(value -> pin.pool() + "=" + Canonical.of(value));
+        } catch (Canonical.Unwritten unwritten) {
+            return Optional.empty();
         }
     }
 

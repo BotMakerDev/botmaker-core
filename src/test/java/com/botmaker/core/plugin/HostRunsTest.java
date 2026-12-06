@@ -4,6 +4,7 @@
 package com.botmaker.core.plugin;
 
 import com.botmaker.plugin.api.assist.Describe;
+import com.botmaker.plugin.api.run.Pin;
 import com.botmaker.plugin.api.run.RunEntry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -68,8 +70,13 @@ class HostRunsTest {
 
     @Test
     void anEntrysPinsReachTheHost() {
-        runs(true).start(EXPLORE, Map.of(), List.of("place=ld-1"));
+        runs(true).start(EXPLORE, Map.of(), List.of(Pin.written("place=ld-1")));
         assertEquals(List.of("entry Keep exploring " + Explore.class.getName() + " pinned place=ld-1"), asked);
+    }
+
+    @Test
+    void aWrittenPinIsHandedOnAsItsUserWroteIt() {
+        assertEquals(Optional.of("place=ld-1"), HostRuns.written(Pin.written(" place=ld-1 "), null));
     }
 
     /** A run's arguments: what it explores toward, optional. */
