@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A pool for a type fills the whole call tree (2026-12-06, the user's call): what it dealt a pooled run (the SDK's
+  `type:GoogleAccount`) is written into each called bot's own parameters of exactly that type too, in their order
+  (`RunVariants.byType`, `TreeVariants`). A caller writes `Calls.call(Bots.X)` with no set, and the bot it calls signs
+  in or out with the run's account. Before, a called bot's own parameter kept its blank value: the row was keyed by
+  the top bot's marks only.
 - `calls/Bots.java` offers setters for a called bot's own parameters only (2026-12-06, the user's call): a plugin's
   parameter (the SDK's capture, confidence, launch target…) is no longer a caller's to set; the called bot runs on
   what its top bot keeps for it. A builder of the GoogleSignOut bot went from about 25 setters to 3. Studio's *Bots it

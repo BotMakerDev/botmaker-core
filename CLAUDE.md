@@ -209,7 +209,8 @@ per user.
   builds its classpath there).
 - A call tree's values are the top bot's (2026-12-04, phase 5): `calls.CallTree` flattens the top's links (one per
   coordinate), `calls.TreeVariants` compiles each called bot's variant before the top starts (its values in the top's
-  `BotValues.calls(coordinate)`, then the shared pool row filtered to its own keys, then its own facts) and derives a call's
+  `BotValues.calls(coordinate)`, then the shared pool row filtered to its own keys, then a type pool's picks into its
+  own parameters of that type, `RunVariants.byType`, 2026-12-06, then its own facts) and derives a call's
   sets at the call. `CallRunner.prepare()` is that compile; a start path that gives a run a call channel prepares it
   first. Never read a called bot's values from the called bot's own project.
   `BotJvm` passes `-Dbotmaker.bot=<groupId:artifactId>`, the owner of the bot's `ParamKey`s.

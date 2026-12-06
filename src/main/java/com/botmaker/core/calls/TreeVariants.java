@@ -6,14 +6,21 @@ package com.botmaker.core.calls;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.run.variant.RunVariants;
 import com.botmaker.core.run.variant.VariantSource;
 import com.botmaker.core.run.variant.Variants;
 
 import java.io.IOException;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,6 +42,7 @@ public final class TreeVariants {
     private final Supplier<CallTree> tree;
     private final Variants.Libraries libraries;
     private final List<VariantSource.Layer> shared;
+    private final Map<String, List<String>> byType;
     private final Map<CalledBot, Ready> ready = new ConcurrentHashMap<>();
     private volatile CallTree resolved;
 
@@ -51,20 +59,24 @@ public final class TreeVariants {
 
     /**
      * The tree of the bot in {@code top}, resolved at its first use, built by {@code libraries}, each bot's variant over
-     * {@code shared} too (a pool row the top run was dealt, for the whole tree).
+     * {@code shared} too (a pool row the top run was dealt, for the whole tree), then over {@code byType}: by a type's
+     * binary name, what a pool for that type dealt the top run, written into each called bot's own parameters of
+     * exactly that type, in their order (spec {@code 2026-11-30-linked-parameters-design.md}, 2026-12-06).
      */
     public TreeVariants(Path top, Supplier<CallTree> tree, Variants.Libraries libraries,
-                        List<VariantSource.Layer> shared) {
+                        List<VariantSource.Layer> shared, Map<String, List<String>> byType) {
         this.top = top.toAbsolutePath().normalize();
         this.tree = tree;
         this.libraries = libraries;
         this.shared = List.copyOf(shared);
+        this.byType = Map.copyOf(byType);
     }
 
     /** The tree of the bot in {@code top} as this PC finds its links (dev mode read once, at the first use). */
     public static TreeVariants of(Path top, Supplier<Boolean> devMode, CalledBots.Places places,
-                                  Variants.Libraries libraries, List<VariantSource.Layer> shared) {
-        return new TreeVariants(top, () -> CallTree.of(top, devMode.get(), places), libraries, shared);
+                                  Variants.Libraries libraries, List<VariantSource.Layer> shared,
+                                  Map<String, List<String>> byType) {
+        return new TreeVariants(top, () -> CallTree.of(top, devMode.get(), places), libraries, shared, byType);
     }
 
     /** The tree, resolved once. */
@@ -101,7 +113,7 @@ public final class TreeVariants {
         CallTree.Node node = tree().node(bot)
                 .orElseThrow(() -> new IOException(bot + " is not a bot this one links"));
         Ready built = ready(node);
-        List<VariantSource.Layer> layers = layers(built.values());
+        List<VariantSource.Layer> layers = layers(bot, built.base(), built.values());
         // Started again at each call, so a fact an earlier call kept is read; an unchanged variant is not recompiled.
         // The sets go last, over the facts too.
         try {
@@ -134,7 +146,7 @@ public final class TreeVariants {
             throw new IOException(bot.artifactId() + " could not be built: " + e.getMessage(), e);
         }
         try {
-            RunVariants.start(base, values, layers(values));
+            RunVariants.start(base, values, layers(bot, base, values));
         } catch (IOException e) {
             throw new IOException(bot.artifactId() + ": " + e.getMessage(), e);
         }
@@ -150,10 +162,50 @@ public final class TreeVariants {
                 .orElseGet(() -> RunVariants.Values.ofClosed(called));
     }
 
-    /** The tree's shared layers, each with only what {@code values}' bot declares. */
-    private List<VariantSource.Layer> layers(RunVariants.Values values) {
+    /**
+     * The tree's shared layers, each with only what {@code values}' bot declares, then what a pool for a type dealt,
+     * into {@code bot}'s own parameters of that type.
+     */
+    private List<VariantSource.Layer> layers(CalledBot bot, Variants.Base base, RunVariants.Values values) {
         List<VariantSource.Layer> out = new ArrayList<>();
         for (VariantSource.Layer layer : shared) out.add(values.only(layer));
+        Map<ParamKey, String> typed = typed(bot, base, values);
+        if (!typed.isEmpty()) out.add(new VariantSource.Layer("the pools for a type", typed));
         return out;
+    }
+
+    /** By key, {@code byType}'s picks for each of {@code bot}'s own parameters compiled to return a pooled type. */
+    private Map<ParamKey, String> typed(CalledBot bot, Variants.Base base, RunVariants.Values values) {
+        Map<ParamKey, String> out = new LinkedHashMap<>();
+        if (byType.isEmpty()) return out;
+        Map<String, Integer> taken = new HashMap<>();
+        for (ParamDeclaration parameter : values.declared().parameters()) {
+            if (!parameter.key().owner().equals(bot.coordinate())) continue;
+            Optional<String> type = returned(base.classes(), parameter);
+            if (type.isEmpty()) continue;
+            List<String> picks = byType.get(type.get());
+            if (picks == null) continue;
+            int next = taken.merge(type.get(), 1, Integer::sum) - 1;
+            if (next < picks.size()) out.put(parameter.key(), picks.get(next));
+        }
+        return out;
+    }
+
+    /** The binary name of the class {@code parameter}'s method returns as compiled in {@code classes}; empty else. */
+    private static Optional<String> returned(Path classes, ParamDeclaration parameter) {
+        Path file = classes.resolve(parameter.group().canonical().replace('.', '/') + ".class");
+        ClassModel model;
+        try {
+            model = ClassFile.of().parse(Files.readAllBytes(file));
+        } catch (IOException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        for (MethodModel method : model.methods()) {
+            String descriptor = method.methodType().stringValue();
+            if (method.methodName().equalsString(parameter.name()) && descriptor.startsWith("()L")) {
+                return Optional.of(descriptor.substring(3, descriptor.length() - 1).replace('/', '.'));
+            }
+        }
+        return Optional.empty();
     }
 }

@@ -245,13 +245,29 @@ class CallRunnerTest {
     void theTreeIsBuiltBeforeTheStartAndACallReusesIt() throws Exception {
         callee("");
         TreeVariants tree = TreeVariants.of(caller("from-caller"), () -> true, BotFolders.places(root),
-                this::libraries, List.of());
+                this::libraries, List.of(), Map.of());
         tree.prepare();
 
         RunVariants.Start first = tree.forCall(CALLEE, Map.of()).start();
 
         assertEquals(first.variant(), tree.forCall(CALLEE, Map.of()).start().variant(), "built once, before the start");
         assertEquals(List.of(CALLEE), tree.tree().nodes().stream().map(CallTree.Node::bot).toList());
+    }
+
+    @Test
+    void aTypesPickFillsTheCalledBotsOwnParameterOfThatType() throws Exception {
+        Path callee = callee("""
+                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
+                """);
+        TreeVariants tree = TreeVariants.of(caller("from-caller"), () -> true, BotFolders.places(root),
+                this::libraries, List.of(), Map.of(String.class.getName(), List.of("\"pooled\"")));
+
+        CallAsk.Answer answer = new CallRunner(tree, registry()).call(
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), status -> { }, event -> { });
+
+        assertEquals(DONE, answer.ending(), answer.why());
+        assertEquals("pooled", Files.readString(callee.resolve("seen.txt")),
+                "a pool for String dealt the top run fills the called bot's own String parameter");
     }
 
     @Test

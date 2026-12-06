@@ -358,6 +358,18 @@ public final class RunVariants {
     }
 
     /**
+     * What {@code row}'s pools for a type dealt, by the type's binary name, Java in order: the whole call tree's, which
+     * each bot it calls takes into its own parameters of that type ({@code TreeVariants}).
+     */
+    public static Map<String, List<String>> byType(Dealer.Row row) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        row.picks().forEach((key, elements) -> {
+            if (key.startsWith(PoolSources.TYPE)) out.put(key.substring(PoolSources.TYPE.length()), elements);
+        });
+        return out;
+    }
+
+    /**
      * What {@code row} deals, as a layer: each pick written into the parameter its pool fills, a list of them for a
      * parameter that takes a list, and a type's pool's picks into its parameters in order.
      *

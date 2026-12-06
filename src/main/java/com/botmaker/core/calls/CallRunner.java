@@ -75,16 +75,17 @@ public final class CallRunner implements CallHost {
      */
     public CallRunner(Path caller, Supplier<Boolean> devMode, CalledBots.Places places,
                       Variants.Libraries libraries, RunRegistry registry) {
-        this(TreeVariants.of(caller, devMode, places, libraries, List.of()), registry);
+        this(TreeVariants.of(caller, devMode, places, libraries, List.of(), Map.of()), registry);
     }
 
     /**
      * The calls of a run of the open bot in {@code caller}, as this PC finds and runs them, each called bot's variant
-     * over {@code shared} too (the run's pool row). {@link #prepare} it before the run starts.
+     * over {@code shared} too (the run's pool row), and its own parameters of a type a pool dealt over {@code byType}
+     * ({@link RunVariants#byType}). {@link #prepare} it before the run starts.
      */
-    public static CallRunner of(Path caller, List<VariantSource.Layer> shared) {
+    public static CallRunner of(Path caller, List<VariantSource.Layer> shared, Map<String, List<String>> byType) {
         return new CallRunner(TreeVariants.of(caller, () -> StudioProjectSettings.devModeIn(caller),
-                CalledBots.Places.ofThisPc(), Variants.Libraries.MAVEN, shared), RunRegistry.ofThisPc());
+                CalledBots.Places.ofThisPc(), Variants.Libraries.MAVEN, shared, byType), RunRegistry.ofThisPc());
     }
 
     /**
