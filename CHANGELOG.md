@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- `calls/Bots.java` offers setters for a called bot's own parameters only (2026-12-06, the user's call): a plugin's
+  parameter (the SDK's capture, confidence, launch target…) is no longer a caller's to set; the called bot runs on
+  what its top bot keeps for it. A builder of the GoogleSignOut bot went from about 25 setters to 3. Studio's *Bots it
+  calls* lists the same.
 - `device install` with a file on the reference device keeps the game as a layer (2026-12-06, shared's
   `Layers.fromFile`). While the reference runs, the install is refused, because it boots the AVD writable once no
   copy of it runs. A Play-page install (`pkg`) on a reference is refused: a running copy forgets it.

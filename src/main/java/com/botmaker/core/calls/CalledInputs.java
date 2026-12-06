@@ -64,7 +64,8 @@ public final class CalledInputs {
 
     /**
      * Each bot {@code project}'s pom links, with what its declarations let a caller set, for the builders of
-     * {@code Bots.java}. Looks on this PC only, never the network; a bot not found has no setters.
+     * {@code Bots.java}: only the bot's own parameters ({@code params/bot/}), never a plugin's, which the called bot
+     * runs on as its top bot keeps them. Looks on this PC only, never the network; a bot not found has no setters.
      */
     public static List<BotsWriter.Pinned> linked(JavaLevel level, Path project, boolean devMode, ValueGrammar grammar) {
         List<BotsWriter.Pinned> out = new ArrayList<>();
@@ -75,13 +76,19 @@ public final class CalledInputs {
             if (LinkedLibraries.isLibrary(source)) continue;
             List<DeclaredInputs.Setter> setters;
             try {
-                setters = DeclaredInputs.setters(of(level, link.bot().coordinate(), source, grammar));
+                Coordinate bot = link.bot().coordinate();
+                setters = DeclaredInputs.setters(own(bot, of(level, bot, source, grammar)));
             } catch (IOException | RuntimeException e) {
                 setters = List.of();
             }
             out.add(new BotsWriter.Pinned(link.bot(), link.version(), setters));
         }
         return out;
+    }
+
+    /** The inputs {@code bot} owns: a plugin's parameter is not a caller's to set. One with no key stays, said why. */
+    static List<Input> own(Coordinate bot, List<Input> inputs) {
+        return inputs.stream().filter(input -> input.key().map(key -> key.owner().equals(bot)).orElse(true)).toList();
     }
 
     private static List<String> inFolder(Path dir) throws IOException {

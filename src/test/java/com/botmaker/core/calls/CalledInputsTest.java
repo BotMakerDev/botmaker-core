@@ -86,6 +86,15 @@ class CalledInputsTest {
     }
 
     @Test
+    void aCallerSetsOnlyTheCalledBotsOwnParameters() {
+        Input own = new Input(Optional.of(new ParamKey(BOT, "TIMES")), "Run", "times", "int", "");
+        Input plugins = new Input(Optional.of(new ParamKey(Coordinate.of("com.sdk", "sdk"), "CONFIDENCE")),
+                "Matching", "confidence", "double", "");
+        Input unkeyed = new Input(Optional.empty(), "Run", "unmarked", "int", "a parameter with no id");
+        assertEquals(List.of(own, unkeyed), CalledInputs.own(BOT, List.of(own, plugins, unkeyed)));
+    }
+
+    @Test
     void aBotWithNoDeclarationsTakesNothing() throws IOException {
         assertEquals(List.of(), CalledInputs.ofFolder(JavaLevel.LATEST, BOT, project, ValueGrammar.empty()));
     }
