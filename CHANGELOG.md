@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   it is read. Every dealing leaves a resting candidate out (`Dealer.Request.resting`), a pin's too, and says
   "… rests until 21:40: why" (`Reason.Kind.RESTING`) where it is why fewer runs fit; a dry run lists every rest of the
   bot's pools. The core's MCP tool `rests` lists them (an e-mail address masked) and clears one by its id, or all.
+- **A run rests its identity** (2026-12-06, phase 3): a held run's plan names the bot's parameters in declaration
+  order (`RunPlan.parameters`, read from its sources), and `Rests.restIdentity` rests what the run holds for the first
+  of a `Key.Identity` class, as `KeyTypes` chooses it, its own pool's hold first, then its type's. The SDK's end screen
+  asks it, so the run knows no parameter of the bot.
 - **Every lone run is dealt a row** (2026-12-06, the user's call; plan `2026-12-06-tool-walks-and-rests.md` phase 1):
   ▶ Run, `run_bot` without `runs` and a plugin's run entry deal one row as `runs:1` does (`PooledRuns.dealOne`),
   under the registry's lock, against the live runs and the deal history; the run's variant compiles that row, its calls

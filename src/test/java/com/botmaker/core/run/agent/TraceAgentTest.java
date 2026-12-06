@@ -121,7 +121,8 @@ class TraceAgentTest {
         Path base = file.getParent().toAbsolutePath();
         RunPlan plan = new RunPlan(new TracePlan(Set.of(base.resolve("classes")), Set.of(), Set.of()),
                 Optional.of(base.resolve("runs")), Optional.of(base.resolve("inner.jar")), Optional.of("run-1"),
-                Optional.of(base.resolve("live")), Optional.of(base.resolve("this-pc")), true);
+                Optional.of(base.resolve("live")), Optional.of(base.resolve("this-pc")), true,
+                List.of("com.bot.params.bot.Farm#account", "com.bot.params.bot.Farm#name"));
         plan.write(file);
         assertEquals(plan, RunPlan.read(file));
         assertEquals(Optional.of(base.resolve("this-pc")), RunPlan.read(file).hostValues(), "the values of this PC");

@@ -8,6 +8,7 @@ import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.StudioProjectSettings;
+import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.services.MavenService;
 import com.botmaker.runlog.RunLog;
 import com.botmaker.core.run.agent.RunPlan;
@@ -165,7 +166,7 @@ public final class BotJvm {
         TracePlan trace = new TracePlan(Set.of(classes), Set.copyOf(offered),
                 settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()));
         new RunPlan(trace, Optional.of(config.projectPath().resolve(RunLog.FOLDER)), jars.inner(), runId, registry,
-                hostValues, several).write(plan);
+                hostValues, several, runId.isPresent() ? parameters(config) : List.of()).write(plan);
         List<String> out = new ArrayList<>();
         out.add("-javaagent:" + jars.agent() + "=" + plan);
         MavenService.readIdentity(config.projectPath())
@@ -176,6 +177,20 @@ public final class BotJvm {
     /** Where {@link #runAgent} writes the plan the agent reads once, at the JVM's start. */
     static Path runPlan(ProjectConfig config) {
         return config.compiledOutputPath().resolveSibling("botmaker-run.properties");
+    }
+
+    /**
+     * The bot's parameters in declaration order, each as a pool's hold names it ({@code <group>#<method>}), read from
+     * its sources: the agent finds the run's identity among them ({@link RunPlan#parameters}). None when they cannot be
+     * read: such a run rests no identity, and says so.
+     */
+    private static List<String> parameters(ProjectConfig config) {
+        try {
+            return BotMarks.declared(config, null, PluginHost.plugins()).parameters().stream()
+                    .map(each -> each.group().canonical() + "#" + each.name()).toList();
+        } catch (RuntimeException unread) {
+            return List.of();
+        }
     }
 
     /** The plan of the run {@code runId} holds in the live runs, a file of its own. */

@@ -122,7 +122,7 @@ public final class AgentRun implements RunLines {
             // A bot without bot-api can claim nothing: naming Claims.Service would fail the run's whole start.
             if (botHas(ClassLoader.getSystemClassLoader(), CLAIMS_SERVICE)) RunClaims.serve(registry, plan.runId().get());
             // A bot-api older than rests has none to serve.
-            if (botHas(ClassLoader.getSystemClassLoader(), RESTS_SERVICE)) RunRests.serve(registry, plan.runId().get());
+            if (botHas(ClassLoader.getSystemClassLoader(), RESTS_SERVICE)) RunRests.serve(registry, plan.runId().get(), plan.parameters());
             // Likewise a bot without the contract takes no plugin's lock.
             if (botHas(ClassLoader.getSystemClassLoader(), LOCKS_SERVICE)) {
                 RunLocksService.serve(registry, plan.runId().get());
