@@ -8,6 +8,7 @@ import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.core.migrate.Broken;
 import com.botmaker.core.migrate.Migration;
+import com.botmaker.core.migrate.Retypes;
 import com.botmaker.core.migrate.Rewrite;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.core.parser.refactor.ReviewMarker;
@@ -31,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -377,7 +379,8 @@ public final class PluginUpgradeService {
 
     /**
      * Carries the bot's code over to the classpath with each coordinate of {@code versions} at its version: its
-     * rules applied, a default rule seeded and applied for each broken element none names. Writes buffers and
+     * rules applied, a default rule seeded and applied for each broken element none names, and a declaration a jar
+     * method's new return type no longer fits retyped ({@link Retypes}). Writes buffers and
      * disk; no snapshot (the caller took it) and no pom write (the caller makes it, last). Never refuses: what it
      * cannot do is left as written and said back (2026-09-29).
      */
@@ -398,24 +401,40 @@ public final class PluginUpgradeService {
     private Repaired repair(Optional<List<String>> target, String what) {
         List<String> left = new ArrayList<>();
         Optional<Migration> migration = migration(target, left);
-        if (migration.isEmpty() || migration.get().broken().isEmpty()) return new Repaired(0, 0, left, "");
-        // Spelled as the bot's sources are keyed, so an existing Migrations is found and never written over.
-        Path file = config.mainPackageDir().resolve(Migration.CLASS + ".java").toAbsolutePath().normalize();
-        Migration.Finished finished = migration.get().finished(file, config.mainPackage(),
-                ReviewMarker.available(state));
-        Rewrite.Result result = finished.result();
-        for (Rewrite.Left use : result.left()) {
-            left.add(use.site().file().getFileName() + ":" + use.site().line() + " " + use.site().element().display()
-                    + " was left as written for " + what + ": " + use.why() + ".");
+        if (migration.isEmpty()) return new Repaired(0, 0, left, "");
+        Map<Path, String> rewrites = new LinkedHashMap<>();
+        int uses = 0;
+        if (!migration.get().broken().isEmpty()) {
+            // Spelled as the bot's sources are keyed, so an existing Migrations is found and never written over.
+            Path file = config.mainPackageDir().resolve(Migration.CLASS + ".java").toAbsolutePath().normalize();
+            Migration.Finished finished = migration.get().finished(file, config.mainPackage(),
+                    ReviewMarker.available(state));
+            Rewrite.Result result = finished.result();
+            for (Rewrite.Left use : result.left()) {
+                left.add(use.site().file().getFileName() + ":" + use.site().line() + " "
+                        + use.site().element().display() + " was left as written for " + what + ": " + use.why()
+                        + ".");
+            }
+            if (result.outcome() instanceof Refactor.Planned planned) {
+                rewrites.putAll(planned.rewrites());
+                uses = result.applied().size();
+            } else if (result.outcome() instanceof Refactor.Refused refused
+                    && (!result.applied().isEmpty() || !result.left().isEmpty())) {
+                // Nothing to apply is no failure: every element was left, and each says why above.
+                left.add(refused.reason());
+            }
         }
-        if (result.outcome() instanceof Refactor.Refused refused) {
-            // Nothing to apply is no failure: every element was left, and each says why above.
-            if (!result.applied().isEmpty() || !result.left().isEmpty()) left.add(refused.reason());
-            return new Repaired(0, 0, left, "");
+        // A method that kept its name but returns another class breaks no element; its declarations follow it.
+        try {
+            BotIndex now = migration.get().now();
+            rewrites.putAll(Retypes.of(rewrites.isEmpty() ? now : now.with(rewrites)));
+        } catch (RuntimeException e) {
+            left.add("Declarations the new return types no longer fit were not checked for " + what + ": " + e
+                    + ".");
         }
-        Refactor.Planned planned = (Refactor.Planned) result.outcome();
-        write(planned.rewrites(), Set.of());
-        return new Repaired(planned.rewrites().size(), result.applied().size(), left, "");
+        if (rewrites.isEmpty()) return new Repaired(0, 0, left, "");
+        write(rewrites, Set.of());
+        return new Repaired(rewrites.size(), uses, left, "");
     }
 
     /**

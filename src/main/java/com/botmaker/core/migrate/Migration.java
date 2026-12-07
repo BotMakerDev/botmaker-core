@@ -106,6 +106,11 @@ public final class Migration {
         return oldClasspath.equals(now.classpath());
     }
 
+    /** The bot's sources over the classpath it moves to. */
+    public BotIndex now() {
+        return now;
+    }
+
     /** Every {@code @Migrate} rule in the bot and in its plugins' sources jars, each resolved or saying why not. */
     public List<Rule> rules() {
         return rules;
