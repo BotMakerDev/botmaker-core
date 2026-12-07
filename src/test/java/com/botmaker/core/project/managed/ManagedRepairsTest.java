@@ -476,6 +476,22 @@ class ManagedRepairsTest {
         assertTrue(!plan.rewrites().containsKey(group(config, "Sdk")), "the group method is the value now");
     }
 
+    /**
+     * A mark whose id its plugin no longer declares goes on bind too (2026-12-07): a dev-mode reload of the same
+     * {@code -SNAPSHOT} runs no upgrade, and the SDK's removed {@code DO_SETUP} left SwordXStaff not compiling.
+     */
+    @Test
+    void aValueWhoseIdIsGoneIsRemovedOnBind(@TempDir Path dir) {
+        ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
+        Path greetings = holder(config, "Greetings");
+        BotIndex index = index(config, Map.of(greetings, GREETINGS.replace("GREETING_V1", "GREETING_V0")
+                .formatted(config.mainPackage())));
+
+        ManagedRepairs.Planned plan = ManagedRepairs.leftoverFields(index, LIVE);
+
+        assertEquals(Set.of(greetings), plan.deleted(), plan.sentences().toString());
+    }
+
     @Test
     void aFieldTheBotReadsIsKeptUnmarked(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
@@ -583,13 +599,14 @@ class ManagedRepairsTest {
         assertTrue(ManagedRepairs.leftoverFields(index, List.of(SETUP)).isEmpty());
     }
 
-    /** Only fields: a value whose id is gone is the upgrade's to repair, not the bind's. */
+    /** A method whose id is gone, its constant still in the enum, goes on bind as well (2026-12-07). */
     @Test
-    void aMethodWhoseIdIsGoneIsLeftForTheUpgrade(@TempDir Path dir) {
+    void aMethodWhoseIdIsGoneIsRemovedOnBind(@TempDir Path dir) {
         ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
-        BotIndex index = index(config, Map.of(holder(config, "Greetings"), GREETINGS.formatted(config.mainPackage())));
+        Path greetings = holder(config, "Greetings");
+        BotIndex index = index(config, Map.of(greetings, GREETINGS.formatted(config.mainPackage())));
 
-        assertTrue(ManagedRepairs.leftoverFields(index, LIVE).isEmpty());
+        assertEquals(Set.of(greetings), ManagedRepairs.leftoverFields(index, LIVE).deleted());
     }
 
     private static Path group(ProjectConfig config, String className) {

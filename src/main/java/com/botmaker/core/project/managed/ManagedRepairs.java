@@ -159,8 +159,8 @@ public final class ManagedRepairs {
      * The repair of {@code index}'s old-shape fields for the plugin declaring {@code live}, run on every bind
      * (2026-11-05): a field the plugin's value is a method of now is rewritten as that method, and a parameter field
      * whose id a group method also marks — the copy the bind wrote in {@code params/} — is removed, or kept unmarked
-     * while the bot names it. A field that is its value's only copy, and every value that is no field, are left to
-     * the upgrade. A dev-mode reload of the same {@code -SNAPSHOT} runs no upgrade, so without this the old field
+     * while the bot names it; so is a mark whose id the plugin no longer declares (2026-12-07). A field that is its
+     * value's only copy, and every other value that is no field, are left to the upgrade. A dev-mode reload of the same {@code -SNAPSHOT} runs no upgrade, so without this the old field
      * stayed beside its group (SwordXStaff, 2026-11-05). A generic method value written raw takes its type's arguments
      * too ({@code List launchTargets()}, every bot created from 2026-11-04 until {@link ManagedMethod#form()},
      * 2026-11-19), since no reader edits it raw.
@@ -179,14 +179,17 @@ public final class ManagedRepairs {
         }
         // Only a parameter's field with its group method beside it may go: that method holds the value now. A method
         // value's field is only ever carried, so a field asMethod cannot carry stays, its value's one copy.
-        Predicate<Mark> removable = mark -> byId.get(mark.id()) instanceof ManagedParam<?>
-                && onMethods.contains(mark.id());
+        // A mark whose id the plugin no longer declares goes too, or stays unmarked while the bot names it
+        // (2026-12-07): the same repair an upgrade makes, which a reload of the same -SNAPSHOT never ran.
+        Predicate<Mark> removable = mark -> !byId.containsKey(mark.id())
+                || byId.get(mark.id()) instanceof ManagedParam<?> && onMethods.contains(mark.id());
         // A generic method value is looked at too: one written raw takes its type's arguments (withArguments).
         Predicate<Mark> generic = mark -> mark.kind() == Kind.METHOD
                 && byId.get(mark.id()) instanceof ManagedMethod<?> method && method.form() instanceof ParameterizedType;
         // Nothing here resets a value, so no grammar writes one and no @Refactor note is needed.
-        return plan(index, live, ValueGrammar.empty(), null, mark -> generic.test(mark) || mark.kind() == Kind.FIELD
-                && (byId.get(mark.id()) instanceof ManagedMethod<?> || removable.test(mark)), removable, generic);
+        return plan(index, live, ValueGrammar.empty(), null, mark -> generic.test(mark) || !byId.containsKey(mark.id())
+                || mark.kind() == Kind.FIELD && (byId.get(mark.id()) instanceof ManagedMethod<?> || removable.test(mark)),
+                removable, generic);
     }
 
     /**

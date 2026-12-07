@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A bind removes a value its plugin no longer declares** (2026-12-07): a mark whose id is gone (the SDK's
+  `DO_SETUP`) is removed, or kept unmarked while the bot names it, on every bind
+  (`ManagedRepairs.leftoverFields`), as an upgrade does. A dev-mode reload of the same `-SNAPSHOT` runs no upgrade,
+  so such a bot stopped compiling.
 - **An upgrade retypes a declaration a new return type left behind** (2026-12-07): a method that kept its name but
   now returns another class (the SDK's `Button.types(…)`, a `TextField` now) breaks no element for a rule, so its
   field or local of one variable set by a jar's call is declared as the class its value now has (`migrate.Retypes`), kept only when every
