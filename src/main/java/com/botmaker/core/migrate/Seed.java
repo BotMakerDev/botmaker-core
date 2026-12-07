@@ -54,7 +54,8 @@ import java.util.Set;
  * to write. Studio never guesses what replaces an element; the author writes it over the default.
  *
  * <p>An element whose signature names a type the new jars lack is not seeded: no rule can be written for it until
- * a {@code TYPE} rule says what that type became. Neither is a whole type: no default stands for a type.
+ * a {@code TYPE} rule says what that type became. Neither is a whole type: no default stands for a type, unless the
+ * type only moved package ({@link MovedTypes}), when its seed gives the moved type and is applied like the rest.
  */
 public final class Seed {
 
@@ -77,9 +78,11 @@ public final class Seed {
 
     /**
      * {@code elements}' rules, written into the class of {@code file} — the bot's {@code Migrations}, created in
-     * {@code mainPackage} when the bot has none.
+     * {@code mainPackage} when the bot has none. {@code oldClasspath} is what the bot compiled against before, which
+     * tells a type that only moved.
      */
-    static Seeded of(BotIndex now, List<OldElement> elements, Path file, String mainPackage) {
+    static Seeded of(BotIndex now, List<String> oldClasspath, List<OldElement> elements, Path file,
+                     String mainPackage) {
         Map<OldElement, String> unseeded = new LinkedHashMap<>();
         Set<String> gone = gone(now, elements);
         String source = now.sources().get(file);
@@ -99,8 +102,19 @@ public final class Seed {
         ListRewrite body = rewrite.getListRewrite(holder, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
         Set<String> imports = new LinkedHashSet<>();
         List<OldElement> seeded = new ArrayList<>();
+        // A type that only moved is one TYPE rule, and its members, constructors included, follow it: seeded on their
+        // own, each would be a default standing in for a member the moved type still has.
+        Map<String, String> moves = new HashMap<>();
         for (OldElement element : elements) {
-            String why = unseedable(element, gone);
+            if (element.kind() == Migrate.Kind.TYPE) {
+                MovedTypes.of(now.classpath(), oldClasspath, element.owner())
+                        .ifPresent(to -> moves.put(element.owner(), to));
+            }
+        }
+        for (OldElement element : elements) {
+            if (element.kind() != Migrate.Kind.TYPE && moves.containsKey(element.owner())) continue;
+            String moved = element.kind() == Migrate.Kind.TYPE ? moves.get(element.owner()) : null;
+            String why = moved != null ? null : unseedable(element, gone);
             if (why != null) {
                 unseeded.put(element, why);
                 continue;
@@ -109,7 +123,7 @@ public final class Seed {
             Map<String, String> names = new HashMap<>(imported);
             Set<String> needs = new LinkedHashSet<>();
             Writer writer = new Writer(names, needs);
-            MethodDeclaration method = writer.method(unit.getAST(), element, gone);
+            MethodDeclaration method = writer.method(unit.getAST(), element, gone, moved);
             if (!taken.add(writer.signature)) {
                 unseeded.put(element, "the bot's " + holder.getName().getIdentifier() + " already has a method "
                         + writer.signature + ", and a rule is named by its old element");
@@ -157,8 +171,11 @@ public final class Seed {
             this.imports = imports;
         }
 
-        /** {@code element}'s seed, as a method of {@code ast}. */
-        MethodDeclaration method(AST ast, OldElement element, Set<String> gone) {
+        /**
+         * {@code element}'s seed, as a method of {@code ast}; a whole type's, when {@code moved} names the type the new
+         * jars have under its simple name, giving that type.
+         */
+        MethodDeclaration method(AST ast, OldElement element, Set<String> gone, String moved) {
             boolean ownerGone = gone.contains(element.owner());
             String owner = ownerGone ? null : name(element.owner());
             MethodDeclaration seed = ast.newMethodDeclaration();
@@ -189,7 +206,11 @@ public final class Seed {
             String returns = element.kind() == Migrate.Kind.CONSTRUCTOR ? element.owner() : element.type();
             Block body = ast.newBlock();
             Expression returned;
-            if ("void".equals(returns)) {
+            if (moved != null) {
+                // A type rule's body builds nothing a use reads: its return type is the move.
+                seed.setReturnType2(ProjectAnalyzer.createTypeNode(ast, name(moved)));
+                returned = ast.newNullLiteral();
+            } else if ("void".equals(returns)) {
                 seed.setReturnType2(ast.newPrimitiveType(PrimitiveType.VOID));
                 returned = null;
             } else if (element.instance() && returns.equals(element.owner())) {
@@ -209,7 +230,8 @@ public final class Seed {
                 body.statements().add(statement);
             }
             seed.setBody(body);
-            String method = element.kind() == Migrate.Kind.CONSTRUCTOR ? constructorName(element) : element.name();
+            String method = element.kind() == Migrate.Kind.CONSTRUCTOR || element.kind() == Migrate.Kind.TYPE
+                    ? constructorName(element) : element.name();
             seed.setName(ast.newSimpleName(method));
             signature = signature(method, erased.stream().map(OldElement::simple).toList());
             return seed;

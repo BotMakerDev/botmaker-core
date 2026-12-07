@@ -15,6 +15,7 @@ import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.parse.BotParser;
 import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.ASTMatcher;
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.IExtendedModifier;
 import org.eclipse.jdt.core.dom.MarkerAnnotation;
@@ -424,6 +425,35 @@ public final class JavaParameterEdits {
     public static final Set<String> REMOVED_MEMBERS = Set.of("min", "max", "options", "category", "visibility");
 
     /**
+     * The contract's types bot-api took (2026-11-29), each by its old name: no {@code @Migrate} rule names a type the
+     * jars the bot compiled against never had, and a bot opened after that day had already lost them.
+     */
+    public static final Map<String, String> CONTRACT_MOVES = Map.of(
+            "com.botmaker.plugin.api.params.Param", "com.botmaker.bot.params.Param",
+            "com.botmaker.plugin.api.params.Pools", "com.botmaker.bot.pools.Pools",
+            "com.botmaker.plugin.api.params.Pool", "com.botmaker.bot.pools.Pool",
+            "com.botmaker.plugin.api.params.Claims", "com.botmaker.bot.pools.Claims");
+
+    /**
+     * {@code source} with each import of a {@link #CONTRACT_MOVES} type importing it where it is now; the same text
+     * when it imports none.
+     */
+    public static String moveContractImports(String source) {
+        CompilationUnit unit = BotParser.syntax(source);
+        ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
+        boolean moved = false;
+        for (Object each : unit.imports()) {
+            ImportDeclaration declaration = (ImportDeclaration) each;
+            if (declaration.isOnDemand()) continue;
+            String now = CONTRACT_MOVES.get(declaration.getName().getFullyQualifiedName());
+            if (now == null) continue;
+            rewrite.set(declaration, ImportDeclaration.NAME_PROPERTY, unit.getAST().newName(now), null);
+            moved = true;
+        }
+        return moved ? AstRewriteHelper.applyRewrite(rewrite, source) : source;
+    }
+
+    /**
      * {@code source} with {@link #REMOVED_MEMBERS} taken off every {@code @Param} and {@code @Param.Shown} in it, and
      * the names of what lost one — a field, a group class or a group's method — the upgrade that lets an older bot
      * compile again. Nothing else in the file is touched; a file with none of them comes back as it was, with no
@@ -453,12 +483,32 @@ public final class JavaParameterEdits {
 
             @Override
             public boolean visit(MethodDeclaration method) {
-                if (strip(rewrite, BotAnnotation.PARAM_SHOWN.on(method))) fields.add(method.getName().getIdentifier());
+                boolean stripped = strip(rewrite, BotAnnotation.PARAM_SHOWN.on(method));
+                if (dropRepeats(rewrite, method) || stripped) fields.add(method.getName().getIdentifier());
                 return true;
             }
         });
         return fields.isEmpty() ? new Stripped(source, List.of())
                 : new Stripped(AstRewriteHelper.applyRewrite(rewrite, source), List.copyOf(fields));
+    }
+
+    /**
+     * Removes from {@code method} each {@code @Param.Shown} the same as one before it, which no compiler takes (an
+     * older bind wrote it again on every rebind, 2026-12-07, SwordXStaff); true when it removed one.
+     */
+    private static boolean dropRepeats(ASTRewrite rewrite, MethodDeclaration method) {
+        List<Annotation> kept = new ArrayList<>();
+        boolean dropped = false;
+        for (Object each : method.modifiers()) {
+            if (!(each instanceof Annotation annotation) || !BotAnnotation.PARAM_SHOWN.marks(annotation)) continue;
+            if (kept.stream().anyMatch(earlier -> earlier.subtreeMatch(new ASTMatcher(), annotation))) {
+                rewrite.remove(annotation, null);
+                dropped = true;
+            } else {
+                kept.add(annotation);
+            }
+        }
+        return dropped;
     }
 
     /**

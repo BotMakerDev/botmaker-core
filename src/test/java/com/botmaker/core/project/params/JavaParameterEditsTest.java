@@ -226,6 +226,53 @@ class JavaParameterEditsTest {
         assertEquals(SOURCE, JavaParameterEdits.stripRemovedMembers(SOURCE).source(), "nothing to take off");
     }
 
+    /** The contract's Param, Pools, Pool and Claims went to bot-api (2026-11-29): an older bot's imports follow. */
+    @Test
+    void moveContractImportsPointsAtBotApi() {
+        String old = """
+                package com.example.bot.params.bot;
+
+                import com.botmaker.plugin.api.params.Param;
+                import com.botmaker.plugin.api.params.Pool;
+                import java.util.List;
+
+                @Param
+                public class Running {}
+                """;
+        String moved = JavaParameterEdits.moveContractImports(old);
+
+        assertTrue(moved.contains("import com.botmaker.bot.params.Param;"), moved);
+        assertTrue(moved.contains("import com.botmaker.bot.pools.Pool;"), moved);
+        assertTrue(moved.contains("import java.util.List;") && !moved.contains("plugin.api"), moved);
+        assertEquals(moved, JavaParameterEdits.moveContractImports(moved), "nothing left to move");
+    }
+
+    /** An older bind wrote a method's Shown again on every rebind (2026-12-07): the repeats go, a different one stays. */
+    @Test
+    void stripRemovedMembersDropsARepeatedShown() {
+        String group = """
+                package com.example.bot.params.bot;
+
+                import com.botmaker.bot.params.Param;
+
+                @Param
+                public class Running {
+
+                    @Param.Shown(description = "How many times")
+                    @Param.Shown(description = "How many times")
+                    public int tries() { return 3; }
+
+                    @Param.Shown(description = "Rounds")
+                    public int rounds() { return 2; }
+                }
+                """;
+        JavaParameterEdits.Stripped stripped = JavaParameterEdits.stripRemovedMembers(group);
+
+        assertEquals(1, stripped.source().split("How many times", -1).length - 1, stripped.source());
+        assertTrue(stripped.source().contains("@Param.Shown(description = \"Rounds\")"), stripped.source());
+        assertEquals(List.of("tries"), stripped.fields());
+    }
+
     /** The group is the category (2026-11-05): a category comes off a group, its methods' Shown, and a field. */
     @Test
     void stripRemovedMembersTakesCategory() {

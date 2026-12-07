@@ -1232,13 +1232,19 @@ public final class JavaParameters {
         if (config == null) return List.of();
         List<String> said = new ArrayList<>();
         BotSources.forEach(config, state, (visited, source) -> {
-            if (!source.contains("Param")) return null;   // a cheap skip; the parse decides what an @Param is
-            JavaParameterEdits.Stripped stripped = JavaParameterEdits.stripRemovedMembers(source);
-            if (stripped.fields().isEmpty()) return null;
-            said.add("@Param no longer takes min, max, options, category or visibility; removed from "
-                    + String.join(", ", stripped.fields())
-                    + " in " + visited.getFileName() + ".");
-            return stripped.source();
+            if (!source.contains("Param") && !source.contains("Pool") && !source.contains("Claims")) return null;
+            String moved = JavaParameterEdits.moveContractImports(source);
+            if (!moved.equals(source)) {
+                said.add("Param, Pools, Pool and Claims are bot-api's now; their imports moved in "
+                        + visited.getFileName() + ".");
+            }
+            JavaParameterEdits.Stripped stripped = JavaParameterEdits.stripRemovedMembers(moved);
+            if (!stripped.fields().isEmpty()) {
+                said.add("@Param no longer takes min, max, options, category or visibility, nor a @Param.Shown"
+                        + " twice; removed from " + String.join(", ", stripped.fields())
+                        + " in " + visited.getFileName() + ".");
+            }
+            return stripped.source().equals(source) ? null : stripped.source();
         });
         return List.copyOf(said);
     }

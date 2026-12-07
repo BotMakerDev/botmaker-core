@@ -216,12 +216,39 @@ class MigrateEngineTest {
 
     @BeforeAll
     static void jars() throws IOException {
-        oldJar = jar("old", Map.of("Screen", SCREEN_OLD, "Run", RUN_OLD, "Finder", FINDER_OLD, "Rect", RECT_OLD,
-                "State", STATE_OLD, "Area", AREA_OLD, "Calc", CALC_OLD,
+        Map<String, String> old = new LinkedHashMap<>(Map.of("Screen", SCREEN_OLD, "Run", RUN_OLD, "Finder",
+                FINDER_OLD, "Rect", RECT_OLD, "State", STATE_OLD, "Area", AREA_OLD, "Calc", CALC_OLD,
                 "Mark", MARK_OLD, "Input", INPUT_OLD));
-        newJar = jar("new", Map.of("Screen", SCREEN_NEW, "Run", RUN_NEW, "Finder", FINDER_NEW, "Rect", RECT_NEW,
-                "State", STATE_NEW, "Calc", CALC_NEW, "Tag", TAG_NEW, "Input", INPUT_NEW, "Typed", TYPED_NEW));
+        old.putAll(Map.of("Note", NOTE_OLD, "Twin", TWIN_OLD, "Util", UTIL.formatted("lib")));
+        oldJar = jar("old", old);
+        Map<String, String> now = new LinkedHashMap<>(Map.of("Screen", SCREEN_NEW, "Run", RUN_NEW, "Finder",
+                FINDER_NEW, "Rect", RECT_NEW, "State", STATE_NEW, "Calc", CALC_NEW, "Tag", TAG_NEW, "Input",
+                INPUT_NEW, "Typed", TYPED_NEW));
+        now.putAll(Map.of("moved/Note", NOTE_MOVED, "a/Twin", "package a; public @interface Twin {}",
+                "b/Twin", "package b; public @interface Twin {}", "moved/Util", UTIL.formatted("moved")));
+        newJar = jar("new", now);
     }
+
+    private static final String NOTE_OLD = """
+            package lib;
+            public @interface Note {
+                @interface Shown { String value() default ""; }
+            }
+            """;
+    private static final String NOTE_MOVED = """
+            package moved;
+            public @interface Note {
+                @interface Shown { String value() default ""; }
+            }
+            """;
+    private static final String TWIN_OLD = "package lib; public @interface Twin {}";
+    private static final String UTIL = """
+            package %s;
+            public class Util {
+                public Util() {}
+                public static int twice(int n) { return 2 * n; }
+            }
+            """;
 
     private static final String INPUT_OLD = """
             package lib;
@@ -555,6 +582,95 @@ class MigrateEngineTest {
         assertEquals(List.of(), after.errors().getOrDefault(file, List.of()), migrations);
         assertTrue(after.errors().getOrDefault(bot.botFile(), List.of()).stream()
                 .allMatch(problem -> problem.message().contains("Area")), () -> after.errors().toString());
+    }
+
+    /**
+     * A type the new jars still have under its simple name, in one other package only, only moved (2026-12-07,
+     * SwordXStaff's {@code Param} and {@code Facts} moving to bot-api): its rule is seeded as that move and applied,
+     * the import and every use, a nested annotation's qualifier too, following it.
+     */
+    @Test
+    void aTypeThatOnlyMovedPackageIsSeededAsItsMove() throws IOException {
+        String source = """
+                package bot;
+
+                import lib.Note;
+
+                @Note
+                public class Bot {
+                    @Note.Shown("seen")
+                    public int gold() {
+                        return 0;
+                    }
+                }
+                """;
+        Bot bot = bot(source, "package bot; public class Migrations {}");
+        Path file = bot.botFile().resolveSibling("Migrations.java");
+        Migration.Finished finished = Migration.of(bot.now(), bot.old()).finished(file, "bot", true);
+
+        Refactor.Planned plan = assertInstanceOf(Refactor.Planned.class, finished.result().outcome(),
+                () -> finished.result().outcome() + " left " + finished.result().left());
+        assertTrue(finished.seeded().stream().anyMatch(e -> e.display().equals("Note")), finished.seeded().toString());
+        String migrations = plan.rewrites().get(file);
+        assertTrue(migrations.contains("@Migrate(name = \"lib.Note\", kind = Migrate.Kind.TYPE)"), migrations);
+        assertTrue(migrations.contains("import moved.Note;"), migrations);
+
+        String text = plan.rewrites().get(bot.botFile());
+        assertTrue(text.contains("import moved.Note;") && !text.contains("lib.Note"), text);
+        BotIndex after = bot.now().replacing(merged(bot.now().sources(), plan.rewrites()));
+        assertEquals(List.of(), after.errors().getOrDefault(bot.botFile(), List.of()), text);
+        assertEquals(List.of(), after.errors().getOrDefault(file, List.of()), migrations);
+    }
+
+    /**
+     * A moved class's members follow its one TYPE rule: neither its constructor nor its static method is seeded a
+     * default of its own, which would stand a literal in for a call the moved class still answers.
+     */
+    @Test
+    void aMovedTypesMembersFollowItsMove() throws IOException {
+        String source = """
+                package bot;
+
+                import lib.Util;
+
+                public class Bot {
+                    public int gold() {
+                        Util util = new Util();
+                        return Util.twice(3);
+                    }
+                }
+                """;
+        Bot bot = bot(source, "package bot; public class Migrations {}");
+        Path file = bot.botFile().resolveSibling("Migrations.java");
+        Migration.Finished finished = Migration.of(bot.now(), bot.old()).finished(file, "bot", true);
+
+        Refactor.Planned plan = assertInstanceOf(Refactor.Planned.class, finished.result().outcome(),
+                () -> finished.result().outcome() + " left " + finished.result().left());
+        assertEquals(List.of("Util"), finished.seeded().stream().map(OldElement::display).toList());
+        String text = plan.rewrites().get(bot.botFile());
+        assertTrue(text.contains("import moved.Util;") && text.contains("Util.twice(3)")
+                && text.contains("new Util()"), text);
+        BotIndex after = bot.now().replacing(merged(bot.now().sources(), plan.rewrites()));
+        assertEquals(List.of(), after.errors().getOrDefault(bot.botFile(), List.of()), text);
+    }
+
+    /** A simple name the new jars have in two packages says no move: the type is left, as any whole type is. */
+    @Test
+    void aTypeWhoseNameTheNewJarsHaveTwiceIsNotSeeded() throws IOException {
+        String source = """
+                package bot;
+
+                import lib.Twin;
+
+                @Twin
+                public class Bot {}
+                """;
+        Bot bot = bot(source, "package bot; public class Migrations {}");
+        Path file = bot.botFile().resolveSibling("Migrations.java");
+        Migration.Finished finished = Migration.of(bot.now(), bot.old()).finished(file, "bot", true);
+
+        assertTrue(finished.unseeded().keySet().stream().anyMatch(e -> e.display().equals("Twin")),
+                finished.unseeded().toString());
     }
 
     /**
@@ -1144,6 +1260,7 @@ class MigrateEngineTest {
         args.addAll(List.of("-d", out.toString()));
         for (Map.Entry<String, String> entry : classes.entrySet()) {
             Path file = src.resolve(entry.getKey() + ".java");
+            Files.createDirectories(file.getParent());
             Files.writeString(file, entry.getValue());
             args.add(file.toString());
         }

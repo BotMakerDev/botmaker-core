@@ -158,7 +158,7 @@ public final class Migration {
         List<Broken> broken = broken();
         List<OldElement> open = broken.stream().filter(b -> b.state() == Broken.State.NONE)
                 .map(Broken::element).toList();
-        Seed.Seeded seeds = Seed.of(now, open, file, mainPackage);
+        Seed.Seeded seeds = Seed.of(now, oldClasspath, open, file, mainPackage);
         Migration over = this;
         if (seeds.source() != null) {
             Map<Path, String> sources = new LinkedHashMap<>(now.sources());
@@ -273,7 +273,7 @@ public final class Migration {
      * with it, or a refusal saying why none can be.
      */
     public Refactor.Outcome seed(OldElement element, Path file, String mainPackage) {
-        Seed.Seeded seeds = Seed.of(now, List.of(element), file, mainPackage);
+        Seed.Seeded seeds = Seed.of(now, oldClasspath, List.of(element), file, mainPackage);
         if (seeds.source() == null) {
             return new Refactor.Refused("No rule can be seeded for " + element.display() + ": "
                     + seeds.unseeded().getOrDefault(element, "it could not be written") + ".");

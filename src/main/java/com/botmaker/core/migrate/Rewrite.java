@@ -39,6 +39,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -151,6 +152,14 @@ public final class Rewrite {
         for (Rule rule : rules) ruleFiles.add(rule.file());
         // Each rule's body is parsed once, however many uses it fills.
         Map<Rule, Optional<Template.Body>> bodies = new HashMap<>();
+        // A type that only moved keeps every public constructor (MovedTypes), so a creation of it is a name to change.
+        Set<Rule> moves = new HashSet<>();
+        for (Rule rule : byKey.values()) {
+            if (rule.kind() == Migrate.Kind.TYPE && MovedTypes.of(now.classpath(), old.classpath(), rule.owner())
+                    .filter(rule.returns()::equals).isPresent()) {
+                moves.add(rule);
+            }
+        }
         List<FilePlan> files = old.read(units -> {
             List<FilePlan> out = new ArrayList<>();
             units.forEach((file, unit) -> {
@@ -158,7 +167,7 @@ public final class Rewrite {
                 List<Uses.Found> found = Uses.in(unit, elements.keySet(), true);
                 if (!found.isEmpty()) {
                     out.add(planned(file, old.sources().get(file), unit, found, byKey, why, elements,
-                            ruleFiles.contains(file), bodies));
+                            ruleFiles.contains(file), bodies, moves));
                 }
             });
             return out;
@@ -235,7 +244,7 @@ public final class Rewrite {
     private static FilePlan planned(Path file, String source, CompilationUnit unit, List<Uses.Found> found,
                                     Map<String, Rule> byKey, Map<String, String> unruled,
                                     Map<String, OldElement> elements, boolean holdsRules,
-                                    Map<Rule, Optional<Template.Body>> bodies) {
+                                    Map<Rule, Optional<Template.Body>> bodies, Set<Rule> moves) {
         List<Uses.Found> ordered = new ArrayList<>(found);
         ordered.sort(Comparator.comparingInt((Uses.Found f) -> f.node().getLength()));
         List<Candidate> candidates = new ArrayList<>();
@@ -250,6 +259,14 @@ public final class Rewrite {
                 continue;
             }
             Rule rule = byKey.get(each.key());
+            if (rule != null && moves.contains(rule) && node instanceof ClassInstanceCreation creation
+                    && creation.getAnonymousClassDeclaration() == null) {
+                ASTNode type = creation.getType();
+                candidates.add(new Candidate(site, rule, type.getStartPosition(),
+                        type.getStartPosition() + type.getLength(), OldElement.simple(rule.returns()), null,
+                        methodStart(node)));
+                continue;
+            }
             candidates.add(rule == null ? left(site, null, node, unruled.get(each.key()), methodStart(node))
                     : candidate(site, node, rule, source, candidates,
                             bodies.computeIfAbsent(rule, r -> Template.body(r.body(), r.statement()))));

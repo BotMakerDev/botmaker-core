@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **An upgrade repairs a type that only moved package** (2026-12-07): a whole type the new jars lack by its old name is
+  seeded as a `@Migrate(kind = TYPE)` rule to its move (`migrate.MovedTypes`: the one top-level class of the new
+  classpath with its simple name, kind, superclass and every public member and nested type), so finishing rewrites
+  its uses and imports; its members get no rule of their own, and `new Old(…)` keeps its call under the new name. The contract's `Param`, `Pools`, `Pool` and `Claims` imports, already broken before the move,
+  are pointed at bot-api by `JavaParameterEdits.moveContractImports`, and a `@Param.Shown` written twice on one method
+  is dropped (`JavaParameters.stripRemovedMembers`).
+
 - **A plugin's run pins are values** (2026-12-06): `HostRuns.start` writes each `Pin.of` value with the bot's grammar
   as the dealing writes an element (`Canonical`), hands a `Pin.written` one on as its user wrote it, and refuses the
   start, on the status line, when a value does not write.
