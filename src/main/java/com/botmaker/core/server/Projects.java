@@ -849,6 +849,9 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             // Only the MCP's own starts are waited for here; a client's is answered on its channel.
             case CoreEvent.RunsStarted started -> several.replace(started.asked(), Optional.of(started));
             case CoreEvent.RunOutput output -> log.output(output.text());
+            // What the start says while it goes (its compile, a refusal): else a refused start reads as nothing.
+            case CoreEvent.Status status when project.runningOne() ->
+                    log.output("[BotMaker] " + status.message() + "\n");
             case CoreEvent.RunTraced traced -> log.trace(traced.traceLine());
             case CoreEvent.DebugSession session -> {
                 switch (session.phase()) {

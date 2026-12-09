@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A refused start says why in the MCP's trace** (2026-12-09): what the core says while a start goes (its compile, a
+  refusal such as a value that does not compile) is a `[BotMaker]` line of the run log, so `run_bot` and `read_trace`
+  show it instead of an empty "It did not start".
 - **A lone run's pin sets a parameter no pool fills** (2026-12-09): `run_bot`'s pin of a marked parameter no pool
   fills, spelled as a plugin's pool is (`com.botmaker.sdk.api.bot.SdkValue$Id.PLAN=Plans.LINK_GOOGLE`), is that
   parameter's value for this run only, laid over the dealt row and the kept facts (`RunVariants.split`); the values
