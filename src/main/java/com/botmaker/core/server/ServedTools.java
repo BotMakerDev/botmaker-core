@@ -68,7 +68,7 @@ public final class ServedTools {
      * ({@code list_projects}, {@code open_project}, {@code core_status}, …) act on none.
      */
     static final Set<String> ON_A_PROJECT = Set.of("run_bot", "stop", "run_state", "read_trace", "reports",
-            "close_project", "reload_plugins", "operations");
+            "close_project", "reload_plugins", "operations", "bot_calls");
     /**
      * The run tools whose {@link #PROJECT} may name a bot that is not open (plan 2026-11-29 phase 3): its runs start,
      * go and stop without opening it.

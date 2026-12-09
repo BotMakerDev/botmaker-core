@@ -45,8 +45,9 @@ public final class CallLinks {
         return link(caller, bot, name, devMode, CalledBots.Places.ofThisPc());
     }
 
-    static Outcome link(Path caller, CalledBot bot, Optional<String> name, boolean devMode, CalledBots.Places places)
-            throws IOException {
+    /** Links the copy {@code bot} from the bot in {@code caller}, looked for in {@code places}. */
+    public static Outcome link(Path caller, CalledBot bot, Optional<String> name, boolean devMode,
+                               CalledBots.Places places) throws IOException {
         Optional<Coordinate> self = CalledBots.coordinate(caller);
         if (self.filter(bot.coordinate()::equals).isPresent()) return new Outcome.Refused("A bot cannot call itself.");
         if (name.isPresent() && !LinkNames.valid(name.get())) {

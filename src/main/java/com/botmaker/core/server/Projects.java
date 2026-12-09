@@ -1133,6 +1133,16 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         return project.directory().getFileName() + "'s libraries are resolved again and its plugins bound again.";
     }
 
+    @Override
+    public void linkBot(String bot, String version, String name) {
+        asked(id -> new Request.LinkBot(id, bot, version, name == null ? "" : name));
+    }
+
+    @Override
+    public void unlinkBot(String name) {
+        asked(id -> new Request.UnlinkBot(id, name));
+    }
+
     private static void answer(Channel channel, long id, EditResult result) {
         channel.send(CoreJson.write(new Reply.Answer(id, result)));
     }

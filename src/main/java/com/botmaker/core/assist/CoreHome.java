@@ -3,17 +3,26 @@
 
 package com.botmaker.core.assist;
 
+import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.project.ProjectInfo;
 import com.botmaker.core.project.ProjectManager;
+import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.run.claims.RunRegistry;
+import com.botmaker.core.sharing.CatalogClient;
+import com.botmaker.core.sharing.CatalogIndex;
 import com.botmaker.plugin.api.assist.AssistantTool;
 import com.botmaker.plugin.api.assist.Describe;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static com.botmaker.core.assist.McpTools.said;
 
@@ -57,6 +66,21 @@ public final class CoreHome {
          * @throws IllegalArgumentException with why they were not
          */
         String reloadPlugins();
+
+        /**
+         * Links the copy {@code bot} ({@code groupId:artifactId}) {@code version} from the open project as
+         * {@code name} (null: the default), as Studio's <i>Bots it calls</i> does.
+         *
+         * @throws IllegalArgumentException with why not
+         */
+        void linkBot(String bot, String version, String name);
+
+        /**
+         * Removes the open project's link {@code name}.
+         *
+         * @throws IllegalArgumentException with why not
+         */
+        void unlinkBot(String name);
     }
 
     record Open(@Describe("the project's folder, absolute, as list_projects gives it") String path) {
@@ -71,6 +95,9 @@ public final class CoreHome {
                  @Describe(value = "true to close a bot another assistant session works on", optional = true)
                  Boolean force) {
     }
+
+    /** How long {@code bot_calls candidates} waits on the catalog before it lists this PC's bots only. */
+    private static final Duration CATALOG_WAIT = Duration.ofSeconds(15);
 
     private CoreHome() {
     }
@@ -97,8 +124,8 @@ public final class CoreHome {
 
     /**
      * {@code core_status}, {@code quit_core}, {@code close_project} and {@code reload_plugins}, the core itself, and
-     * {@code operations}, what its bound plugins offer ({@link Operations}), and {@code rests}, the pool candidates runs
-     * rested ({@link RestTools}).
+     * {@code operations}, what its bound plugins offer ({@link Operations}), {@code rests}, the pool candidates runs
+     * rested ({@link RestTools}), and {@code bot_calls}, the bots the open bot calls ({@link BotCallsTool}).
      */
     public static List<SyncToolSpecification> lasting(McpJsonMapper json, Host host) {
         List<AssistantTool<?>> tools = new ArrayList<>();
@@ -118,7 +145,59 @@ public final class CoreHome {
                 + "after its pom changed (a local build in dev mode included).", host::reloadPlugins));
         tools.add(Operations.tool(host));
         tools.add(RestTools.tool(RunRegistry.ofThisPc()));
+        tools.add(BotCallsTool.tool(callsPort(host)));
         return tools.stream().map(tool -> McpTools.served(json, tool)).toList();
+    }
+
+    /** {@code bot_calls} on this PC: the open project's links, made through {@code host}. */
+    private static BotCallsTool.Port callsPort(Host host) {
+        return new BotCallsTool.Port() {
+            @Override
+            public Optional<Path> projectDir() {
+                return host.projectDir();
+            }
+
+            @Override
+            public boolean devMode(Path project) {
+                return StudioProjectSettings.devModeIn(project);
+            }
+
+            @Override
+            public CalledBots.Places places() {
+                // A link fetched what it pins; listing fetches nothing.
+                return CalledBots.Places.ofThisPcOffline();
+            }
+
+            @Override
+            public List<ProjectInfo> projects() {
+                return new ProjectManager().listProjects();
+            }
+
+            @Override
+            public Optional<CatalogIndex> catalog() {
+                try {
+                    // Asked again, as New Project does: a bot published since the core started is offered.
+                    CatalogClient.Reply reply = CatalogClient.session().refresh().get(CATALOG_WAIT.toSeconds(),
+                            TimeUnit.SECONDS);
+                    return reply.fresh() ? Optional.of(reply.index()) : Optional.empty();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return Optional.empty();
+                } catch (ExecutionException | TimeoutException e) {
+                    return Optional.empty();
+                }
+            }
+
+            @Override
+            public void link(String bot, String version, String name) {
+                host.linkBot(bot, version, name);
+            }
+
+            @Override
+            public void unlink(String name) {
+                host.unlinkBot(name);
+            }
+        };
     }
 
     private static String listProjects() {
