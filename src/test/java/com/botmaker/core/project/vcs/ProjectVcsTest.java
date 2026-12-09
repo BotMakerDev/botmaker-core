@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +37,22 @@ class ProjectVcsTest {
         List<ProjectVcs.CommitInfo> history = vcs.history();
         assertEquals(1, history.size());
         assertEquals("Initial commit", history.get(0).message());
+    }
+
+    @Test
+    void sinceNearestTagCountsVersionsPastIt(@TempDir Path dir) throws IOException {
+        ProjectVcs vcs = new ProjectVcs(dir);
+        vcs.init();
+        assertEquals(Optional.empty(), vcs.sinceNearestTag(), "no tag yet");
+
+        vcs.tagPublic("v0.1.0");
+        assertEquals(Optional.of(new ProjectVcs.SinceTag("v0.1.0", 0)), vcs.sinceNearestTag());
+        Files.writeString(dir.resolve("Bot.java"), "class Bot {}");
+        vcs.checkpoint(VersionOrigin.SAVE, "one");
+        Files.writeString(dir.resolve("Bot.java"), "class Bot { int a; }");
+        vcs.checkpoint(VersionOrigin.SAVE, "two");
+
+        assertEquals(Optional.of(new ProjectVcs.SinceTag("v0.1.0", 2)), vcs.sinceNearestTag());
     }
 
     @Test

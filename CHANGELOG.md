@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **`ProjectVcs.sinceNearestTag`** (2026-12-09): the nearest tag `HEAD` contains and how many versions past it, which
+  Studio's call picker shows for a dev copy.
 - **A bot may call several versions of one bot** (2026-12-09, plan `2026-12-09-called-bot-copies.md` phases 2–3): a
   call link is a pom property `botmaker.call.<NAME>` = `groupId:artifactId:version`, not a `<type>bmk</type>`
   dependency, so Maven never picks one version. Each link is a copy: its own constant in `Bots.java`, its own node of

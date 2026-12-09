@@ -18,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** The tags: making one, and which release the project is at. Each public method is documented on {@link ProjectVcs}. */
 final class GitTags {
@@ -149,6 +151,23 @@ final class GitTags {
             return Optional.empty();
         }
     }
+
+    Optional<ProjectVcs.SinceTag> sinceNearestTag() {
+        if (folder.headCommit().isEmpty()) return Optional.empty();
+        try (Git git = folder.open()) {
+            String described = git.describe().setTags(true).setLong(true).call();
+            if (described == null) return Optional.empty();
+            Matcher parts = DESCRIBED.matcher(described);
+            return parts.matches()
+                    ? Optional.of(new ProjectVcs.SinceTag(parts.group(1), Integer.parseInt(parts.group(2))))
+                    : Optional.empty();
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
+    /** {@code git describe --long}'s answer: the tag, the versions past it, the commit. */
+    private static final Pattern DESCRIBED = Pattern.compile("^(.*)-(\\d+)-g[0-9a-f]+$");
 
     private List<String> tags() {
         try (Git git = folder.open()) {

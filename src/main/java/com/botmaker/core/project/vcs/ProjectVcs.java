@@ -640,6 +640,14 @@ public final class ProjectVcs {
         return tags.nearestTag();
     }
 
+    /** A tag and how many versions {@code HEAD} is past it. */
+    public record SinceTag(String tag, int commits) {}
+
+    /** The nearest tag {@code HEAD} contains and how far past it {@code HEAD} is, as {@code git describe --tags}. */
+    public Optional<SinceTag> sinceNearestTag() {
+        return tags.sinceNearestTag();
+    }
+
     /**
      * The bytes {@code HEAD}'s commit holds for each file {@code wanted} accepts, by path: the blobs themselves,
      * never the working tree, so no line-ending conversion or filter changes them (a {@code .bmk}'s sources,
