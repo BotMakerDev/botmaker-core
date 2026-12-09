@@ -4,7 +4,9 @@
 package com.botmaker.core.calls;
 
 import com.botmaker.bot.Coordinate;
+import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.bot.params.ParamKey;
+import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.java.edit.DeclaredInputs.Input;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.JavaLevel;
@@ -92,6 +94,20 @@ class CalledInputsTest {
                 "Matching", "confidence", "double", "");
         Input unkeyed = new Input(Optional.empty(), "Run", "unmarked", "int", "a parameter with no id");
         assertEquals(List.of(own, unkeyed), CalledInputs.own(BOT, List.of(own, plugins, unkeyed)));
+    }
+
+    @Test
+    void oneConstantPerLink(@TempDir Path root) throws IOException {
+        BotFolders.folder(root, "com.github.x", "callee", "callee");
+        BotFolders.bmk(root, "com.github.x", "callee", "0.2.0", "callee");
+        Path caller = BotFolders.folder(root, "com.github.x", "caller", "caller",
+                "com.github.x:callee:0.1.0-SNAPSHOT", "com.github.x:callee:0.2.0");
+
+        List<BotsWriter.Pinned> pinned = CalledInputs.linked(JavaLevel.LATEST, caller, false, ValueGrammar.empty());
+
+        assertEquals(List.of("CALLEE", "CALLEE_0_2_0"), pinned.stream().map(BotsWriter.Pinned::name).toList());
+        assertEquals(List.of(CalledBot.from("com.github.x:callee:0.1.0-SNAPSHOT"),
+                CalledBot.from("com.github.x:callee:0.2.0")), pinned.stream().map(BotsWriter.Pinned::bot).toList());
     }
 
     @Test

@@ -83,11 +83,12 @@ public final class HostCalls implements BotCalls {
         List<String> keys = List.copyOf(claims);
         Path jar = pluginJar.get().orElseThrow(() -> new IOException("Only a plugin calls a bot this way."));
         List<CalledBots.Link> links = CalledBots.pluginLinks(jar);
-        if (links.stream().noneMatch(link -> link.bot().equals(bot))) {
-            throw new IOException(bot + " is not a bot this plugin links: its pom names none as a <type>bmk</type> "
-                    + "dependency");
-        }
-        Path dir = CallTree.of(CalledBots.chainOf(jar, links, true, places)).node(bot)
+        // The plugin's pom pins one version of each bot it links: that copy runs, whatever version was asked.
+        CalledBot pinned = links.stream().map(CalledBots.Link::bot)
+                .filter(linked -> linked.coordinate().equals(bot.coordinate())).findFirst()
+                .orElseThrow(() -> new IOException(bot.coordinate() + " is not a bot this plugin links: its pom names"
+                        + " none as a <type>bmk</type> dependency"));
+        Path dir = CallTree.of(CalledBots.chainOf(jar, links, true, places)).node(pinned)
                 .orElseThrow(() -> new IOException("BotMaker has no " + bot + " to run")).folder();
         Variants.Base base;
         try {
@@ -113,7 +114,7 @@ public final class HostCalls implements BotCalls {
             }
             Thread.ofPlatform().daemon().name("botmaker-call-" + bot.artifactId()).start(() -> {
                 try (held) {
-                    ended.complete(itsCalls.started(bot, dir, build, held, "", event -> { },
+                    ended.complete(itsCalls.started(pinned, dir, build, held, "", event -> { },
                             RunTelemetry.Listener.NONE, live, stopped));
                 } catch (RuntimeException e) {
                     ended.complete(new CallResult.Failed(bot.artifactId() + " could not run: " + e));

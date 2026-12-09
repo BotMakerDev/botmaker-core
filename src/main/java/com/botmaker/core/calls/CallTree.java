@@ -18,10 +18,11 @@ import java.util.Set;
 
 /**
  * The bots a top bot's run may call (spec {@code 2026-12-04-params-variants-design.md} § Calls and the tree): every bot
- * its pom links, and theirs, flattened to one entry per coordinate, the nearest link's version winning. Farm → A → C
- * and Farm → B → C is one {@code C}.
+ * its pom links, and theirs, one entry per copy (coordinate and version, spec
+ * {@code 2026-12-09-called-bot-copies-design.md}). Farm → A → C 1.0 and Farm → B → C 1.0 is one {@code C}; B → C 2.0
+ * would be a second.
  *
- * @param nodes each bot of the tree once, nearest first
+ * @param nodes each copy of the tree once, nearest first
  */
 public record CallTree(List<Node> nodes) {
 
@@ -30,13 +31,17 @@ public record CallTree(List<Node> nodes) {
     }
 
     /**
-     * One bot of the tree.
+     * One copy of the tree: two versions of a bot are two nodes.
      *
-     * @param bot     its coordinate
-     * @param version the version the tree runs
-     * @param source  where it was found
+     * @param bot    its coordinate and the version the tree runs
+     * @param source where it was found
      */
-    public record Node(CalledBot bot, String version, CalledBots.Source source) {
+    public record Node(CalledBot bot, CalledBots.Source source) {
+
+        /** The version the tree runs. */
+        public String version() {
+            return bot.version();
+        }
 
         /**
          * Where its sources are: its linked folder, or its {@code .bmk} unpacked once under {@link UnpackedBots#root()}
@@ -62,7 +67,7 @@ public record CallTree(List<Node> nodes) {
     /** The tree of {@code chain}. */
     public static CallTree of(CalledBots.Chain chain) {
         return new CallTree(chain.bots().stream()
-                .map(linked -> new Node(linked.bot(), linked.version(), linked.source())).toList());
+                .map(linked -> new Node(linked.bot(), linked.source())).toList());
     }
 
     /** {@code bot}'s entry; empty when the tree has none. */

@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SortedMap;
 import java.util.stream.Collectors;
 
 /**
@@ -413,21 +414,44 @@ public final class MavenService {
         return new PomEdits(projectDir).declareIfAbsent(library);
     }
 
-    /** The bots {@code projectDir/pom.xml} links to call: its {@code <type>bmk</type>} dependencies, in pom order. */
-    public static List<UserLibrary> readBotLinks(Path projectDir) {
-        return new PomEdits(projectDir).readBotLinks();
+    /** The prefix of a call link's property: {@code botmaker.call.<NAME>} = {@code groupId:artifactId:version}. */
+    public static final String CALL_LINK = "botmaker.call.";
+
+    /** The library-bots {@code projectDir/pom.xml} links: its {@code <type>bmk</type>} dependencies, in pom order. */
+    public static List<UserLibrary> readLibraryBotLinks(Path projectDir) {
+        return new PomEdits(projectDir).readLibraryBotLinks();
+    }
+
+    /** The bots {@code projectDir/pom.xml} links to call: each {@code botmaker.call.<NAME>} property's value, by name. */
+    public static SortedMap<String, String> readCallLinks(Path projectDir) {
+        return new PomEdits(projectDir).readCallLinks();
     }
 
     /**
-     * Links {@code bot} at its version: a {@code bmk} dependency excluding {@code *:*}, replacing any dependency on its
-     * coordinate. Answers whether the pom changed. The checks a link needs first are {@code calls.CallLinks}'.
+     * Links one copy of a bot to call as {@code botmaker.call.<name>}, dropping a {@code bmk} dependency of its
+     * coordinate the pom still has. Answers whether the pom changed. The checks a link needs first are
+     * {@code calls.CallLinks}'.
      */
-    public static boolean linkBot(Path projectDir, UserLibrary bot) throws IOException {
+    public static boolean linkCall(Path projectDir, String name, String groupId, String artifactId, String version)
+            throws IOException {
+        return new PomEdits(projectDir).linkCall(name, groupId, artifactId, version);
+    }
+
+    /** Removes the call link {@code name}; answers whether there was one. */
+    public static boolean unlinkCall(Path projectDir, String name) throws IOException {
+        return new PomEdits(projectDir).unlinkCall(name);
+    }
+
+    /**
+     * Links the library-bot {@code bot} at its version: a {@code bmk} dependency excluding {@code *:*}, replacing any
+     * dependency on its coordinate. Answers whether the pom changed.
+     */
+    public static boolean linkLibraryBot(Path projectDir, UserLibrary bot) throws IOException {
         return new PomEdits(projectDir).linkBot(bot);
     }
 
-    /** Removes the link to {@code groupId:artifactId}; answers whether there was one. */
-    public static boolean unlinkBot(Path projectDir, String groupId, String artifactId) throws IOException {
+    /** Removes the library-bot link to {@code groupId:artifactId}; answers whether there was one. */
+    public static boolean unlinkLibraryBot(Path projectDir, String groupId, String artifactId) throws IOException {
         return new PomEdits(projectDir).unlinkBot(groupId, artifactId);
     }
 

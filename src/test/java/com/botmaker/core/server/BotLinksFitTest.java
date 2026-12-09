@@ -32,9 +32,8 @@ class BotLinksFitTest {
                 + "\n    }\n}\n");
         Files.writeString(bot.resolve("pom.xml"), """
                 <project><modelVersion>4.0.0</modelVersion><groupId>com.caller</groupId>\
-                <artifactId>Caller</artifactId><version>1.0</version><dependencies>\
-                <dependency><groupId>com.other</groupId><artifactId>SignOut</artifactId>\
-                <version>0.1.0</version><type>bmk</type></dependency></dependencies></project>
+                <artifactId>Caller</artifactId><version>1.0</version><properties>\
+                <botmaker.call.SIGN_OUT>com.other:SignOut:0.1.0</botmaker.call.SIGN_OUT></properties></project>
                 """);
         Path bots = bot.resolve("src/main/java/com/caller/calls/Bots.java");
         try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
@@ -43,7 +42,7 @@ class BotLinksFitTest {
                 assertInstanceOf(EditResult.Accepted.class, client.open(bot.toAbsolutePath().normalize()));
                 assertTrue(Files.readString(bots).contains("SIGN_OUT"), "the open fits: " + Files.readString(bots));
 
-                assertInstanceOf(EditResult.Accepted.class, client.unlinkBot("com.other:SignOut"));
+                assertInstanceOf(EditResult.Accepted.class, client.unlinkBot("SIGN_OUT"));
                 assertFalse(Files.readString(bots).contains("SIGN_OUT"),
                         "the unlink fits, before any run: " + Files.readString(bots));
             }

@@ -114,8 +114,8 @@ public final class LinkedLibraries {
         List<Library> out = new ArrayList<>();
         // A link not found yet may be a library once its .bmk comes: such a read is not kept.
         boolean whole = true;
-        for (CalledBots.Link link : CalledBots.links(dir)) {
-            CalledBots.Source source = CalledBots.find(dir, link.bot(), link.version(), devMode,
+        for (CalledBots.Link link : CalledBots.libraryLinks(dir)) {
+            CalledBots.Source source = CalledBots.find(dir, link.bot(), devMode,
                     CalledBots.Places.ofThisPcOffline());
             if (source instanceof CalledBots.Source.Missing) whole = false;
             if (!isLibrary(source)) continue;

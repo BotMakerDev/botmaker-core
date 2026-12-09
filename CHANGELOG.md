@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A bot may call several versions of one bot** (2026-12-09, plan `2026-12-09-called-bot-copies.md` phases 2–3): a
+  call link is a pom property `botmaker.call.<NAME>` = `groupId:artifactId:version`, not a `<type>bmk</type>`
+  dependency, so Maven never picks one version. Each link is a copy: its own constant in `Bots.java`, its own node of
+  the call tree, found by its own version (no nearest-wins). A copy's default name is the artifact's for the first,
+  then `_<version>` or `_DEV` (`calls.LinkNames`); a name taken, a copy linked twice, a cycle or a bad name is refused.
+  Values stay the bot's: every copy runs on the values the top keeps for that bot. `LinkBot`, `UnlinkBot` and
+  `ApplyUpdate` name the link (`name`, blank for the default); linking drops an old bmk dependency of that bot. A
+  library-bot stays a bmk dependency, one version. A pom's old call dependencies are not moved: relink them.
+
 - **A plugin's value may name the bot's own constants** (2026-12-09): a managed method is read through the bot's
   names (`ManagedConstants.Lookup`), as a parameter is, so the SDK's `shades()` holding `States.Blocks.LOADOUT_1` or
   `Screens.HOME` is editable. It was read as written by hand, and every write to it was refused ("no shades value

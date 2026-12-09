@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.calls.CallLinks;
@@ -697,11 +698,19 @@ public final class OpenProject implements AutoCloseable {
             case Request.Reload reload -> reload();
             case Request.DevReload asked -> devReload(asked);
             case Request.LinkBot asked -> {
-                CalledBot bot = CalledBot.from(asked.bot());
-                boolean known = CalledBots.links(directory()).stream().anyMatch(link -> link.bot().equals(bot));
-                EditResult linked = linked(() -> CallLinks.link(directory(), bot, asked.version(), devMode()));
+                CalledBot bot;
+                try {
+                    bot = CalledBot.of(Coordinate.parse(asked.bot()), asked.version());
+                } catch (IllegalArgumentException bad) {
+                    yield new EditResult.Refused(asked.bot() + " " + asked.version() + " is no bot copy: "
+                            + bad.getMessage());
+                }
+                boolean known = CalledBots.links(directory()).stream()
+                        .anyMatch(link -> link.bot().coordinate().equals(bot.coordinate()));
+                EditResult linked = linked(() -> CallLinks.link(directory(), bot,
+                        Optional.of(asked.name()).filter(n -> !n.isEmpty()), devMode()));
                 // A bot newly linked starts on the tree's shared plugin values (plan params-variants phase 6), never
-                // one re-linked or moved to another version. It builds the tree: off this project's thread.
+                // a further copy of one linked already: values are per bot. It builds the tree: off this project's thread.
                 if (linked instanceof EditResult.Accepted && !known) {
                     Path top = directory();
                     boolean dev = devMode();
@@ -710,10 +719,10 @@ public final class OpenProject implements AutoCloseable {
                 }
                 yield linked;
             }
-            case Request.UnlinkBot asked -> linked(() -> CallLinks.unlink(directory(), CalledBot.from(asked.bot()))
+            case Request.UnlinkBot asked -> linked(() -> CallLinks.unlink(directory(), asked.name())
                     ? new CallLinks.Outcome.Linked(true)
-                    : new CallLinks.Outcome.Refused(asked.bot() + " is not a bot this one calls."));
-            case Request.ApplyUpdate asked -> linked(() -> CallLinks.link(directory(), CalledBot.from(asked.bot()),
+                    : new CallLinks.Outcome.Refused(asked.name() + " is no link of this bot."));
+            case Request.ApplyUpdate asked -> linked(() -> CallLinks.update(directory(), asked.name(),
                     asked.version(), devMode()));
             case Request.Apply apply -> editor.apply(apply.request());
             case Request.UserEdit edit -> editor.userEdit(edit.edit());

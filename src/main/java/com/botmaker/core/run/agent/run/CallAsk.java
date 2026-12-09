@@ -24,9 +24,10 @@ import java.util.Objects;
  *
  * @param groupId    the called bot's groupId
  * @param artifactId the called bot's artifactId
+ * @param version    the called copy's version, as the caller's pom pins it
  * @param sets       the called bot's parameters the call sets ({@code Call.set}), each by its key
  */
-public record CallAsk(String groupId, String artifactId, List<Value> sets) {
+public record CallAsk(String groupId, String artifactId, String version, List<Value> sets) {
 
     /** The ask kind a call goes as on the run's channel. */
     public static final String KIND = "call";
@@ -34,18 +35,18 @@ public record CallAsk(String groupId, String artifactId, List<Value> sets) {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public CallAsk {
-        Coordinate.of(groupId, artifactId);
+        CalledBot.of(Coordinate.of(groupId, artifactId), version);
         sets = sets == null ? List.of() : List.copyOf(sets);
     }
 
     /** The call of {@code bot}, setting {@code sets}. */
     public static CallAsk of(CalledBot bot, List<Value> sets) {
-        return new CallAsk(bot.coordinate().groupId(), bot.coordinate().artifactId(), sets);
+        return new CallAsk(bot.groupId(), bot.artifactId(), bot.version(), sets);
     }
 
-    /** The bot called. */
+    /** The copy called. */
     public CalledBot called() {
-        return CalledBot.of(Coordinate.of(groupId, artifactId));
+        return CalledBot.of(Coordinate.of(groupId, artifactId), version);
     }
 
     /**

@@ -37,7 +37,34 @@ class CallTreeTest {
         assertEquals(Optional.empty(), tree.node(bot("farm")), "the top is not its own call");
     }
 
+    @Test
+    void twoCopiesTwoNodes() throws Exception {
+        Path dev = BotFolders.folder(root, GROUP, "c", "c");
+        Path release = BotFolders.bmk(root, GROUP, "c", "0.2.0", "c");
+        Path farm = BotFolders.folder(root, GROUP, "farm", "farm", GROUP + ":c:1.0.0-SNAPSHOT", GROUP + ":c:0.2.0");
+
+        CallTree tree = CallTree.of(farm, true, BotFolders.places(root));
+
+        CalledBot second = CalledBot.from(GROUP + ":c:0.2.0");
+        assertEquals(List.of(bot("c"), second), tree.nodes().stream().map(CallTree.Node::bot).toList());
+        assertEquals(dev, tree.node(bot("c")).orElseThrow().folder());
+        assertEquals(new CalledBots.Source.Bmk(release), tree.node(second).orElseThrow().source());
+    }
+
+    @Test
+    void nestedOtherVersionIsItsOwnNode() throws Exception {
+        BotFolders.bmk(root, GROUP, "c", "1.0", "c");
+        BotFolders.bmk(root, GROUP, "c", "2.0", "c");
+        BotFolders.bmk(root, GROUP, "b", "1.0", "b", GROUP + ":c:2.0");
+        Path farm = BotFolders.folder(root, GROUP, "farm", "farm", GROUP + ":b:1.0", GROUP + ":c:1.0");
+
+        CallTree tree = CallTree.of(farm, false, BotFolders.places(root));
+
+        assertEquals(List.of(GROUP + ":b:1.0", GROUP + ":c:1.0", GROUP + ":c:2.0"),
+                tree.nodes().stream().map(node -> node.bot().toString()).toList(), "b's call starts b's version");
+    }
+
     private static CalledBot bot(String name) {
-        return CalledBot.from(GROUP + ":" + name);
+        return CalledBot.from(GROUP + ":" + name + ":1.0.0-SNAPSHOT");
     }
 }

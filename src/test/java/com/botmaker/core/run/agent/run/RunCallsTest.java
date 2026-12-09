@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** What a run's call carries (plan {@code 2026-11-29-bot-calls-local.md} phase 7). */
 class RunCallsTest {
 
-    private static final CalledBot BOT = CalledBot.of(Coordinate.of("g", "a"));
+    private static final CalledBot BOT = CalledBot.of(Coordinate.of("g", "a"), "1.0");
     private static final ParamKey TRIES = new ParamKey(Coordinate.of("g", "a"), "TRIES");
 
     @Test

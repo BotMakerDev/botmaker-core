@@ -174,19 +174,22 @@ public final class CoreClient implements AutoCloseable {
         return ask(new Request.DevReload(ids.incrementAndGet(), groupId, artifactId, entry), OPEN_TIMEOUT);
     }
 
-    /** Links {@code bot} ({@code groupId:artifactId}) at {@code version}; see {@link Request.LinkBot}. */
-    public EditResult linkBot(String bot, String version) throws IOException {
-        return ask(new Request.LinkBot(ids.incrementAndGet(), bot, version), OPEN_TIMEOUT);
+    /**
+     * Links {@code bot} ({@code groupId:artifactId}) at {@code version} as {@code name}, blank for the default; see
+     * {@link Request.LinkBot}.
+     */
+    public EditResult linkBot(String bot, String version, String name) throws IOException {
+        return ask(new Request.LinkBot(ids.incrementAndGet(), bot, version, name), OPEN_TIMEOUT);
     }
 
-    /** Removes the link to {@code bot}; see {@link Request.UnlinkBot}. */
-    public EditResult unlinkBot(String bot) throws IOException {
-        return ask(new Request.UnlinkBot(ids.incrementAndGet(), bot), OPEN_TIMEOUT);
+    /** Removes the link {@code name}; see {@link Request.UnlinkBot}. */
+    public EditResult unlinkBot(String name) throws IOException {
+        return ask(new Request.UnlinkBot(ids.incrementAndGet(), name), OPEN_TIMEOUT);
     }
 
-    /** Updates {@code bot} to {@code version}; see {@link Request.ApplyUpdate}. */
-    public EditResult applyUpdate(String bot, String version) throws IOException {
-        return ask(new Request.ApplyUpdate(ids.incrementAndGet(), bot, version), OPEN_TIMEOUT);
+    /** Moves the link {@code name} to {@code version}; see {@link Request.ApplyUpdate}. */
+    public EditResult applyUpdate(String name, String version) throws IOException {
+        return ask(new Request.ApplyUpdate(ids.incrementAndGet(), name, version), OPEN_TIMEOUT);
     }
 
     public EditResult compile() throws IOException {

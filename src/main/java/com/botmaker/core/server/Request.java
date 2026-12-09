@@ -300,34 +300,39 @@ public sealed interface Request {
     }
 
     /**
-     * Links the bot {@code bot} ({@code groupId:artifactId}) at {@code version}, or moves its pin there, as
-     * {@code CallLinks.link} does (spec {@code 2026-11-29-bot-contract-design.md} §5.2), then reloads as {@link Reload}
-     * does. Refused, nothing written, with why: a bot calling itself, a cycle, a version not found.
+     * Links a copy of the bot {@code bot} ({@code groupId:artifactId}) at {@code version}, as {@code name} or, blank,
+     * the next default name, as {@code CallLinks.link} does (spec {@code 2026-12-09-called-bot-copies-design.md}), then
+     * reloads as {@link Reload} does. Refused, nothing written, with why: a bot calling itself, a cycle, a version not
+     * found, that copy linked already, a name taken.
      */
-    record LinkBot(long id, String bot, String version) implements Request {
+    record LinkBot(long id, String bot, String version, String name) implements Request {
         public LinkBot {
             requireBot(bot);
             if (version == null || version.isBlank()) throw new IllegalArgumentException("a link names its version");
+            name = name == null ? "" : name.strip();
         }
     }
 
-    /** Removes the link to the bot {@code bot} ({@code groupId:artifactId}), then reloads as {@link Reload} does. */
-    record UnlinkBot(long id, String bot) implements Request {
+    /** Removes the link {@code name} ({@code botmaker.call.<name>}), then reloads as {@link Reload} does. */
+    record UnlinkBot(long id, String name) implements Request {
         public UnlinkBot {
-            requireBot(bot);
+            requireName(name);
         }
     }
 
     /**
-     * Updates the bot {@code bot} ({@code groupId:artifactId}) to {@code version}: the pin moves, as a link at that
-     * version does, and this bot gains nothing (spec {@code 2026-12-03-called-bot-takes-design.md}). Then reloads as
-     * {@link Reload} does.
+     * Moves the link {@code name} to {@code version}, as a link at that version does, and this bot gains nothing (spec
+     * {@code 2026-12-03-called-bot-takes-design.md}). Then reloads as {@link Reload} does.
      */
-    record ApplyUpdate(long id, String bot, String version) implements Request {
+    record ApplyUpdate(long id, String name, String version) implements Request {
         public ApplyUpdate {
-            requireBot(bot);
+            requireName(name);
             if (version == null || version.isBlank()) throw new IllegalArgumentException("an update names its version");
         }
+    }
+
+    private static void requireName(String name) {
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("a link is named");
     }
 
     private static void requireBot(String bot) {

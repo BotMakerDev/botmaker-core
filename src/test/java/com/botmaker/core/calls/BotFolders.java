@@ -3,11 +3,15 @@
 
 package com.botmaker.core.calls;
 
+import com.botmaker.bot.calls.CalledBot;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -20,7 +24,7 @@ final class BotFolders {
     private BotFolders() {}
 
     static CalledBots.Places places(Path root) {
-        return new CalledBots.Places(root.resolve("projects"), root.resolve("m2"), (bot, version) -> Optional.empty());
+        return new CalledBots.Places(root.resolve("projects"), root.resolve("m2"), bot -> Optional.empty());
     }
 
     /** A project {@code projects/<name>} of {@code groupId:<name>}, its main in {@code com.<pkg>}, linking each link. */
@@ -57,19 +61,15 @@ final class BotFolders {
         return file;
     }
 
-    /** Each link is {@code groupId:artifactId:version}. */
-    private static String pom(String groupId, String artifactId, String... links) {
-        StringBuilder deps = new StringBuilder();
+    /** Each link is {@code groupId:artifactId:version}, a call property named as a link names it by default. */
+    static String pom(String groupId, String artifactId, String... links) {
+        StringBuilder properties = new StringBuilder();
+        List<CalledBots.Link> named = new ArrayList<>();
         for (String link : links) {
-            String[] p = link.split(":");
-            deps.append("""
-                        <dependency>
-                          <groupId>%s</groupId>
-                          <artifactId>%s</artifactId>
-                          <version>%s</version>
-                          <type>bmk</type>
-                        </dependency>
-                    """.formatted(p[0], p[1], p[2]));
+            CalledBot bot = CalledBot.from(link);
+            String name = LinkNames.next(bot, named);
+            named.add(new CalledBots.Link(name, bot));
+            properties.append("    <botmaker.call.%s>%s</botmaker.call.%s>\n".formatted(name, link, name));
         }
         return """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -78,10 +78,10 @@ final class BotFolders {
                   <groupId>%s</groupId>
                   <artifactId>%s</artifactId>
                   <version>1.0.0-SNAPSHOT</version>
-                  <dependencies>
-                %s  </dependencies>
+                  <properties>
+                %s  </properties>
                 </project>
-                """.formatted(groupId, artifactId, deps);
+                """.formatted(groupId, artifactId, properties);
     }
 
     /**

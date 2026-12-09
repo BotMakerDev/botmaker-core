@@ -36,11 +36,13 @@ import java.nio.file.Path;
 import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -251,10 +253,15 @@ public final class SharedGroups {
         CallTree tree = CallTree.of(top, devMode, CalledBots.Places.ofThisPcOffline());
         List<Bot> out = new ArrayList<>();
         out.add(bot(top, own.bot(), "", own, libraries));
+        Set<Coordinate> read = new HashSet<>();
         for (CallTree.Node node : tree.nodes()) {
+            // Every copy of a bot runs on its one set of values: the nearest copy reads them.
+            // A copy that cannot be read leaves the bot to its next copy.
+            if (read.contains(node.bot().coordinate())) continue;
             try {
                 out.add(bot(node.folder(), node.bot().coordinate(), node.version(),
                         own.calls(node.bot().coordinate()), libraries));
+                read.add(node.bot().coordinate());
             } catch (IOException | RuntimeException | LinkageError e) {
                 // A bot whose plugins cannot be read is left out: the others still share.
                 skipped.add(node.bot().artifactId() + ": " + e.getMessage());

@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HostCallsTest {
 
     private static final String GROUP = "com.github.x";
-    private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee");
+    private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee:1.0.0-SNAPSHOT");
 
     @TempDir
     Path root;

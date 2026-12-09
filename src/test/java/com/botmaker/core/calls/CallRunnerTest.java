@@ -54,7 +54,7 @@ class CallRunnerTest {
 
     /** A groupId of this class's own: the caller's values are kept under the fork's config, shared by its tests. */
     private static final String GROUP = "com.github.x" + System.nanoTime();
-    private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee");
+    private static final CalledBot CALLEE = CalledBot.from(GROUP + ":callee:1.0.0-SNAPSHOT");
     private static final ParamKey NAME = new ParamKey(CALLEE.coordinate(), "NAME");
     private static final CallAsk.Answer.Ending DONE = CallAsk.Answer.Ending.DONE;
     private static final CallAsk.Answer.Ending FAILED = CallAsk.Answer.Ending.FAILED;
@@ -80,7 +80,7 @@ class CallRunnerTest {
                         java.nio.file.Files.writeString(java.nio.file.Path.of("result.txt"), said);
                     }
                 }
-                """.formatted(CALLEE.coordinate()));
+                """.formatted(CALLEE));
         RunRegistry registry = registry();
         Variants.Variant build = Variants.variant(Variants.base(caller, this::libraries), Map.of());
         HeldRun held = HeldRun.open(registry, "caller").orElseThrow();
@@ -223,6 +223,35 @@ class CallRunnerTest {
     }
 
     @Test
+    void twoCopiesShareValues() throws Exception {
+        Path callee = callee("""
+                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
+                """);
+        CalledBot other = CalledBot.from(GROUP + ":callee:2.0.0-SNAPSHOT");
+        Path caller = caller("from-caller", CALLEE.toString(), other.toString());
+        BotValues kept = RunVariants.values(ProjectConfig.forDirectory(caller)).orElseThrow()
+                .calls(CALLEE.coordinate());
+        ParamDeclaration name = RunVariants.Values.ofCalled(ProjectConfig.forDirectory(callee), kept).declared()
+                .parameters().stream().filter(each -> each.name().equals("name")).findFirst().orElseThrow();
+        try {
+            assertEquals(Optional.empty(), kept.write(name, "\"one for both\"", "edit"));
+            CallRunner runner = runner(caller, registry());
+
+            assertEquals(List.of(CALLEE, other), CallTree.of(caller, true, BotFolders.places(root)).nodes().stream()
+                    .map(CallTree.Node::bot).toList(), "two copies, two nodes");
+            for (CalledBot copy : List.of(CALLEE, other)) {
+                Files.deleteIfExists(callee.resolve("seen.txt"));
+                CallAsk.Answer answer = runner.call(CallAsk.of(copy, List.of()).json(), Optional.empty(),
+                        status -> { }, event -> { });
+                assertEquals(DONE, answer.ending(), answer.why());
+                assertEquals("one for both", Files.readString(callee.resolve("seen.txt")), copy.toString());
+            }
+        } finally {
+            kept.forget(name.key(), "undo");
+        }
+    }
+
+    @Test
     void aCalledValueThatDoesNotCompileRefusesTheTopsStart() throws Exception {
         Path callee = callee("");
         Path caller = caller("from-caller");
@@ -292,7 +321,7 @@ class CallRunnerTest {
     void aBotItDoesNotLinkIsRefused() throws Exception {
         callee("");
         CallAsk.Answer answer = runner(caller("from-caller"), registry()).call(
-                CallAsk.of(CalledBot.of(Coordinate.of(GROUP, "stranger")), List.of()).json(), Optional.empty(), status -> { }, event -> { });
+                CallAsk.of(CalledBot.of(Coordinate.of(GROUP, "stranger"), "1.0"), List.of()).json(), Optional.empty(), status -> { }, event -> { });
         assertEquals(FAILED, answer.ending());
         assertTrue(answer.why().contains("is not a bot this one links"), answer.why());
     }
@@ -340,7 +369,12 @@ class CallRunnerTest {
      * {@code name} in its {@code params/}.
      */
     private Path caller(String name) throws IOException {
-        Path dir = BotFolders.folder(root, GROUP, "caller", "caller", GROUP + ":callee:1.0.0-SNAPSHOT");
+        return caller(name, GROUP + ":callee:1.0.0-SNAPSHOT");
+    }
+
+    /** The caller, linking each of {@code links} ({@code groupId:artifactId:version}). */
+    private Path caller(String name, String... links) throws IOException {
+        Path dir = BotFolders.folder(root, GROUP, "caller", "caller", links);
         String group = """
                 package com.caller.params.bot;
 
@@ -409,7 +443,7 @@ class CallRunnerTest {
                 OptionalInt.empty(), Optional.empty());
 
         CallRunner.tracedAs(CALLEE, console).trace(said);
-        CallRunner.tracedAs(CALLEE, CallRunner.tracedAs(CalledBot.from(GROUP + ":caller"), console)).trace(said);
+        CallRunner.tracedAs(CALLEE, CallRunner.tracedAs(CalledBot.from(GROUP + ":caller:1.0.0-SNAPSHOT"), console)).trace(said);
 
         assertEquals(List.of("callee · Emulator", "caller · callee · Emulator"),
                 heard.stream().map(TraceLine::source).toList());
