@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Values stay the bot's: every copy runs on the values the top keeps for that bot. `LinkBot`, `UnlinkBot` and
   `ApplyUpdate` name the link (`name`, blank for the default); linking drops an old bmk dependency of that bot. A
   library-bot stays a bmk dependency, one version. A pom's old call dependencies are not moved: relink them.
+  `calls.CallCandidates` (phase 4) lists what a bot could link: this PC's projects (a dev copy each, its pom's
+  version) and the catalog's bots (each release not yanked, by its tag), one row per coordinate, the caller left out;
+  offline, the projects only.
 
 - **A plugin's value may name the bot's own constants** (2026-12-09): a managed method is read through the bot's
   names (`ManagedConstants.Lookup`), as a parameter is, so the SDK's `shades()` holding `States.Blocks.LOADOUT_1` or

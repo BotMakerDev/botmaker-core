@@ -262,6 +262,24 @@ public final class CalledBots {
         }
     }
 
+    /**
+     * The copy the pom in {@code project} is: its coordinate and its version, its parent's when it names none; empty
+     * with no pom or one that names neither.
+     */
+    public static Optional<CalledBot> ownCopy(Path project) {
+        Path pom = project.resolve("pom.xml");
+        if (!Files.isRegularFile(pom)) return Optional.empty();
+        try (InputStream in = Files.newInputStream(pom)) {
+            Model model = new MavenXpp3Reader().read(in);
+            String version = model.getVersion() != null ? model.getVersion()
+                    : model.getParent() != null ? model.getParent().getVersion() : null;
+            if (version == null || version.isBlank()) return Optional.empty();
+            return coordinate(model).map(coordinate -> CalledBot.of(coordinate, version.strip()));
+        } catch (Exception unreadable) {
+            return Optional.empty();
+        }
+    }
+
     private static Optional<Coordinate> coordinate(Model model) {
         String group = model.getGroupId() != null ? model.getGroupId()
                 : model.getParent() != null ? model.getParent().getGroupId() : null;
