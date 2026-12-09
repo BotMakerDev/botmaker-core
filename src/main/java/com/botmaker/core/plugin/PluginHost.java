@@ -99,6 +99,11 @@ public final class PluginHost {
         return WORK.isBound() ? WORK.get() : shown;
     }
 
+    /** The set this thread's work runs in ({@link #in}), or empty outside one: no project asked. */
+    public static Optional<PluginSet> working() {
+        return WORK.isBound() ? Optional.of(WORK.get()) : Optional.empty();
+    }
+
     /** The set shown where no work bound one. */
     public static PluginSet shown() {
         return shown;

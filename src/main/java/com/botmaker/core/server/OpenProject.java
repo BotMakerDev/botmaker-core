@@ -795,7 +795,11 @@ public final class OpenProject implements AutoCloseable {
             return CompletableFuture.supplyAsync(() -> stops.get() != stopsBefore ? null : state.snapshot(), owner)
                     .thenApplyAsync(snapshot -> snapshot == null
                             ? new EditResult.Refused("The runs were stopped before they started.")
-                            : startSeveral(several, snapshot), work -> Thread.ofVirtual().name("core-several").start(work))
+                            : startSeveral(several, snapshot),
+                            // In this bot's set: the host services and pools it builds read this bot's values, never
+                            // those of the bot another client shows (2026-12-09).
+                            work -> Thread.ofVirtual().name("core-several")
+                                    .start(() -> PluginHost.in(plugins, work)))
                     .exceptionally(e -> new EditResult.Refused("The core could not do that: " + e));
         } catch (RejectedExecutionException closed) {
             return CompletableFuture.completedFuture(new EditResult.Refused("The project was closed."));

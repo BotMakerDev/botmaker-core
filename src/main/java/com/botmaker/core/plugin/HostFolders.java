@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Which {@link HostValues} serves each plugin's {@code StudioServices.hostValues()} (2026-11-12, the user's call): the
@@ -89,10 +90,29 @@ public final class HostFolders {
                 }
                 if (!keeps) return null; // a newer version that keeps nothing of this PC ends the older copy's serving
                 AtomicReference<ValueGrammar> reads = new AtomicReference<>(grammar);
-                return new Served(version, builtAt, new HostValues(root(), folder, version, declared, reads::get,
+                Supplier<ValueGrammar> asked = () -> PluginHost.working()
+                        .map(set -> asking(folder, version, builtAt, set.plugins(), set.grammar(), reads::get))
+                        .orElseGet(reads::get);
+                return new Served(version, builtAt, new HostValues(root(), folder, version, declared, asked,
                         HomeServices.BARE, () -> compiled), reads);
             });
         }
+    }
+
+    /**
+     * The grammar a read or write of {@code folder}'s values uses: {@code grammar}, the asking set's, when that set
+     * binds the very build serving them ({@code version}, its jar written at {@code builtAt}), so the objects read are
+     * of the asker's own classes (two open bots each load the plugin in a loader of their own, 2026-12-09); else
+     * {@code latest}, the grammar of the latest bind that loaded the serving build: an older version's grammar would
+     * read the serving version's shape wrong.
+     */
+    static ValueGrammar asking(PluginCoordinate folder, String version, long builtAt, List<LoadedPlugin> bound,
+                               ValueGrammar grammar, Supplier<ValueGrammar> latest) {
+        boolean binds = grammar != null && bound.stream().anyMatch(plugin ->
+                canonical(plugin.coordinate()).equals(folder)
+                        && version.equals(ReleasedPlugins.versionOf(plugin.jar()))
+                        && builtAt == builtAt(plugin.jar()));
+        return binds ? grammar : latest.get();
     }
 
     /**

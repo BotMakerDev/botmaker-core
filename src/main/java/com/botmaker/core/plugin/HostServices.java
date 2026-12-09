@@ -267,7 +267,8 @@ public final class HostServices implements StudioServices {
      */
     @Override
     public PluginValues hostValues() {
-        return calling().map(HostFolders::of).orElse(PluginValues.NONE);
+        // Each call made in this project's set, so a read uses its grammar, the calling plugin's own classes.
+        return bound(PluginValues.class, calling().map(HostFolders::of).orElse(PluginValues.NONE), PluginValues.NONE);
     }
 
     /**

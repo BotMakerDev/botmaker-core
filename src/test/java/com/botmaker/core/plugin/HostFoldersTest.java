@@ -4,6 +4,7 @@
 package com.botmaker.core.plugin;
 
 import com.botmaker.core.project.ProjectPreferences;
+import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.PluginValues;
@@ -113,6 +114,27 @@ class HostFoldersTest {
         StudioPlugin plugin = TestPlugins.plugin(StudioPlugin.declare().values(TestPlugins.holder(
                 () -> List.of(values))));
         return new LoadedPlugin(TestPlugins.coordinate("pc"), "pc", jar, plugin);
+    }
+
+    /**
+     * Two open bots each bind the plugin in a loader of their own (2026-12-09: binding GoogleSignIn left SwordXStaff's
+     * SDK reading the account book as GoogleSignIn's classes, so {@code value(HostKnown.class)} was empty): a read asked
+     * by a set that binds the serving build uses that set's grammar, any other the latest bind's.
+     */
+    @Test
+    void aReadUsesTheAskingSetsGrammarWhenItBindsTheServingBuild() {
+        LoadedPlugin plugin = at("2.0.0");
+        PluginCoordinate folder = HostFolders.canonical(plugin.coordinate());
+        ValueGrammar asker = ValueGrammar.of(List.of(), List.of());
+        ValueGrammar latest = ValueGrammar.of(List.of(), List.of());
+
+        assertSame(asker, HostFolders.asking(folder, "2.0.0", 0, List.of(plugin), asker, () -> latest));
+        assertSame(latest, HostFolders.asking(folder, "2.0.0", 0, List.of(), asker, () -> latest), "a set without it");
+        assertSame(latest, HostFolders.asking(folder, "2.0.0", 0, List.of(plugin), null, () -> latest), "no grammar");
+        assertSame(latest, HostFolders.asking(folder, "2.0.0", 0, List.of(at("1.4.0")), asker, () -> latest),
+                "an older version reads the serving shape with the serving build's grammar");
+        assertSame(latest, HostFolders.asking(folder, "2.0.0", 7, List.of(plugin), asker, () -> latest),
+                "another build of the version");
     }
 
     @Test

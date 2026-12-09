@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **Two open bots each read this PC's values** (2026-12-09): the one copy serving a plugin's values of this PC read
+  with the latest bind's grammar, so after a second bot bound the SDK the first one's account book read as the other
+  loader's classes and came back unread (its run dealt no account and the reference device). A read now uses the
+  asking project's grammar when its set binds the serving build (`HostFolders.asking`), and
+  `HostServices.hostValues()` runs each call inside that project's set. A start of several runs (and so `run_bot`'s
+  dry run) dealt with the services of the bot Studio showed, its `keepsState` among them: it now runs in its own
+  bot's set (`OpenProject.runSeveral`).
 - **A called bot gets its caller's plugin values** (2026-12-09): a called bot that keeps no values on this PC had no
   marker owners, so the row's plugin parameters (the place) never reached it and it ran on its own reference device.
   `run.variant.ClasspathMarkers` reads the `@ManagedMarker` annotations off its classes and their owner off the jar's
