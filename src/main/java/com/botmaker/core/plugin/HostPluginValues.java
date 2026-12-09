@@ -35,7 +35,12 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
+import com.botmaker.bot.calls.CalledBot;
+import com.botmaker.core.calls.CalledBots;
+
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -679,6 +684,13 @@ public final class HostPluginValues implements PluginValues {
     }
 
     // ── a during-a-run parameter ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public Map<String, CalledBot> calledBots() {
+        Map<String, CalledBot> linked = new LinkedHashMap<>();
+        CalledBots.links(config.projectPath()).forEach(link -> linked.put(link.name(), link.bot()));
+        return Collections.unmodifiableMap(linked);
+    }
 
     @Override
     public List<RunParameter> runParameters() {

@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **`Bots.X` is a constant a plugin's value may hold** (2026-12-09): `ManagedConstants` reads each `CalledBot` of the
+  host's `calls/Bots.java`, so `Do.then(Bots.GOOGLE_CHOOSE_ACCOUNT)` reads as that bot and is written back as the
+  constant; `PluginValues.calledBots()` lists the pom's call links by name.
 - **Two open bots each read this PC's values** (2026-12-09): the one copy serving a plugin's values of this PC read
   with the latest bind's grammar, so after a second bot bound the SDK the first one's account book read as the other
   loader's classes and came back unread (its run dealt no account and the reference device). A read now uses the

@@ -12,6 +12,11 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNames;
+import com.botmaker.java.grammar.TypeNodes;
+import com.botmaker.java.edit.BotsWriter;
+import com.botmaker.bot.calls.CalledBot;
+import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.StringLiteral;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectState;
@@ -379,8 +384,9 @@ public final class ManagedConstants {
         unit.accept(new ASTVisitor() {
             @Override
             public boolean visit(TypeDeclaration type) {
-                if (!type.isPackageMemberTypeDeclaration()
-                        || ManagedIds.on(type, known) == null) return false;
+                if (!type.isPackageMemberTypeDeclaration()) return false;
+                if (calledBots(type, pkg, out)) return false;
+                if (ManagedIds.on(type, known) == null) return false;
                 String owner = pkg + type.getName().getIdentifier();
                 String id = ManagedIds.idOf(ManagedIds.on(type, known), known);
                 grouped(type, owner, known, out);
@@ -428,6 +434,42 @@ public final class ManagedConstants {
             }
         });
         return out;
+    }
+
+    /**
+     * The host's own {@code calls/Bots.java} ({@link BotsWriter}): each {@code CalledBot NAME = CalledBot.from("g:a:v")}
+     * stands for that bot-api value, so a plugin's value holding one ({@code Do.then(Bots.GOOGLE_CHOOSE_ACCOUNT)}) is
+     * read and written as the reference (2026-12-09). Whether {@code type} is that class.
+     */
+    private static boolean calledBots(TypeDeclaration type, String pkg, List<Constant> out) {
+        if (!type.getName().getIdentifier().equals(BotsWriter.CLASS)
+                || !pkg.endsWith("." + BotsWriter.PACKAGE + ".")) {
+            return false;
+        }
+        String owner = pkg + BotsWriter.CLASS;
+        for (FieldDeclaration field : type.getFields()) {
+            int flags = field.getModifiers();
+            if (!Modifier.isPublic(flags) || !Modifier.isStatic(flags) || !Modifier.isFinal(flags)
+                    || !TypeNodes.names(field.getType(), CalledBot.class.getName())) {
+                continue;
+            }
+            for (Object each : field.fragments()) {
+                VariableDeclarationFragment fragment = (VariableDeclarationFragment) each;
+                if (!(fragment.getInitializer() instanceof MethodInvocation from)
+                        || !from.getName().getIdentifier().equals("from") || from.arguments().size() != 1
+                        || !(from.arguments().getFirst() instanceof StringLiteral copy)) {
+                    continue;
+                }
+                CalledBot bot;
+                try {
+                    bot = CalledBot.from(copy.getLiteralValue());
+                } catch (IllegalArgumentException notACopy) {
+                    continue;
+                }
+                out.add(new Constant(owner, fragment.getName().getIdentifier(), null, bot));
+            }
+        }
+        return true;
     }
 
     /**
