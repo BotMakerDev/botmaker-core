@@ -15,6 +15,7 @@ import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.project.params.TestValues;
 import com.botmaker.core.run.claims.Dealer;
 import com.botmaker.core.run.claims.PoolSources;
+import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.java.grammar.JavaValue;
 import org.junit.jupiter.api.Test;
@@ -172,9 +173,25 @@ class RunOnVariantTest {
         RunVariants.Pinned pinned = RunVariants.split(List.of(named + "=9", "other=x"),
                 new PoolSources.Read(List.of(), Map.of(), List.of()), values.declared());
 
-        assertEquals(List.of("other=x"), pinned.pooled(), "a pin naming no parameter stays the dealer's to refuse");
+        assertEquals(List.of("other=x"), pinned.written(), "a pin naming no parameter stays the dealer's to refuse");
         assertEquals("9", run(RunVariants.forRun(base, values, List.of(pinned.set())).classpath()));
         assertEquals(Optional.of("7"), values().body(key()), "the value on this PC is not touched");
+    }
+
+    @Test
+    void severalRunsEachSetWhatTheirRowPins() throws Exception {
+        ProjectConfig config = project();
+        RunVariants.Values values = RunVariants.Values.ofClosed(config);
+        ParamDeclaration tries = values.declared().of(key()).orElseThrow();
+        String named = tries.marker() + "$Id." + tries.key().id();
+        SeveralAsk ask = SeveralAsk.pinned(2, SeveralAsk.How.START, List.of("2:" + named + "=9", "1:other=x"));
+
+        RunVariants.SeveralPinned pinned = RunVariants.split(ask,
+                new PoolSources.Read(List.of(), Map.of(), List.of()), values.declared());
+
+        assertEquals(Map.of(0, Map.of("other", List.of("x"))), pinned.ask().pins());
+        assertEquals(Map.of(), pinned.set(0).bodies());
+        assertEquals(Map.of(key(), "9"), pinned.set(1).bodies());
     }
 
     @Test

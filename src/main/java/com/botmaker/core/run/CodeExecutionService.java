@@ -284,7 +284,7 @@ public class CodeExecutionService {
                         RunVariants.Pinned pinned = RunVariants.split(pins == null ? List.of() : pins, read,
                                 values.declared());
                         PooledRuns.Dealt dealt = PooledRuns.dealOne(bot(), config.projectPath(), read,
-                                pinned.pooled(), RunRegistry.ofThisPc(), row -> RunVariants.keys(base, values,
+                                pinned.written(), RunRegistry.ofThisPc(), row -> RunVariants.keys(base, values,
                                         List.of(RunVariants.row(row, read, values.declared()), pinned.set())));
                         held = Optional.of(dealt.held());
                         dealt.warnings().forEach(warning -> status("Warning: " + warning));
@@ -956,14 +956,17 @@ public class CodeExecutionService {
         Path outputs = SeveralRuns.outputs(config.projectPath());
         RunRegistry registry = RunRegistry.ofThisPc();
         readyHostValues();
-        PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask, registry,
-                row -> RunVariants.keys(base, values, List.of(RunVariants.row(row, read, values.declared()))),
+        // A pin of a parameter no pool fills is that row's value of it, over the row.
+        RunVariants.SeveralPinned pinned = pinned(ask, read, values);
+        PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, pinned.ask(), registry,
+                row -> RunVariants.keys(base, values, List.of(RunVariants.row(row, read, values.declared()),
+                        pinned.set(row.index()))),
                 (runId, row) -> {
                     // Each run's row is its own variant: two runs dealt one row share it.
                     VariantSource.Layer dealt = RunVariants.row(row, read, values.declared());
                     RunVariants.Start start = RunVariants.start(base, values, List.of(dealt),
                             // Its row's locks are held already (PooledRuns holds them before it launches).
-                            RunVariants.Facts.held(read.start(row.picks())));
+                            RunVariants.Facts.held(read.start(row.picks())), List.of(pinned.set(row.index())));
                     Variants.Variant variant = start.variant();
                     // The row is the whole tree's: each bot it calls gets the plugin parameters it shares, and a
                     // type's pick into its own parameters of that type.
@@ -1028,11 +1031,21 @@ public class CodeExecutionService {
             }
             List<PoolSources.Declared> plugins = services == null ? List.of() : declaredPools();
             PoolSources.Read read = pools(services, plugins, classes);
-            PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read, ask,
-                    RunRegistry.ofThisPc(), (runId, row) -> {
+            PooledRuns.Outcome outcome = PooledRuns.start(bot(), config.projectPath(), read,
+                    pinned(ask, read, values()).ask(), RunRegistry.ofThisPc(), (runId, row) -> {
                         throw new IllegalStateException("a count starts no run");
                     });
             return told(outcome, plugins, services, classes);
+        }
+    }
+
+    /** {@code ask}'s pins split by {@link RunVariants#split(SeveralAsk, PoolSources.Read, BotMarks.Declared)}. */
+    private static RunVariants.SeveralPinned pinned(SeveralAsk ask, PoolSources.Read read, RunVariants.Values values)
+            throws PooledRuns.Refused {
+        try {
+            return RunVariants.split(ask, read, values.declared());
+        } catch (IllegalArgumentException refused) {
+            throw new PooledRuns.Refused(refused.getMessage());
         }
     }
 

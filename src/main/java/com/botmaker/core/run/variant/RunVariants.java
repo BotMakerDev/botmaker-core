@@ -439,17 +439,56 @@ public final class RunVariants {
     }
 
     /**
-     * A lone run's pins, split (2026-12-09): those a pool fills, which the dealer deals, and those naming a parameter
+     * One run's pins, split (2026-12-09): those a pool fills, which the dealer deals, and those naming a parameter
      * the bot declares that no pool fills, each that parameter's value for this run only, laid over the row. A pin
      * naming neither stays with the dealer, which refuses it in its own words.
      *
-     * @param pooled the pins a pool fills, written as {@code pool=value}
+     * @param pooled the pins a pool fills, by pool
      * @param set    the rest, as a layer
      */
-    public record Pinned(List<String> pooled, VariantSource.Layer set) {}
+    public record Pinned(Map<String, List<String>> pooled, VariantSource.Layer set) {
 
-    /** {@code pins} ({@code pool=value}, as {@code run_bot} takes them) split by {@link Pinned}. */
+        /** {@link #pooled} written as {@code pool=value}, as a lone run takes its pins. */
+        public List<String> written() {
+            List<String> out = new ArrayList<>();
+            pooled.forEach((pool, values) -> values.forEach(value -> out.add(pool + "=" + value)));
+            return out;
+        }
+    }
+
+    /**
+     * Several runs' pins, split by row as {@link Pinned}: the ask the dealer deals, and each row's values set.
+     *
+     * @param ask  {@code ask} with only the pins a pool fills
+     * @param sets each row's values set, by row index; a row with none is absent
+     */
+    public record SeveralPinned(SeveralAsk ask, Map<Integer, VariantSource.Layer> sets) {
+
+        /** What row {@code index} sets: an empty layer when nothing. */
+        public VariantSource.Layer set(int index) {
+            return sets.getOrDefault(index, new VariantSource.Layer("pinned", Map.of()));
+        }
+    }
+
+    /** A lone run's {@code pins} ({@code pool=value}, as {@code run_bot} takes them) split by {@link Pinned}. */
     public static Pinned split(List<String> pins, PoolSources.Read read, BotMarks.Declared declared) {
+        return split(SeveralAsk.pinned(1, SeveralAsk.How.START, pins).pins().getOrDefault(0, Map.of()), read,
+                declared);
+    }
+
+    /** {@code ask}'s pins split row by row, as {@link #split(List, PoolSources.Read, BotMarks.Declared)}. */
+    public static SeveralPinned split(SeveralAsk ask, PoolSources.Read read, BotMarks.Declared declared) {
+        Map<Integer, Map<String, List<String>>> pooled = new LinkedHashMap<>();
+        Map<Integer, VariantSource.Layer> sets = new LinkedHashMap<>();
+        ask.pins().forEach((row, pins) -> {
+            Pinned pinned = split(pins, read, declared);
+            if (!pinned.pooled().isEmpty()) pooled.put(row, pinned.pooled());
+            if (!pinned.set().bodies().isEmpty()) sets.put(row, pinned.set());
+        });
+        return new SeveralPinned(new SeveralAsk(ask.runs(), ask.how(), pooled), sets);
+    }
+
+    private static Pinned split(Map<String, List<String>> pins, PoolSources.Read read, BotMarks.Declared declared) {
         Set<String> pools = new LinkedHashSet<>();
         read.pools().forEach(pool -> pools.add(pool.parameter()));
         // A parameter a pool fills is that pool's to deal, however the pin spells it.
@@ -458,12 +497,12 @@ public final class RunVariants {
                 .ifPresent(key -> filled.put(key, pool)));
         read.spread().forEach((pool, targets) -> targets.forEach(target -> filledBy(target, declared)
                 .ifPresent(key -> filled.put(key, pool))));
-        List<String> pooled = new ArrayList<>();
+        Map<String, List<String>> pooled = new LinkedHashMap<>();
         Map<ParamKey, String> bodies = new LinkedHashMap<>();
-        SeveralAsk.pinned(1, SeveralAsk.How.START, pins).pins().getOrDefault(0, Map.of()).forEach((key, values) -> {
+        pins.forEach((key, values) -> {
             Optional<ParamDeclaration> named = pools.contains(key) ? Optional.empty() : declaredBy(key, declared);
             if (named.isEmpty()) {
-                values.forEach(value -> pooled.add(key + "=" + value));
+                pooled.put(key, values);
                 return;
             }
             String pool = filled.get(named.get().key());
