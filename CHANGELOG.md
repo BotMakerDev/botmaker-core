@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A lone run's pin sets a parameter no pool fills** (2026-12-09): `run_bot`'s pin of a marked parameter no pool
+  fills, spelled as a plugin's pool is (`com.botmaker.sdk.api.bot.SdkValue$Id.PLAN=Plans.LINK_GOOGLE`), is that
+  parameter's value for this run only, laid over the dealt row and the kept facts (`RunVariants.split`); the values
+  on this PC are not touched. A pin of a parameter a pool fills is refused, naming the pool; one naming neither a pool
+  nor a parameter is still refused by the dealer.
 - **`Bots.X` is a constant a plugin's value may hold** (2026-12-09): `ManagedConstants` reads each `CalledBot` of the
   host's `calls/Bots.java`, so `Do.then(Bots.GOOGLE_CHOOSE_ACCOUNT)` reads as that bot and is written back as the
   constant; `PluginValues.calledBots()` lists the pom's call links by name.

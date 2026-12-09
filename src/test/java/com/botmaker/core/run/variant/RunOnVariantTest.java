@@ -11,6 +11,7 @@ import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.JavaParameters;
+import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.project.params.TestValues;
 import com.botmaker.core.run.claims.Dealer;
 import com.botmaker.core.run.claims.PoolSources;
@@ -157,6 +158,37 @@ class RunOnVariantTest {
                 new Dealer.Row(0, Map.of("p", List.of("1"))), read, values.declared()));
 
         assertTrue(refused.getMessage().contains("gone() of com.refbot.params.bot.RunChoices"), refused.getMessage());
+    }
+
+    @Test
+    void aPinOfAParameterNoPoolFillsSetsItForThatRunOnly() throws Exception {
+        ProjectConfig config = project();
+        edit(config, "7");
+        Variants.Base base = Variants.base(config.projectPath(), RunOnVariantTest::botApi);
+        RunVariants.Values values = RunVariants.Values.ofClosed(config);
+        ParamDeclaration tries = values.declared().of(key()).orElseThrow();
+        String named = tries.marker() + "$Id." + tries.key().id();
+
+        RunVariants.Pinned pinned = RunVariants.split(List.of(named + "=9", "other=x"),
+                new PoolSources.Read(List.of(), Map.of(), List.of()), values.declared());
+
+        assertEquals(List.of("other=x"), pinned.pooled(), "a pin naming no parameter stays the dealer's to refuse");
+        assertEquals("9", run(RunVariants.forRun(base, values, List.of(pinned.set())).classpath()));
+        assertEquals(Optional.of("7"), values().body(key()), "the value on this PC is not touched");
+    }
+
+    @Test
+    void aPinOfAParameterAPoolFillsIsRefused() throws Exception {
+        ProjectConfig config = project();
+        RunVariants.Values values = RunVariants.Values.ofClosed(config);
+        ParamDeclaration tries = values.declared().of(key()).orElseThrow();
+        PoolSources.Read read = new PoolSources.Read(List.of(),
+                Map.of(GROUP + "#tries", new PoolSources.Target(GROUP, "tries", "()I", "")), List.of());
+
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> RunVariants.split(
+                List.of(tries.marker() + "$Id." + tries.key().id() + "=9"), read, values.declared()));
+
+        assertTrue(refused.getMessage().contains("pool " + GROUP + "#tries"), refused.getMessage());
     }
 
     private static VariantSource.Layer row(int index, String pick, RunVariants.Values values) throws IOException {

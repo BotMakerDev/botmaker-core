@@ -15,6 +15,7 @@ import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.claims.Canonical;
 import com.botmaker.core.run.claims.Dealer;
 import com.botmaker.core.run.claims.PoolSources;
+import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.locks.RunKeys;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.run.values.FactScope;
@@ -246,8 +247,9 @@ public final class RunVariants {
         return start(base, values, more, facts, List.of());
     }
 
-    private static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts,
-                               List<VariantSource.Layer> last) throws IOException {
+    /** {@link #start(Variants.Base, Values, List, Facts)} with {@code last} laid over the facts too: a pin wins. */
+    public static Start start(Variants.Base base, Values values, List<VariantSource.Layer> more, Facts facts,
+                              List<VariantSource.Layer> last) throws IOException {
         List<VariantSource.Layer> layers = new ArrayList<>(List.of(values.thisPc()));
         // The identity comes from this PC's values, the row and a caller's sets, never from its own edits: they cannot
         // change who it is. A called run is who its caller says, so its facts are that identity's.
@@ -434,6 +436,66 @@ public final class RunVariants {
             bodies.put(key(target, declared), takesList(target) ? Canonical.listOf(elements) : elements.getFirst());
         }
         return new VariantSource.Layer("row " + (row.index() + 1), bodies);
+    }
+
+    /**
+     * A lone run's pins, split (2026-12-09): those a pool fills, which the dealer deals, and those naming a parameter
+     * the bot declares that no pool fills, each that parameter's value for this run only, laid over the row. A pin
+     * naming neither stays with the dealer, which refuses it in its own words.
+     *
+     * @param pooled the pins a pool fills, written as {@code pool=value}
+     * @param set    the rest, as a layer
+     */
+    public record Pinned(List<String> pooled, VariantSource.Layer set) {}
+
+    /** {@code pins} ({@code pool=value}, as {@code run_bot} takes them) split by {@link Pinned}. */
+    public static Pinned split(List<String> pins, PoolSources.Read read, BotMarks.Declared declared) {
+        Set<String> pools = new LinkedHashSet<>();
+        read.pools().forEach(pool -> pools.add(pool.parameter()));
+        // A parameter a pool fills is that pool's to deal, however the pin spells it.
+        Map<ParamKey, String> filled = new LinkedHashMap<>();
+        read.targets().forEach((pool, target) -> filledBy(target, declared)
+                .ifPresent(key -> filled.put(key, pool)));
+        read.spread().forEach((pool, targets) -> targets.forEach(target -> filledBy(target, declared)
+                .ifPresent(key -> filled.put(key, pool))));
+        List<String> pooled = new ArrayList<>();
+        Map<ParamKey, String> bodies = new LinkedHashMap<>();
+        SeveralAsk.pinned(1, SeveralAsk.How.START, pins).pins().getOrDefault(0, Map.of()).forEach((key, values) -> {
+            Optional<ParamDeclaration> named = pools.contains(key) ? Optional.empty() : declaredBy(key, declared);
+            if (named.isEmpty()) {
+                values.forEach(value -> pooled.add(key + "=" + value));
+                return;
+            }
+            String pool = filled.get(named.get().key());
+            if (pool != null) {
+                throw new IllegalArgumentException(key + " is filled by the pool " + pool + ": pin that pool.");
+            }
+            if (values.size() != 1) {
+                throw new IllegalArgumentException(key + " is pinned once, not " + values.size() + " times.");
+            }
+            bodies.put(named.get().key(), values.getFirst());
+        });
+        return new Pinned(pooled, new VariantSource.Layer("pinned", bodies));
+    }
+
+    /** The id of the parameter a pool fills by {@code target}; empty when it has none. */
+    private static Optional<ParamKey> filledBy(PoolSources.Target target, BotMarks.Declared declared) {
+        return GroupName.ofBinaryName(target.owner()).flatMap(group -> declared.at(group, target.method()))
+                .map(ParamDeclaration::key);
+    }
+
+    /**
+     * The parameter {@code key} names, spelled as a plugin's pool is: its marker's binary name, its id enum, its id
+     * ({@code com.botmaker.sdk.api.bot.SdkValue$Id.PLAN}).
+     */
+    static Optional<ParamDeclaration> declaredBy(String key, BotMarks.Declared declared) {
+        int dot = key.lastIndexOf('.');
+        int nested = dot < 0 ? -1 : key.lastIndexOf('$', dot);
+        if (nested < 0) return Optional.empty();
+        String marker = key.substring(0, nested).replace('$', '.');
+        String id = key.substring(dot + 1);
+        return declared.parameters().stream()
+                .filter(each -> each.key().id().equals(id) && each.marker().equals(marker)).findFirst();
     }
 
     /**

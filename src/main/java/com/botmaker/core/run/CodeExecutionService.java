@@ -280,14 +280,17 @@ public class CodeExecutionService {
                         RunVariants.Values values = values();
                         PoolSources.Read read = pools(HostServices.forProject(config), declaredPools(),
                                 config.compiledOutputPath());
-                        PooledRuns.Dealt dealt = PooledRuns.dealOne(bot(), config.projectPath(), read, pins,
-                                RunRegistry.ofThisPc(), row -> RunVariants.keys(base, values,
-                                        List.of(RunVariants.row(row, read, values.declared()))));
+                        // A pin of a parameter no pool fills is that parameter's value for this run, over the row.
+                        RunVariants.Pinned pinned = RunVariants.split(pins == null ? List.of() : pins, read,
+                                values.declared());
+                        PooledRuns.Dealt dealt = PooledRuns.dealOne(bot(), config.projectPath(), read,
+                                pinned.pooled(), RunRegistry.ofThisPc(), row -> RunVariants.keys(base, values,
+                                        List.of(RunVariants.row(row, read, values.declared()), pinned.set())));
                         held = Optional.of(dealt.held());
                         dealt.warnings().forEach(warning -> status("Warning: " + warning));
                         VariantSource.Layer layer = RunVariants.row(dealt.row(), read, values.declared());
                         start = RunVariants.start(base, values, List.of(layer),
-                                RunVariants.Facts.held(read.start(dealt.row().picks())));
+                                RunVariants.Facts.held(read.start(dealt.row().picks())), List.of(pinned.set()));
                         // Every bot it may call is built before it starts, the row the whole tree's: a value that does
                         // not compile refuses it.
                         calls = CallRunner.of(config.projectPath(), List.of(layer), RunVariants.byType(dealt.row()),
@@ -299,7 +302,7 @@ public class CodeExecutionService {
                 } catch (IOException e) {
                     status((trial == null ? "Run" : "Try") + " refused: " + e.getMessage());
                     return;
-                } catch (PooledRuns.Refused | Dealer.Failed unread) {
+                } catch (PooledRuns.Refused | Dealer.Failed | IllegalArgumentException unread) {
                     status("Run refused: " + unread.getMessage());
                     return;
                 }
