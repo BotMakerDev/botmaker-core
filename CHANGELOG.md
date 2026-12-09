@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A called bot gets its caller's plugin values** (2026-12-09): a called bot that keeps no values on this PC had no
+  marker owners, so the row's plugin parameters (the place) never reached it and it ran on its own reference device.
+  `run.variant.ClasspathMarkers` reads the `@ManagedMarker` annotations off its classes and their owner off the jar's
+  pom. The picks of a pool lent to calls (`PluginPool.lentToCalls`) are laid over every called bot last but its sets
+  (`RunVariants.lent`, `TreeVariants`).
 - **`ProjectVcs.sinceNearestTag`** (2026-12-09): the nearest tag `HEAD` contains and how many versions past it, which
   Studio's call picker shows for a dev copy.
 - **A bot may call several versions of one bot** (2026-12-09, plan `2026-12-09-called-bot-copies.md` phases 2–3): a

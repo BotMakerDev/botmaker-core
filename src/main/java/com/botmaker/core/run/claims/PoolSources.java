@@ -20,10 +20,12 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -65,9 +67,12 @@ public final class PoolSources {
      * @param warnings what several runs should be told: a pool that could not be read is dealt by nothing
      * @param spread   by a type pool's key ({@code type:<class>}), the bot's methods it fills, the row's first pick
      *                 into the first, and so on: each own parameter of the type a different element
+     * @param lent     the keys of the pools whose pick is lent to every bot the run calls
+     *                 ({@code PluginPool.lentToCalls}, 2026-12-09)
      */
     public record Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings,
-                       Map<String, List<Target>> spread, Function<Map<String, List<String>>, Start> starts) {
+                       Map<String, List<Target>> spread, Function<Map<String, List<String>>, Start> starts,
+                       Set<String> lent) {
 
         public Read {
             pools = List.copyOf(pools);
@@ -75,6 +80,13 @@ public final class PoolSources {
             warnings = List.copyOf(warnings);
             spread = Map.copyOf(spread);
             Objects.requireNonNull(starts, "starts");
+            lent = Set.copyOf(lent);
+        }
+
+        /** Pools none of which is lent to a call. */
+        public Read(List<Dealer.Source> pools, Map<String, Target> targets, List<String> warnings,
+                    Map<String, List<Target>> spread, Function<Map<String, List<String>>, Start> starts) {
+            this(pools, targets, warnings, spread, starts, Set.of());
         }
 
         /** Pools that each fill one method, no plugin saying what a run starts as. */
@@ -164,9 +176,11 @@ public final class PoolSources {
         Map<String, List<Target>> spread = new LinkedHashMap<>();
         // By pool key, each element back to the plugin's own value: what a narrowing is handed.
         Map<String, Map<String, Object>> typed = new HashMap<>();
+        Set<String> lent = new LinkedHashSet<>();
         for (Declared plugin : plugins) {
             for (PluginPool<?> pool : plugin.pools()) {
                 if (pool.parameter().isEmpty()) {
+                    // Never lent: a called bot's own parameters of the type are dealt by byType, each its own.
                     // A pool for a type (spec 2026-11-30-linked-parameters): one element for each own parameter of it,
                     // all held under the type, so no two of them, and no two runs, are dealt one element.
                     String key = TYPE + pool.type().getName();
@@ -189,6 +203,7 @@ public final class PoolSources {
                 pools.add(plugin(plugin.coordinate(), parameter.id(), method.get().method(), parameter.form(), pool,
                         grammar, services, typed));
                 targets.put(parameter.id(), method.get());
+                if (pool.isLentToCalls()) lent.add(parameter.id());
             }
         }
         Read own = ofBot(bot, readings);
@@ -207,7 +222,7 @@ public final class PoolSources {
         }
         pools.addAll(own.pools());
         targets.putAll(own.targets());
-        return new Read(pools, targets, own.warnings(), spread, picks -> start(plugins, picks, typed, services));
+        return new Read(pools, targets, own.warnings(), spread, picks -> start(plugins, picks, typed, services), lent);
     }
 
     /**

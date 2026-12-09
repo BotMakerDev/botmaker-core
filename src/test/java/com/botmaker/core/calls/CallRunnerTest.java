@@ -10,6 +10,7 @@ import com.botmaker.bot.calls.Calls;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.plugin.api.TraceLine;
+import com.botmaker.plugin.api.managed.ManagedMarker;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
 import com.botmaker.core.run.agent.run.CallAsk;
@@ -20,6 +21,7 @@ import com.botmaker.core.project.params.ParamDeclaration;
 import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.core.run.values.BotValues;
 import com.botmaker.core.run.variant.RunVariants;
+import com.botmaker.core.run.variant.VariantSource;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.shared.ipc.IpcEnv;
 import com.botmaker.shared.ipc.TelemetryEvent;
@@ -29,10 +31,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +45,9 @@ import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import javax.tools.ToolProvider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -326,6 +333,125 @@ class CallRunnerTest {
         assertTrue(answer.why().contains("is not a bot this one links"), answer.why());
     }
 
+    @Test
+    void aRowsPluginParameterReachesACalledBotThatNeverKeptAValue() throws Exception {
+        Path callee = callee("""
+                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"),
+                        new com.callee.params.plugin.Game().place());
+                """);
+        Path game = callee.resolve("src/main/java/com/callee/params/plugin/Game.java");
+        Files.createDirectories(game.getParent());
+        Files.writeString(game, """
+                package com.callee.params.plugin;
+
+                import com.botmaker.bot.params.Param;
+                import com.plug.PlugValue;
+
+                @Param
+                public class Game {
+                    @PlugValue(PlugValue.Id.PLACE)
+                    public String place() {
+                        return "its-own";
+                    }
+                }
+                """);
+        pluginJar = pluginJar();
+        ParamKey place = new ParamKey(Coordinate.of(GROUP, "plug"), "PLACE");
+        TreeVariants tree = TreeVariants.of(caller("from-caller"), () -> true, BotFolders.places(root),
+                this::libraries, List.of(new VariantSource.Layer("the pool row", Map.of(place, "\"the-callers\""))),
+                Map.of());
+
+        CallAsk.Answer answer = new CallRunner(tree, registry()).call(
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), status -> { }, event -> { });
+
+        assertEquals(DONE, answer.ending(), answer.why());
+        assertEquals("the-callers", Files.readString(callee.resolve("seen.txt")),
+                "the plugin's marker is known from the called bot's class path, though no owners.properties names it");
+    }
+
+    @Test
+    void aPickLentToCallsIsLaidOverTheOtherLayers() throws Exception {
+        Path callee = callee("""
+                java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"),
+                        new com.callee.params.plugin.Game().place());
+                """);
+        Path game = callee.resolve("src/main/java/com/callee/params/plugin/Game.java");
+        Files.createDirectories(game.getParent());
+        Files.writeString(game, """
+                package com.callee.params.plugin;
+
+                import com.botmaker.bot.params.Param;
+                import com.plug.PlugValue;
+
+                @Param
+                public class Game {
+                    @PlugValue(PlugValue.Id.PLACE)
+                    public String place() {
+                        return "its-own";
+                    }
+                }
+                """);
+        pluginJar = pluginJar();
+        ParamKey place = new ParamKey(Coordinate.of(GROUP, "plug"), "PLACE");
+        TreeVariants tree = TreeVariants.of(caller("from-caller"), () -> true, BotFolders.places(root),
+                this::libraries, List.of(new VariantSource.Layer("the pool row", Map.of(place, "\"shared\""))),
+                Map.of(), new VariantSource.Layer("lent to calls", Map.of(place, "\"lent\"")));
+
+        CallAsk.Answer answer = new CallRunner(tree, registry()).call(
+                CallAsk.of(CALLEE, List.of()).json(), Optional.empty(), status -> { }, event -> { });
+
+        assertEquals(DONE, answer.ending(), answer.why());
+        assertEquals("lent", Files.readString(callee.resolve("seen.txt")), "the lent pick is laid last");
+    }
+
+    /** A plugin jar of {@code GROUP:plug}: its marker {@code com.plug.PlugValue}, its pom declaring the plugin. */
+    private Path pluginJar() throws Exception {
+        Path src = root.resolve("plug-src/com/plug/PlugValue.java");
+        Files.createDirectories(src.getParent());
+        Files.writeString(src, """
+                package com.plug;
+
+                import com.botmaker.plugin.api.managed.ManagedMarker;
+                import java.lang.annotation.ElementType;
+                import java.lang.annotation.Retention;
+                import java.lang.annotation.RetentionPolicy;
+                import java.lang.annotation.Target;
+
+                @ManagedMarker
+                @Retention(RetentionPolicy.RUNTIME)
+                @Target(ElementType.METHOD)
+                public @interface PlugValue {
+                    Id value();
+
+                    enum Id { PLACE }
+                }
+                """);
+        Path classes = root.resolve("plug-classes");
+        Files.createDirectories(classes);
+        int status = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", classes.toString(),
+                "-cp", codeSource(ManagedMarker.class), src.toString());
+        assertEquals(0, status, "the plugin's marker compiles");
+        Path jar = root.resolve("plug.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar));
+             var files = Files.walk(classes)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                out.putNextEntry(new JarEntry(classes.relativize(file).toString().replace('\\', '/')));
+                out.write(Files.readAllBytes(file));
+                out.closeEntry();
+            }
+            out.putNextEntry(new JarEntry("META-INF/maven/" + GROUP + "/plug/pom.xml"));
+            out.write(("<project><groupId>" + GROUP + "</groupId><artifactId>plug</artifactId><properties>"
+                    + "<botmaker.plugin>com.plug.Plug</botmaker.plugin></properties></project>")
+                    .getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
+    private static String codeSource(Class<?> type) throws URISyntaxException {
+        return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+    }
+
     /** The called bot: a group {@code Login} of {@code name()} and {@code key()}, and a main of {@code body}. */
     private Path callee(String body) throws IOException {
         Path dir = BotFolders.folder(root, GROUP, "callee", "callee");
@@ -408,12 +534,16 @@ class CallRunnerTest {
 
     private List<String> libraries(Path dir) {
         try {
-            return List.of(Path.of(Calls.class.getProtectionDomain().getCodeSource().getLocation().toURI())
-                    .toString());
+            List<String> jars = new ArrayList<>(List.of(codeSource(Calls.class)));
+            if (pluginJar != null) jars.addAll(List.of(pluginJar.toString(), codeSource(ManagedMarker.class)));
+            return jars;
         } catch (URISyntaxException e) {
             throw new IllegalStateException(e);
         }
     }
+
+    /** A plugin jar the bots are built with too; none for most tests. */
+    private Path pluginJar;
 
     /** Until a run {@code parent} called is held by its own process. */
     private static void awaitChild(RunRegistry registry, String parent) throws InterruptedException {

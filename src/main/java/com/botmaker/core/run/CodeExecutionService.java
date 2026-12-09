@@ -290,8 +290,8 @@ public class CodeExecutionService {
                                 RunVariants.Facts.held(read.start(dealt.row().picks())));
                         // Every bot it may call is built before it starts, the row the whole tree's: a value that does
                         // not compile refuses it.
-                        calls = CallRunner.of(config.projectPath(), List.of(layer), RunVariants.byType(dealt.row()))
-                                .prepare();
+                        calls = CallRunner.of(config.projectPath(), List.of(layer), RunVariants.byType(dealt.row()),
+                                RunVariants.lent(dealt.row(), read, values.declared())).prepare();
                     } else {
                         start = start(snapshot);
                         calls = CallHost.NONE;
@@ -964,8 +964,8 @@ public class CodeExecutionService {
                     Variants.Variant variant = start.variant();
                     // The row is the whole tree's: each bot it calls gets the plugin parameters it shares, and a
                     // type's pick into its own parameters of that type.
-                    CallRunner calls = CallRunner.of(config.projectPath(), List.of(dealt), RunVariants.byType(row))
-                            .prepare();
+                    CallRunner calls = CallRunner.of(config.projectPath(), List.of(dealt), RunVariants.byType(row),
+                            RunVariants.lent(row, read, values.declared())).prepare();
                     String classpath = String.join(java.io.File.pathSeparator, variant.classpath());
                     BotJvm.Agent agent = BotJvm.pooledAgent(config, state.getSettings(), runId, registry.folder());
                     List<String> command = new ArrayList<>(List.of(config.javaExecutable()));

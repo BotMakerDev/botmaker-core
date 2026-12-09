@@ -100,7 +100,7 @@ public final class SideRunner implements SideRuns {
         jars.addAll(LinkedLibraries.classpath(dir, resolved.jars()));
         Variants.Base base = Variants.base(dir, any -> jars);
         ProjectConfig config = base.config();
-        Variants.Variant build = RunVariants.forRun(base, RunVariants.Values.ofClosed(config));
+        Variants.Variant build = RunVariants.forRun(base, RunVariants.Values.ofClosed(base));
         List<String> command = new ArrayList<>(List.of(config.javaExecutable()));
         command.addAll(BotJvm.options(properties));
         // Live in the registry while it runs, holding nothing: the host that started it for an instance holds that

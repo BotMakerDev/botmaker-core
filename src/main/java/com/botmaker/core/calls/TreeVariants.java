@@ -43,6 +43,7 @@ public final class TreeVariants {
     private final Variants.Libraries libraries;
     private final List<VariantSource.Layer> shared;
     private final Map<String, List<String>> byType;
+    private final VariantSource.Layer lent;
     private final Map<CalledBot, Ready> ready = new ConcurrentHashMap<>();
     private volatile CallTree resolved;
 
@@ -61,23 +62,37 @@ public final class TreeVariants {
      * The tree of the bot in {@code top}, resolved at its first use, built by {@code libraries}, each bot's variant over
      * {@code shared} too (a pool row the top run was dealt, for the whole tree), then over {@code byType}: by a type's
      * binary name, what a pool for that type dealt the top run, written into each called bot's own parameters of
-     * exactly that type, in their order (spec {@code 2026-11-30-linked-parameters-design.md}, 2026-12-06).
+     * exactly that type, in their order (spec {@code 2026-11-30-linked-parameters-design.md}, 2026-12-06), then over
+     * {@code lent}: the picks of the top run's pools lent to calls ({@code PluginPool.lentToCalls}, 2026-12-09), laid
+     * last but a call's sets, so a value the top keeps for a called bot never moves it off its caller's place.
      */
     public TreeVariants(Path top, Supplier<CallTree> tree, Variants.Libraries libraries,
-                        List<VariantSource.Layer> shared, Map<String, List<String>> byType) {
+                        List<VariantSource.Layer> shared, Map<String, List<String>> byType,
+                        VariantSource.Layer lent) {
         this.top = top.toAbsolutePath().normalize();
         this.tree = tree;
         this.libraries = libraries;
         this.shared = List.copyOf(shared);
         this.byType = Map.copyOf(byType);
+        this.lent = lent;
     }
 
     /** The tree of the bot in {@code top} as this PC finds its links (dev mode read once, at the first use). */
     public static TreeVariants of(Path top, Supplier<Boolean> devMode, CalledBots.Places places,
                                   Variants.Libraries libraries, List<VariantSource.Layer> shared,
                                   Map<String, List<String>> byType) {
-        return new TreeVariants(top, () -> CallTree.of(top, devMode.get(), places), libraries, shared, byType);
+        return of(top, devMode, places, libraries, shared, byType, NOTHING_LENT);
     }
+
+    /** {@link #of(Path, Supplier, CalledBots.Places, Variants.Libraries, List, Map)}, {@code lent} to every call. */
+    public static TreeVariants of(Path top, Supplier<Boolean> devMode, CalledBots.Places places,
+                                  Variants.Libraries libraries, List<VariantSource.Layer> shared,
+                                  Map<String, List<String>> byType, VariantSource.Layer lent) {
+        return new TreeVariants(top, () -> CallTree.of(top, devMode.get(), places), libraries, shared, byType, lent);
+    }
+
+    /** No pick lent to a call. */
+    public static final VariantSource.Layer NOTHING_LENT = new VariantSource.Layer("lent to calls", Map.of());
 
     /** The tree, resolved once. */
     public CallTree tree() {
@@ -141,7 +156,7 @@ public final class TreeVariants {
         }
         RunVariants.Values values;
         try {
-            values = valuesOf(base.config(), bot);
+            values = valuesOf(base, bot);
         } catch (IllegalArgumentException e) {
             throw new IOException(bot.artifactId() + " could not be built: " + e.getMessage(), e);
         }
@@ -156,7 +171,7 @@ public final class TreeVariants {
     }
 
     /** {@code bot}'s values as the top keeps them; its own when the top's pom names no coordinate. */
-    private RunVariants.Values valuesOf(ProjectConfig called, CalledBot bot) {
+    private RunVariants.Values valuesOf(Variants.Base called, CalledBot bot) {
         Optional<BotValues> stored = RunVariants.values(ProjectConfig.forDirectory(top));
         return stored.map(values -> RunVariants.Values.ofCalled(called, values.calls(bot.coordinate())))
                 .orElseGet(() -> RunVariants.Values.ofClosed(called));
@@ -171,6 +186,8 @@ public final class TreeVariants {
         for (VariantSource.Layer layer : shared) out.add(values.only(layer));
         Map<ParamKey, String> typed = typed(bot, base, values);
         if (!typed.isEmpty()) out.add(new VariantSource.Layer("the pools for a type", typed));
+        VariantSource.Layer itsLent = values.only(lent);
+        if (!itsLent.bodies().isEmpty()) out.add(itsLent);
         return out;
     }
 

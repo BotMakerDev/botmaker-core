@@ -99,7 +99,7 @@ public final class HostCalls implements BotCalls {
             throw new IOException(bot.artifactId() + " could not be built: " + e.getMessage(), e);
         }
         // A plugin's call runs the bot as it runs alone: its own values, the plugin's over them; its calls are its tree.
-        RunVariants.Values own = RunVariants.Values.ofClosed(base.config());
+        RunVariants.Values own = RunVariants.Values.ofClosed(base);
         RunVariants.Start build = RunVariants.called(base, own, List.of(),
                 own.sets(bot.artifactId(), sets(bot, own, given)));
         CallRunner itsCalls = new CallRunner(dir, () -> true, places, libraries, registry).prepare();

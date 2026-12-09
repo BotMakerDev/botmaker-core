@@ -90,8 +90,22 @@ public final class RunVariants {
          * every marker a value of it was ever written under.
          */
         public static Values ofClosed(ProjectConfig config) {
+            return ofClosed(config, Map.of());
+        }
+
+        /**
+         * {@link #ofClosed(ProjectConfig)} of a compiled bot: its plugins' marks are known by its class path too
+         * ({@link ClasspathMarkers}), so a bot that never kept a value on this PC has its plugins' parameters.
+         */
+        public static Values ofClosed(Variants.Base base) {
+            return ofClosed(base.config(), ClasspathMarkers.of(base));
+        }
+
+        private static Values ofClosed(ProjectConfig config, Map<String, Coordinate> onClasspath) {
             Optional<BotValues> values = values(config);
-            BotMarks.Declared declared = BotMarks.declared(config, values.map(BotValues::owners).orElse(Map.of()));
+            Map<String, Coordinate> owners = new LinkedHashMap<>(values.map(BotValues::owners).orElse(Map.of()));
+            owners.putAll(onClasspath);
+            BotMarks.Declared declared = BotMarks.declared(config, owners);
             return values.isEmpty() ? new Values(declared, new VariantSource.Layer(THIS_PC, Map.of()), values)
                     : of(config, declared);
         }
@@ -102,8 +116,22 @@ public final class RunVariants {
          * markers its own values and these keep.
          */
         public static Values ofCalled(ProjectConfig config, BotValues stored) {
+            return ofCalled(config, stored, Map.of());
+        }
+
+        /**
+         * {@link #ofCalled(ProjectConfig, BotValues)} of a compiled bot: its plugins' marks are known by its class path
+         * too ({@link ClasspathMarkers}), so its caller's pool row reaches its plugins' parameters (its place) though
+         * neither bot ever kept a value of it.
+         */
+        public static Values ofCalled(Variants.Base base, BotValues stored) {
+            return ofCalled(base.config(), stored, ClasspathMarkers.of(base));
+        }
+
+        private static Values ofCalled(ProjectConfig config, BotValues stored, Map<String, Coordinate> onClasspath) {
             Map<String, Coordinate> owners = new LinkedHashMap<>(values(config).map(BotValues::owners).orElse(Map.of()));
             owners.putAll(stored.owners());
+            owners.putAll(onClasspath);
             BotMarks.Declared declared = BotMarks.declared(config, owners);
             stored.refit(declared);
             return new Values(declared, new VariantSource.Layer(THIS_PC, stored.bodies()), Optional.empty());
@@ -367,6 +395,20 @@ public final class RunVariants {
             if (key.startsWith(PoolSources.TYPE)) out.put(key.substring(PoolSources.TYPE.length()), elements);
         });
         return out;
+    }
+
+    /**
+     * What {@code row} deals from the pools lent to calls ({@code PluginPool.lentToCalls}, {@link PoolSources.Read#lent}),
+     * as {@link #row} writes it: the layer every bot the run calls is compiled with last but its call's sets.
+     *
+     * @throws IOException naming the parameter when the bot declares no such parameter with an id
+     */
+    public static VariantSource.Layer lent(Dealer.Row row, PoolSources.Read read, BotMarks.Declared declared)
+            throws IOException {
+        Map<String, List<String>> picks = new LinkedHashMap<>(row.picks());
+        picks.keySet().retainAll(read.lent());
+        VariantSource.Layer written = row(new Dealer.Row(row.index(), picks, List.of()), read, declared);
+        return new VariantSource.Layer("lent to calls", written.bodies());
     }
 
     /**

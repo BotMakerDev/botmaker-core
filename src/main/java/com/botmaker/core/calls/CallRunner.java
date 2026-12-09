@@ -9,6 +9,7 @@ import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.StudioProjectSettings;
+import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.run.CallHost;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.SideRunner;
@@ -81,11 +82,13 @@ public final class CallRunner implements CallHost {
     /**
      * The calls of a run of the open bot in {@code caller}, as this PC finds and runs them, each called bot's variant
      * over {@code shared} too (the run's pool row), and its own parameters of a type a pool dealt over {@code byType}
-     * ({@link RunVariants#byType}). {@link #prepare} it before the run starts.
+     * ({@link RunVariants#byType}), then the picks lent to calls over them ({@link RunVariants#lent}). {@link #prepare}
+     * it before the run starts.
      */
-    public static CallRunner of(Path caller, List<VariantSource.Layer> shared, Map<String, List<String>> byType) {
+    public static CallRunner of(Path caller, List<VariantSource.Layer> shared, Map<String, List<String>> byType,
+                                VariantSource.Layer lent) {
         return new CallRunner(TreeVariants.of(caller, () -> StudioProjectSettings.devModeIn(caller),
-                CalledBots.Places.ofThisPc(), Variants.Libraries.MAVEN, shared, byType), RunRegistry.ofThisPc());
+                CalledBots.Places.ofThisPc(), Variants.Libraries.MAVEN, shared, byType, lent), RunRegistry.ofThisPc());
     }
 
     /**
@@ -183,9 +186,11 @@ public final class CallRunner implements CallHost {
         ProjectConfig config = build.base().config();
         RunVariants.Kept kept = RunVariants.Kept.factsOnly(config, start.facts());
         String label = "Changed during called run " + held.runId();
+        // Its plugins' parameters as its variant knew them: by the markers on its class path too.
+        BotMarks.Declared declared = RunVariants.Values.ofClosed(build.base()).declared();
         TelemetryServer server = RunTelemetry.start(event -> forwarded(event, parent).ifPresent(events),
                 trace, channel, Optional.of(held), itsCalls, RunTelemetry.Keeper.of(
-                        change -> kept.keep(RunVariants.Values.ofClosed(config).declared(), Map.of(), change.key(),
+                        change -> kept.keep(declared, Map.of(), change.key(),
                                 change.java(), Instant.ofEpochMilli(change.atMillis()), label),
                         () -> kept.ended("Facts of called run " + held.runId()), kept.shared(),
                         kept::sharedOf));

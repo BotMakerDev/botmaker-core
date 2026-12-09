@@ -103,6 +103,16 @@ class PoolSourcesTest {
         assertTrue(failed.getMessage().contains("Google::main"), failed.getMessage());
     }
 
+    @Test
+    void aTypePoolIsNeverLentToCalls() throws IOException {
+        PoolSources.Declared lent = new PoolSources.Declared(SDK, List.of(PluginPool.fills(String.class)
+                .from(services -> List.of("a", "b", "c")).lentToCalls()));
+        PoolSources.Read read = PoolSources.of(List.of(lent), id -> Optional.empty(), compiled(),
+                ValueGrammar.empty(), null, "farm", List.of());
+        assertEquals(List.of(STRINGS), read.pools().stream().map(Dealer.Source::parameter).toList(), "still dealt");
+        assertEquals(Set.of(), read.lent(), "a called bot's own parameters of the type are dealt by byType");
+    }
+
     private static PoolSources.Declared strings(String... candidates) {
         return new PoolSources.Declared(SDK, List.of(PluginPool.fills(String.class)
                 .from(services -> List.of(candidates))));

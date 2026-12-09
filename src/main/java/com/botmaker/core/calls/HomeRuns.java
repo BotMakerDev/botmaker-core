@@ -81,7 +81,7 @@ public final class HomeRuns {
         }
         JavaLevel level = JavacRelease.level(dir);
         PoolSources.Read read = pools(build, level);
-        RunVariants.Values values = RunVariants.Values.ofClosed(build.config());
+        RunVariants.Values values = RunVariants.Values.ofClosed(build);
         if (ask.how() != SeveralAsk.How.COUNT) {
             for (String said : HostFolders.readyForRun()) System.err.println("[BotMaker] " + said);
         }
