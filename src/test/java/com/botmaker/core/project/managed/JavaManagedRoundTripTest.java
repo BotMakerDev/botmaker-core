@@ -7,12 +7,14 @@ import com.botmaker.core.project.managed.JavaManagedSource;
 import com.botmaker.core.project.managed.TestValue;
 import com.botmaker.core.project.managed.ManagedMethod;
 import com.botmaker.plugin.api.source.ManagedValue;
+import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.core.project.params.BotRecords;
 import com.botmaker.core.project.params.TestValues;
 import com.botmaker.java.parse.BotParser;
+import org.eclipse.jdt.core.dom.QualifiedName;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
@@ -21,6 +23,7 @@ import java.util.Arrays;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -108,6 +111,27 @@ class JavaManagedRoundTripTest {
     @Test
     void aCommaInsideAStringSurvives() {
         assertEquals("Collect, then battle", roundTrip("String", TEXT, "Collect, then battle"));
+    }
+
+    /**
+     * A value naming one of the bot's own constants ({@code States.Blocks.LOADOUT_1} in a shade, 2026-12-09) is
+     * editable once read through the bot's names; without them it reads as nothing and stays as written by hand,
+     * so a plugin could not write that value at all.
+     */
+    @Test
+    void aValueNamingTheBotsOwnConstantIsEditableThroughItsNames() {
+        String source = fileReturning("int", "Limits.TRIES");
+        BotNames names = new BotNames() {
+            @Override
+            public Optional<Object> named(QualifiedName written) {
+                return written.getFullyQualifiedName().equals("Limits.TRIES") ? Optional.of(3) : Optional.empty();
+            }
+        };
+
+        assertFalse(only(source).editable());
+        List<ManagedMethod> read = JavaManagedSource.read(null, source, CATALOG, BotRecords.none(), BOUND, names);
+        assertEquals(1, read.size());
+        assertTrue(read.getFirst().editable(), read.getFirst().note());
     }
 
     @Test

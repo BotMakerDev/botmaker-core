@@ -5,6 +5,7 @@ package com.botmaker.core.project.managed;
 
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.plugin.api.source.ManagedValue;
+import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
@@ -70,11 +71,26 @@ public final class JavaManagedSource {
         return read(file, source, parser.parse(file, source), grammar, records);
     }
 
+    /** The same, parsed by {@code parser} and read through the bot's own {@code names}. */
+    public static List<ManagedMethod> read(Path file, String source, ValueGrammar grammar,
+                                           BotRecords records, BotParser parser, BotNames names) {
+        return read(file, source, parser.parse(file, source), grammar, records, names);
+    }
+
     /** The same over {@code unit}, already parsed from {@code source} — one of a {@code BotIndex}'s. */
     public static List<ManagedMethod> read(Path file, String source, CompilationUnit unit, ValueGrammar grammar,
                                            BotRecords records) {
+        return read(file, source, unit, grammar, records, BotNames.NONE);
+    }
+
+    /**
+     * The same, a value that names the bot's own constants ({@code States.Blocks.MAXED}, {@code Screens.HOME})
+     * read through {@code names}: without them such a value reads as nothing and is kept as written by hand.
+     */
+    public static List<ManagedMethod> read(Path file, String source, CompilationUnit unit, ValueGrammar grammar,
+                                           BotRecords records, BotNames names) {
         // A value of this PC is never the bot's, even when a bot file carries its mark: HostValues reads it.
-        return read(file, source, unit, grammar, records,
+        return read(file, source, unit, grammar, records, names,
                 PluginHost.managedValues().stream().filter(value -> !value.onHost()).toList());
     }
 
@@ -84,6 +100,11 @@ public final class JavaManagedSource {
      */
     public static List<ManagedMethod> read(Path file, String source, CompilationUnit unit, ValueGrammar grammar,
                                            BotRecords records, Collection<ManagedValue<?>> known) {
+        return read(file, source, unit, grammar, records, BotNames.NONE, known);
+    }
+
+    private static List<ManagedMethod> read(Path file, String source, CompilationUnit unit, ValueGrammar grammar,
+                                            BotRecords records, BotNames names, Collection<ManagedValue<?>> known) {
         List<ManagedMethod> out = new ArrayList<>();
         unit.accept(new ASTVisitor() {
             @Override
@@ -94,7 +115,7 @@ public final class JavaManagedSource {
                 if (id.isEmpty()) return false;
                 String className = JavaParameterSource.enclosingTypeName(method);
                 if (className == null) return false;
-                out.add(read(file, source, grammar, records, className, id, method));
+                out.add(read(file, source, grammar, records, names, className, id, method));
                 return false;
             }
         });
@@ -102,7 +123,7 @@ public final class JavaManagedSource {
     }
 
     private static ManagedMethod read(Path file, String source, ValueGrammar grammar, BotRecords records,
-                                      String className, String id, MethodDeclaration method) {
+                                      BotNames names, String className, String id, MethodDeclaration method) {
         Type form = ValueTypeResolver.of(grammar, method.getReturnType2(), method.getExtraDimensions(),
                 records.declaredNames());
         Expression returned = returnedExpression(method);
@@ -111,7 +132,7 @@ public final class JavaManagedSource {
         // read one — so the second reader is asked for exactly that case and for no other.
         boolean readable = !expression.isEmpty() && (form instanceof ValueTypes.BotClass declared
                 ? records.partsOf(declared, expression).isPresent()
-                : grammar.valueOf(form, new SourceNode(returned, source)).isPresent());
+                : grammar.read(form, new SourceNode(returned, source), names).isPresent());
         String note = whyNotEditable(grammar, method, form, records, readable, expression);
         return new ManagedMethod(file, className, method.getName().getIdentifier(), id, form, expression,
                 note.isEmpty(), note);

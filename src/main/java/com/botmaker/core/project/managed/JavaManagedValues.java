@@ -56,9 +56,11 @@ public final class JavaManagedValues {
     public static List<ManagedMethod> over(BotIndex index, ValueGrammar grammar) {
         return index.read(units -> {
             BotRecords records = BotRecords.over(grammar, units.values());
+            // The bot's own constants, so shades() naming States.Blocks.X or Screens.HOME reads as a value.
+            ManagedConstants.Lookup names = new ManagedConstants.Lookup(ManagedConstants.over(index), grammar);
             List<ManagedMethod> out = new ArrayList<>();
             units.forEach((file, unit) -> out.addAll(
-                    JavaManagedSource.read(file, index.sources().get(file), unit, grammar, records)));
+                    JavaManagedSource.read(file, index.sources().get(file), unit, grammar, records, names)));
             return List.copyOf(out);
         });
     }

@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A plugin's value may name the bot's own constants** (2026-12-09): a managed method is read through the bot's
+  names (`ManagedConstants.Lookup`), as a parameter is, so the SDK's `shades()` holding `States.Blocks.LOADOUT_1` or
+  `Screens.HOME` is editable. It was read as written by hand, and every write to it was refused ("no shades value
+  BotMaker can write").
 - **A bind removes a value its plugin no longer declares** (2026-12-07): a mark whose id is gone (the SDK's
   `DO_SETUP`) is removed, or kept unmarked while the bot names it, on every bind
   (`ManagedRepairs.leftoverFields`), as an upgrade does. A dev-mode reload of the same `-SNAPSHOT` runs no upgrade,
