@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A plugin value's chain is edited in place** (2026-12-11, plan `2026-12-11-recorded-chains.md` phase 4):
+  `HostValueContext.write` passes the value as it stands (`current()`) to `ConstantValues.write`, which hands it to
+  `ValueGrammar.rewrite`, so a tool's edit of a chain read from the bot keeps its comments and line breaks. A woven
+  value with no calls is refused with "Do has no calls: build it by Do.press(…) and its links." The pom weaves the
+  test fixture of `core.plugin.chainfixture`.
 - **A refused start says why in the MCP's trace** (2026-12-09): what the core says while a start goes (its compile, a
   refusal such as a value that does not compile) is a `[BotMaker]` line of the run log, so `run_bot` and `read_trace`
   show it instead of an empty "It did not start".

@@ -53,6 +53,14 @@
         </repository>
     </repositories>
 
+    <!-- The test weave's studio-api: Maven fetches a build plugin's dependencies from plugin repositories only. -->
+    <pluginRepositories>
+        <pluginRepository>
+            <id>jitpack.io</id>
+            <url>https://jitpack.io</url>
+        </pluginRepository>
+    </pluginRepositories>
+
     <dependencies>
         <!-- The contract at compile scope: the core is a host, like Studio, and loads the bot's plugins against
              this one copy. botmaker-java and botmaker-plugin-host have it `provided`. -->
@@ -222,6 +230,41 @@
                 <configuration>
                     <parameters>true</parameters>
                 </configuration>
+            </plugin>
+            <!--
+              Weaves HostValueContextChainTest's fixture (package core.plugin.chainfixture) the way
+              botmaker-plugin-parent weaves a plugin's classes, so its values hold their calls. Only that package.
+            -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.6.4</version>
+                <executions>
+                    <execution>
+                        <id>weave-chain-fixtures</id>
+                        <phase>process-test-classes</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <mainClass>com.botmaker.plugin.api.value.weave.Weaver</mainClass>
+                            <arguments>
+                                <argument>${project.build.testOutputDirectory}</argument>
+                                <argument>--package</argument>
+                                <argument>com.botmaker.core.plugin.chainfixture</argument>
+                            </arguments>
+                            <includeProjectDependencies>false</includeProjectDependencies>
+                            <includePluginDependencies>true</includePluginDependencies>
+                        </configuration>
+                    </execution>
+                </executions>
+                <dependencies>
+                    <dependency>
+                        <groupId>com.github.BotMakerDev</groupId>
+                        <artifactId>botmaker-studio-api</artifactId>
+                        <version>${botmaker.studioapi.version}</version>
+                    </dependency>
+                </dependencies>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

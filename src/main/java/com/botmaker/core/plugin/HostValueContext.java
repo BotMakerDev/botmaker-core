@@ -215,7 +215,9 @@ public final class HostValueContext implements ValueContext {
     /** {@link #set}, answering the sentence when nothing was written (2026-10-05). */
     @Override
     public Optional<String> write(Object value) {
-        Optional<JavaValue> tree = ConstantValues.write(grammar, constants, form, value);
+        // Over the value as it stands, so a chain read from the bot is edited in place, its comments kept.
+        SourceNode old = current().map(JavaValue::written).orElse(null);
+        Optional<JavaValue> tree = ConstantValues.write(grammar, constants, form, value, old);
         if (tree.isEmpty()) return Optional.of(ConstantValues.refusal(grammar, form, value));
         held = value;
         written = tree.get();
