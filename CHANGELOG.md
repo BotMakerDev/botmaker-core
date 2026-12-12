@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **The bot's own enums and their parameters, by tool** (2026-12-12, plan `2026-12-11-press-first-of.md` phase 3):
+  `add_enum` writes an enum of the bot's own in `params/bot/` (`BotEnums`); `params add` takes the bot's own types
+  (`List<TwoStepWay>`) and an optional starting value, read with the bot's constants. A plugin's new record is
+  checked against its read-back by `Alike`, so a plugin's stand-in of the bot's enum no longer refuses the write.
 - **A bot's own enum reads in a plugin's value** (2026-12-12, plan `2026-12-11-press-first-of.md` phase 2): every
   top-level enum of the bot no plugin marks is a set of `ManagedConstants.Constant`s, each holding botmaker-java's
   `EnumStandIns` copy, so `Do.pressFirst(Running::twoStepWays, TwoStepWay.TAP_YES, …)` reads and is spelled

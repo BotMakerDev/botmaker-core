@@ -15,6 +15,7 @@ import com.botmaker.plugin.api.source.RunParameter;
 import com.botmaker.plugin.api.value.Ref;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.java.grammar.JavaValue;
+import com.botmaker.java.grammar.chains.Alike;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.project.managed.BotMethods;
@@ -649,8 +650,9 @@ public final class HostPluginValues implements PluginValues {
         }
         // A link the writer could not write is left out of the call; a new record must read back whole, or it is
         // not added half-written (2026-10-15, a screen's way in lost).
+        // Alike, not equal (2026-12-12): a plugin's stand-in of the bot's enum reads back as the host's own.
         if (value instanceof Record && !PluginHost.grammar().read(type, initializer.get().written(), names)
-                .map(value::equals).orElse(false)) {
+                .map(back -> Alike.same(value, back)).orElse(false)) {
             return Optional.of(member + " cannot be written whole: a part of it is of a type nothing writes, or "
                     + "names a constant the bot does not have. Nothing was added.");
         }

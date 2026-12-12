@@ -55,6 +55,16 @@ public interface LiveBot {
     }
 
     /**
+     * Creates the bot's own enum {@code name} of {@code constants} in {@code params/bot/}, the choices a parameter of
+     * the bot's own takes; answers its file below the source root.
+     *
+     * @throws IllegalArgumentException saying why nothing was written
+     */
+    default String addEnum(String name, List<String> constants) {
+        throw new IllegalArgumentException("No project is open.");
+    }
+
+    /**
      * The one of {@code files} that {@code given} names: its path below {@code root} ({@code com/bot/Collect.java}),
      * its file name ({@code Collect.java}) or its class's simple name ({@code Collect}).
      *

@@ -471,6 +471,8 @@ public final class JavaParameters {
         Path own = ownGroupFile(config, className);
         Optional<Path> group = mine.stream().filter(JavaParameter::group).map(JavaParameter::file).findFirst()
                 .or(() -> Files.isRegularFile(own) ? Optional.of(own) : Optional.empty());
+        // An enum of the bot's own takes no parameter (add_enum, 2026-12-12).
+        if (group.filter(BotEnums::isEnum).isPresent()) return Optional.empty();
         boolean asGroup = group.isPresent() || mine.isEmpty();
         Optional<JavaValue> blank = asGroup ? grammar.freshSpelling(form) : Optional.empty();
         if (asGroup && blank.isEmpty()) return Optional.empty();
@@ -734,6 +736,8 @@ public final class JavaParameters {
         try (var files = Files.list(dir)) {
             return files.map(file -> file.getFileName().toString())
                     .filter(file -> file.endsWith(".java"))
+                    // An enum there is a choice a parameter takes (add_enum, 2026-12-12), not a group.
+                    .filter(file -> !BotEnums.isEnum(dir.resolve(file)))
                     .map(file -> file.substring(0, file.length() - ".java".length()))
                     .filter(JavaParameters::isClassName)
                     .sorted()

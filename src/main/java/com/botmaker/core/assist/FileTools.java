@@ -49,6 +49,10 @@ final class FileTools {
             implements FileCall {
     }
 
+    record NewEnum(@Describe("the enum's name: TwoStepWay") String name,
+                   @Describe("its constants, in order, UPPER_SNAKE: TAP_YES") List<String> constants) {
+    }
+
     record NewMethod(@Describe(value = FILE, optional = true) String file,
                      @Describe(value = "the class; empty for the file's first", optional = true) @Key("class")
                      String className,
@@ -147,6 +151,13 @@ final class FileTools {
                                 + "renames a method used elsewhere.",
                         Signature.class, (tools, call) -> tools.editSignature(call.method(), given(call.name()),
                                 call.returns(), call.params())),
+                McpTools.said("add_enum",
+                        "Add an enum of the bot's own to params/bot/: the choices a parameter of the bot's own takes, "
+                                + "which params add then declares (List<TwoStepWay>).",
+                        NewEnum.class, call -> {
+                            if (bot.files().isEmpty()) return McpTools.NO_PROJECT;
+                            return "Added " + bot.addEnum(call.name(), call.constants()) + ".";
+                        }),
                 McpTools.said("mark_params",
                         "Give each parameter of the bot that has no id one of the bot's own, as a bot made before "
                                 + "ids needs to run or be called; reads and says no value.", () -> {

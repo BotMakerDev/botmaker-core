@@ -144,10 +144,13 @@ final class ProjectTools {
                           @Describe("a value of its type, as a slot takes it") String value) implements Params {
         }
 
-        @Describe("declare a parameter of the bot's own in params/bot/, its value blank")
+        @Describe("declare a parameter of the bot's own in params/bot/, its starting value given or blank")
         record Add(@Describe("group class: Google") String group,
                    @Describe("name: account") String name,
-                   @Describe("type, as add_method names one") String type)
+                   @Describe("type, as add_method names one, or the bot's own: List<TwoStepWay> (add_enum)")
+                   String type,
+                   @Describe(value = "its starting value, as a slot takes it: List.of(TwoStepWay.TAP_YES); "
+                           + "blank: the type's blank", optional = true) String value)
                 implements Params {
         }
     }
@@ -211,8 +214,8 @@ final class ProjectTools {
                         Params.class, action -> switch (action) {
                             case Params.List list -> driver.listParams();
                             case Params.SetDefault set -> driver.setParamDefault(set.param(), set.value());
-                            case Params.Add add -> driver.addParam(add.group(), add.name(),
-                                    SignatureNames.valueType(add.type()));
+                            case Params.Add add -> driver.addParam(add.group(), add.name(), add.type(),
+                                    add.value());
                         }),
                 said("get_settings", "List the project settings you may change, each with its value and what it "
                         + "takes.", driver::settings),

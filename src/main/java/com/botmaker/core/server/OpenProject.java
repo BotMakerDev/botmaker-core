@@ -55,6 +55,7 @@ import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.project.vcs.ProjectVcs;
 import com.botmaker.core.run.CodeExecutionService;
 import com.botmaker.core.run.DebuggingService;
+import com.botmaker.core.project.params.BotEnums;
 import com.botmaker.core.project.params.BotMarks;
 import com.botmaker.core.project.params.SharedGroups;
 import com.botmaker.core.run.RunCheck;
@@ -1386,6 +1387,17 @@ public final class OpenProject implements AutoCloseable {
                     tell(new CoreEvent.Status("An MCP client marked the bot's parameters."));
                 }
                 return marked;
+            });
+        }
+
+        @Override
+        public String addEnum(String name, List<String> constants) {
+            return onOwner(() -> {
+                readDiskAgain();
+                Path file = BotEnums.add(config, state, name, constants);
+                tell(new CoreEvent.SourcesChanged(List.of(named(file))));
+                tell(new CoreEvent.Status("An MCP client added the enum " + name + "."));
+                return LiveBot.relative(config.sourceRoot(), file);
             });
         }
 

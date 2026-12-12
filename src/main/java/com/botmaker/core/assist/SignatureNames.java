@@ -56,7 +56,15 @@ public final class SignatureNames {
      * @throws IllegalArgumentException naming the types there are
      */
     public static Type valueType(String name) {
-        return SignatureTypes.typeOf(type(name, false), PluginHost.grammar());
+        return valueType(name, List::of);
+    }
+
+    /**
+     * The same, also reading a type the bot declares, one of {@code botTypes} as {@link #type(String, boolean,
+     * Supplier)} reads it: a parameter of the bot's own enum ({@code List<TwoStepWay>}, 2026-12-12).
+     */
+    public static Type valueType(String name, Supplier<? extends Collection<String>> botTypes) {
+        return SignatureTypes.typeOf(type(name, false, botTypes), PluginHost.grammar());
     }
 
     /**
@@ -130,7 +138,7 @@ public final class SignatureNames {
      * Every type the bot declares — classes, records, interfaces and enums, member types too — by canonical
      * name, read off the sources {@code state} holds and the rest of the bot on disk.
      */
-    static List<String> botTypes(ProjectConfig config, ProjectState state) {
+    public static List<String> botTypes(ProjectConfig config, ProjectState state) {
         List<String> names = new ArrayList<>();
         if (config == null) return names;
         BotSources.scan(config, state, (file, source) -> BotParser.syntax(source).accept(new ASTVisitor() {

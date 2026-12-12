@@ -8,7 +8,6 @@ import com.botmaker.plugin.api.assist.AssistantTool;
 import com.botmaker.plugin.api.overlay.Area;
 import com.botmaker.core.project.ClassKind;
 
-import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -286,10 +285,11 @@ public interface StudioDriver extends BotRuns {
     }
 
     /**
-     * Declares the bot's own parameter {@code name} of type {@code form} in its group {@code group} of
-     * {@code params/bot/}, made when the bot has none, at the type's blank value.
+     * Declares the bot's own parameter {@code name} of type {@code type}, as {@code add_method} names one or one the bot
+     * declares ({@code List<TwoStepWay>}), in its group {@code group} of {@code params/bot/}, made when the bot has
+     * none, starting at {@code value} as a slot takes it, or at the type's blank value when {@code value} is blank.
      */
-    default String addParam(String group, String name, Type form) {
+    default String addParam(String group, String name, String type, String value) {
         throw new IllegalArgumentException("Studio adds no parameters here.");
     }
 
