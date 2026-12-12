@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A bot's own enum reads in a plugin's value** (2026-12-12, plan `2026-12-11-press-first-of.md` phase 2): every
+  top-level enum of the bot no plugin marks is a set of `ManagedConstants.Constant`s, each holding botmaker-java's
+  `EnumStandIns` copy, so `Do.pressFirst(Running::twoStepWays, TwoStepWay.TAP_YES, …)` reads and is spelled
+  `TwoStepWay.TAP_YES` with its import; before, the whole step read as nothing.
+
 - A migration's parts are its factory's alone (2026-12-12, plan `2026-12-11-recorded-chains.md` phase 8):
   `MigrationSteps.parts` no longer counts declared links, which the contract dropped.
 

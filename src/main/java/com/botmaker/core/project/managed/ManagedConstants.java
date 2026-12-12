@@ -13,6 +13,7 @@ import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.grammar.TypeNodes;
+import com.botmaker.java.grammar.chains.EnumStandIns;
 import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.bot.calls.CalledBot;
 import org.eclipse.jdt.core.dom.MethodInvocation;
@@ -297,6 +298,8 @@ public final class ManagedConstants {
         @Override
         public Optional<JavaValue> spell(Object value) {
             if (value == null) return Optional.empty();
+            Optional<JavaValue> botEnum = botEnum(value);
+            if (botEnum.isPresent()) return botEnum;
             AST ast = JavaLevel.LATEST.newAst();
             for (Constant constant : constants) {
                 if (constant.isGroup() && value.equals(constant.member())) {
@@ -324,6 +327,25 @@ public final class ManagedConstants {
                 if (held.get(i).filter(value::equals).isPresent() || canonical.isPresent()
                         && theirs.get(i).filter(tree -> tree.sameJava(canonical.get())).isPresent()) {
                     return Optional.of(reference(constant));
+                }
+            }
+            return Optional.empty();
+        }
+
+        /**
+         * A plugin's stand-in of a bot enum's constant, named by the enum's simple name alone since the plugin knows no
+         * package ({@code edit_plan}'s {@code TwoStepWay.TAP_YES}, 2026-12-12), as the bot's constant of that name, with
+         * its import; empty for any other value.
+         */
+        private Optional<JavaValue> botEnum(Object value) {
+            if (!(value instanceof Enum<?> constant) || !constant.getDeclaringClass().getPackageName().isEmpty()) {
+                return Optional.empty();
+            }
+            String type = constant.getDeclaringClass().getName();
+            for (Constant known : constants) {
+                if (known.member() instanceof Enum<?> && known.initializer() == null
+                        && constant.name().equals(known.field()) && type.equals(known.simpleOwner())) {
+                    return Optional.of(reference(known));
                 }
             }
             return Optional.empty();
@@ -420,7 +442,10 @@ public final class ManagedConstants {
             public boolean visit(EnumDeclaration type) {
                 if (!type.isPackageMemberTypeDeclaration()) return false;
                 Annotation mark = ManagedIds.on(type, known);
-                if (mark == null) return false;
+                if (mark == null) {
+                    botEnum(type, pkg, out);
+                    return false;
+                }
                 String id = ManagedIds.idOf(mark, known);
                 ManagedOpenSet.OneEnum<?> set = declared(known, ManagedOpenSet.OneEnum.class, id);
                 if (set == null) return false;
@@ -434,6 +459,22 @@ public final class ManagedConstants {
             }
         });
         return out;
+    }
+
+    /**
+     * A top-level enum of the bot no plugin marks ({@code TwoStepWay}): each constant stands for the host's own copy
+     * of it ({@link EnumStandIns}), so a plugin's value holding one reads and writes as the reference (2026-12-12).
+     */
+    private static void botEnum(EnumDeclaration type, String pkg, List<Constant> out) {
+        String owner = pkg + type.getName().getIdentifier();
+        List<String> constants = new ArrayList<>();
+        for (Object each : type.enumConstants()) {
+            constants.add(((EnumConstantDeclaration) each).getName().getIdentifier());
+        }
+        for (String name : constants) {
+            EnumStandIns.of(owner, constants, name)
+                    .ifPresent(member -> out.add(new Constant(owner, name, null, member)));
+        }
     }
 
     /**
