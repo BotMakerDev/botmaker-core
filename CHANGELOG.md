@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- A migration's parts are its factory's alone (2026-12-12, plan `2026-12-11-recorded-chains.md` phase 8):
+  `MigrationSteps.parts` no longer counts declared links, which the contract dropped.
+
 - **A plugin value's chain is edited in place** (2026-12-11, plan `2026-12-11-recorded-chains.md` phase 4):
   `HostValueContext.write` passes the value as it stands (`current()`) to `ConstantValues.write`, which hands it to
   `ValueGrammar.rewrite`, so a tool's edit of a chain read from the bot keeps its comments and line breaks. A woven

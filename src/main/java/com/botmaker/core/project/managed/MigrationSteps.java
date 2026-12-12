@@ -267,8 +267,8 @@ public final class MigrationSteps {
         if (factory.isEmpty() || factory.get().kind() == Factory.Kind.RECEIVER) {
             return new Shape.Refused(to.getSimpleName() + " is not written as a call BotMaker can write.");
         }
-        List<Part> parts = parts(old.get(), false);
-        List<Part> wanted = parts(made.get(), true);
+        List<Part> parts = parts(old.get());
+        List<Part> wanted = parts(made.get());
         if (parts.isEmpty() || !factory.get().fits(wanted.size())) {
             return new Shape.Refused(from.getSimpleName() + " or " + to.getSimpleName()
                     + " could not be taken apart.");
@@ -276,8 +276,8 @@ public final class MigrationSteps {
         return new Shape.Parts(parts, wanted);
     }
 
-    /** {@code component}'s parts, labelled; with {@code factoryOnly}, without the parts only a wither writes. */
-    private static List<Part> parts(ComponentType<?> component, boolean factoryOnly) {
+    /** {@code component}'s parts, labelled. */
+    private static List<Part> parts(ComponentType<?> component) {
         List<Class<?>> types;
         try {
             types = component.componentTypes();
@@ -286,9 +286,8 @@ public final class MigrationSteps {
         }
         if (types == null) return List.of();
         List<String> labels = ValueGrammar.partLabels(component);
-        int count = factoryOnly ? types.size() - ValueGrammar.withersOf(component).size() : types.size();
         List<Part> out = new ArrayList<>();
-        for (int i = 0; i < count; i++) out.add(new Part(i, labels.get(i), types.get(i)));
+        for (int i = 0; i < types.size(); i++) out.add(new Part(i, labels.get(i), types.get(i)));
         return List.copyOf(out);
     }
 
@@ -428,7 +427,7 @@ public final class MigrationSteps {
         Optional<ComponentType<?>> component = grammar.component(want);
         Optional<Factory> factory = component.flatMap(Factory::of);
         if (factory.isEmpty() || factory.get().kind() == Factory.Kind.RECEIVER || !factory.get().fits(1)) return false;
-        List<Part> parts = parts(component.get(), true);
+        List<Part> parts = parts(component.get());
         return parts.size() == 1 && same(parts.getFirst().type(), have);
     }
 
