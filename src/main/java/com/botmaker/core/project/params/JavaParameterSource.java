@@ -33,9 +33,11 @@ import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Reads {@code @Param} fields out of <b>one</b> Java source, with no project, no filesystem and no host.
@@ -185,11 +187,22 @@ public final class JavaParameterSource {
 
         Type form = ValueTypeResolver.of(grammar, method.getReturnType2(),
                 method.getExtraDimensions(), records.declaredNames());
+        // A bot enum's constants (List<TwoStepWay>) read through the bot's own names, which the grammar declines:
+        // the type is resolved with the bot's enums too, and kept so only when the body holds that enum's constants.
+        boolean constants = false;
+        if (value != null && grammar.firstUnknown(form) != null && !records.enumNames().isEmpty()) {
+            Set<String> withEnums = new HashSet<>(records.declaredNames());
+            withEnums.addAll(records.enumNames());
+            Type ofEnum = ValueTypeResolver.of(grammar, method.getReturnType2(), method.getExtraDimensions(),
+                    withEnums);
+            constants = BotEnums.holds(ofEnum, initializer, names, grammar);
+            if (constants) form = ofEnum;
+        }
         boolean readable = value != null && (form instanceof ValueTypes.BotClass declared
                 ? records.partsOf(declared, initializer).isPresent()
                 : grammar.read(form, new SourceNode(value, source), names).isPresent());
         // One the bot writes during a run is set outside a run too, as its starting point (2026-11-28, the user's call).
-        String note = whyNotEditable(grammar, form, records, readable, initializer, value != null);
+        String note = constants ? "" : whyNotEditable(grammar, form, records, readable, initializer, value != null);
 
         ParameterRow row = ParameterRow.named(name, ValueTypes.sourceName(form))
                 .value(kept(value, source))

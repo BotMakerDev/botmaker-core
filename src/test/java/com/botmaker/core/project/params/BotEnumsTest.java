@@ -71,6 +71,22 @@ class BotEnumsTest {
         assertTrue(source.contains("return List.of(TwoStepWay.SMS_CODE, TwoStepWay.TAP_YES);"), source);
     }
 
+    /** A parameter of the bot's enum is set like any other: its row is editable, not "not a known value type". */
+    @Test
+    void aParameterOfItsListIsEditable(@TempDir Path root) throws IOException {
+        ProjectConfig config = project(root);
+        BotEnums.add(config, null, "TwoStepWay", List.of("TAP_YES", "SMS_CODE"));
+        ValueGrammar grammar = PluginHost.grammar();
+        Type form = SignatureNames.valueType("List<TwoStepWay>", () -> SignatureNames.botTypes(config, null));
+        JavaParameters.add(config, null, "Google", "twoStepWays", form,
+                BotEnums.starting(config, null, form, "List.of(TwoStepWay.TAP_YES)", grammar).orElseThrow(), "",
+                Param.Changes.OUTSIDE_RUN, grammar).orElseThrow();
+
+        JavaParameter row = JavaParameters.scan(config, null, grammar).stream()
+                .filter(p -> p.name().equals("twoStepWays")).findFirst().orElseThrow();
+        assertTrue(row.editable(), row.note());
+    }
+
     @Test
     void anUnknownConstantDoesNotRead(@TempDir Path root) throws IOException {
         ProjectConfig config = project(root);

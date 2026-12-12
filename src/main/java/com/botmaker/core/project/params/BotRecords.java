@@ -19,6 +19,7 @@ import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.EnumDeclaration;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.RecordDeclaration;
@@ -80,15 +81,19 @@ public final class BotRecords {
     public record Shape(String qualifiedName, String simpleName, boolean isRecord,
                         List<Component> components) {}
 
-    private static final BotRecords NONE = new BotRecords(Map.of(), ValueGrammar.empty());
+    private static final BotRecords NONE = new BotRecords(Map.of(), Set.of(), ValueGrammar.empty());
 
     private final Map<String, Shape> byQualifiedName;
+
+    /** The canonical name of every enum the bot declares, which no shape carries ({@link #enumNames}). */
+    private final Set<String> enums;
 
     /** What decides whether a component's own type is one a value can be written of. */
     private final ValueGrammar grammar;
 
-    private BotRecords(Map<String, Shape> byQualifiedName, ValueGrammar grammar) {
+    private BotRecords(Map<String, Shape> byQualifiedName, Set<String> enums, ValueGrammar grammar) {
         this.byQualifiedName = Map.copyOf(byQualifiedName);
+        this.enums = Set.copyOf(enums);
         this.grammar = grammar == null ? ValueGrammar.empty() : grammar;
     }
 
@@ -124,8 +129,9 @@ public final class BotRecords {
      */
     public static BotRecords over(ValueGrammar grammar, java.util.Collection<CompilationUnit> units) {
         Map<String, Raw> raw = new LinkedHashMap<>();
-        for (CompilationUnit unit : units) collect(unit, raw);
-        if (raw.isEmpty()) return NONE;
+        Set<String> enums = new LinkedHashSet<>();
+        for (CompilationUnit unit : units) collect(unit, raw, enums);
+        if (raw.isEmpty() && enums.isEmpty()) return NONE;
 
         Set<String> names = Set.copyOf(raw.keySet());
         Map<String, Shape> shapes = new LinkedHashMap<>();
@@ -138,7 +144,7 @@ public final class BotRecords {
             shapes.put(found.qualifiedName(), new Shape(found.qualifiedName(), found.simpleName(),
                     found.isRecord(), List.copyOf(components)));
         }
-        return new BotRecords(shapes, grammar);
+        return new BotRecords(shapes, enums, grammar);
     }
 
     /**
@@ -147,6 +153,15 @@ public final class BotRecords {
      */
     public Set<String> declaredNames() {
         return byQualifiedName.keySet();
+    }
+
+    /**
+     * The canonical name of every enum the bot declares, kept apart from {@link #declaredNames}: a type resolved
+     * with them names the bot's enum, which only a parameter's body of its constants reads (2026-12-12,
+     * {@code BotEnums.holds}).
+     */
+    public Set<String> enumNames() {
+        return enums;
     }
 
     /** Every type the bot declares — records and classes — for a list that offers them. */
@@ -267,8 +282,14 @@ public final class BotRecords {
     private record Raw(String qualifiedName, String simpleName, boolean isRecord,
                        List<RawComponent> components) {}
 
-    private static void collect(CompilationUnit unit, Map<String, Raw> out) {
+    private static void collect(CompilationUnit unit, Map<String, Raw> out, Set<String> enums) {
         unit.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(EnumDeclaration declaration) {
+                enums.add(SourceNames.canonicalOf(declaration));
+                return true;
+            }
+
             @Override
             public boolean visit(RecordDeclaration declaration) {
                 List<RawComponent> components = new ArrayList<>();

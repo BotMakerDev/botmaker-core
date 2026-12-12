@@ -9,6 +9,7 @@ import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.managed.ManagedHolders;
+import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -110,6 +111,17 @@ public final class BotEnums {
         return grammar.valueOfAny(text, new ManagedConstants.Lookup(ManagedConstants.scan(config, state), grammar))
                 .filter(value -> constantsOf(form, value, bot.get().qualifiedName()))
                 .flatMap(value -> grammar.spell(spelling(form, value), value));
+    }
+
+    /**
+     * Whether {@code text}, a parameter's body, holds {@code form}'s bot enum constants ({@code List.of(TwoStepWay
+     * .SMS_CODE)} for a {@code List<TwoStepWay>}), read through the bot's own {@code names}: such a parameter is
+     * set like any other, though the grammar knows no bot class.
+     */
+    public static boolean holds(Type form, String text, BotNames names, ValueGrammar grammar) {
+        Optional<ValueTypes.BotClass> bot = botClass(form);
+        return bot.isPresent() && !text.isBlank() && grammar.valueOfAny(text, names)
+                .filter(value -> constantsOf(form, value, bot.get().qualifiedName())).isPresent();
     }
 
     /** The bot class {@code form} names, alone or as a {@code List}'s element: the forms {@link #spelling} handles. */

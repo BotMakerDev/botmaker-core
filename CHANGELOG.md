@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A parameter of the bot's own enum can be set** (2026-12-12, plan `2026-12-11-press-first-of.md` phase 4): a group
+  method returning `List<TwoStepWay>` was read-only ("type argument TwoStepWay is not a known value type"); its body is
+  now read through the bot's own names (`BotEnums.holds`), its type resolved with the bot's enums
+  (`BotRecords.enumNames`), so the row is editable.
 - **The bot's own enums and their parameters, by tool** (2026-12-12, plan `2026-12-11-press-first-of.md` phase 3):
   `add_enum` writes an enum of the bot's own in `params/bot/` (`BotEnums`); `params add` takes the bot's own types
   (`List<TwoStepWay>`) and an optional starting value, read with the bot's constants. A plugin's new record is
