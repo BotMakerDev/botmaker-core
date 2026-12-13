@@ -28,6 +28,7 @@ import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.managed.ManagedIds;
 import com.botmaker.core.project.managed.ManagedMethod;
 import com.botmaker.core.project.managed.ManagedSets;
+import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.JavaParameters;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.core.project.vcs.Checkpoints;
@@ -590,6 +591,23 @@ public final class HostPluginValues implements PluginValues {
     public <T> List<Expr<T>> parametersOf(Class<T> type) {
         BotIndex index = index();
         return BotExprs.parameters(type, index, JavaParameters.over(index, PluginHost.grammar()));
+    }
+
+    /** The bot's constant {@code member} of {@code set}, an expression naming it ({@code StudioServices.constant}). */
+    public <T> Optional<Expr<T>> constantOf(Class<T> type, ManagedValue<?> set, Member member) {
+        if (set == null || member == null) return Optional.empty();
+        ManagedConstants.Lookup lookup = new ManagedConstants.Lookup(constants(), PluginHost.grammar());
+        return lookup.member(set.id(), member.toString()).flatMap(found -> BotExprs.constant(type, found, lookup));
+    }
+
+    /** The bot's parameter {@code parameter} names, an expression naming it ({@code StudioServices.parameter}). */
+    public <T> Optional<Expr<T>> parameterOf(Class<T> type, RunParameter parameter) {
+        if (parameter == null) return Optional.empty();
+        BotIndex index = index();
+        List<JavaParameter> named = JavaParameters.over(index, PluginHost.grammar()).stream()
+                .filter(each -> each.className().equals(parameter.group()) && each.name().equals(parameter.name()))
+                .toList();
+        return BotExprs.parameters(type, index, named).stream().findFirst();
     }
 
     /** The bot's constants and parameters, as a written expression is read and written with. */

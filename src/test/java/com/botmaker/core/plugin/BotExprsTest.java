@@ -63,6 +63,27 @@ class BotExprsTest {
         assertTrue(written.imports().contains("com.bot.Pictures"), written.imports().toString());
     }
 
+    /** {@code StudioServices.constant}: a member found by its set and name, a nested class's field too, never by label. */
+    @Test
+    void aSetsMemberIsFoundByItsNameAndWrittenAsTheBotNamesIt() {
+        ManagedConstants.Lookup lookup = new ManagedConstants.Lookup(List.of(
+                new ManagedConstants.Constant("com.bot.Screens.MARKET", "beerBuy", null, "buy", "com.bot.Screens",
+                        "SCREEN_MAP"),
+                new ManagedConstants.Constant("com.bot.Pictures", "OK", null, "ok", "com.bot.Pictures", "PICTURES")),
+                ValueGrammar.empty());
+
+        Expr<String> field = lookup.member("SCREEN_MAP", "MARKET.beerBuy")
+                .flatMap(found -> BotExprs.constant(String.class, found, lookup)).orElseThrow();
+
+        assertEquals("buy", field.value());
+        JavaValue written = ValueGrammar.empty().write(field, null, BotNames.NONE).orElseThrow();
+        assertEquals("Screens.MARKET.beerBuy", written.source());
+        assertTrue(written.imports().contains("com.bot.Screens"), written.imports().toString());
+        assertTrue(lookup.member("PICTURES", "MARKET.beerBuy").isEmpty(), "another set's member");
+        assertTrue(lookup.member("SCREEN_MAP", "MARKET.beerBuy")
+                .flatMap(found -> BotExprs.constant(Integer.class, found, lookup)).isEmpty(), "another type");
+    }
+
     @Test
     void parametersOfATypeAreReferencesWhoseValueNeverCrosses() {
         BotIndex index = BotIndex.over(Map.of(FARM, FARM_SOURCE), List.of(), Path.of("/bot"));

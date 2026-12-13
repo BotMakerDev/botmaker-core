@@ -7,7 +7,6 @@ import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
-import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.grammar.expr.HostExpr;
 import com.botmaker.java.index.BotIndex;
@@ -76,18 +75,23 @@ public final class BotExprs {
     /** The bot's constants whose value is a {@code type}, each labelled {@code Pictures.OK}, its import carried. */
     public static <T> List<Expr<T>> constants(Class<T> type, ManagedConstants.Lookup lookup) {
         if (type == null) return List.of();
-        ValueGrammar grammar = lookup.grammar();
         List<Expr<T>> out = new ArrayList<>();
         for (ManagedConstants.Constant constant : lookup.constants()) {
-            if (constant.isGroup()) continue;
-            Optional<Object> value = quietly(() -> constant.value(grammar, lookup));
-            if (value.filter(v -> box(type).isInstance(v)).isEmpty()) continue;
-            JavaValue reference = ManagedConstants.Lookup.reference(constant);
-            String label = constant.simpleOwner() + "." + constant.field();
-            out.add(HostExpr.written(type, new HostExpr.Constant(label, reference.node(), reference.imports()),
-                    () -> value));
+            constant(type, constant, lookup).ifPresent(out::add);
         }
         return List.copyOf(out);
+    }
+
+    /** {@code constant} as an expression naming it, labelled {@code Pictures.OK}; empty when it holds no {@code type}. */
+    public static <T> Optional<Expr<T>> constant(Class<T> type, ManagedConstants.Constant constant,
+                                                 ManagedConstants.Lookup lookup) {
+        if (type == null || constant.isGroup()) return Optional.empty();
+        Optional<Object> value = quietly(() -> constant.value(lookup.grammar(), lookup));
+        if (value.filter(v -> box(type).isInstance(v)).isEmpty()) return Optional.empty();
+        JavaValue reference = ManagedConstants.Lookup.reference(constant);
+        String label = constant.simpleOwner() + "." + constant.field();
+        return Optional.of(HostExpr.written(type, new HostExpr.Constant(label, reference.node(), reference.imports()),
+                () -> value));
     }
 
     /**

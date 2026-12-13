@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **The host names a plugin's constants and parameters** (2026-12-13, plan `2026-12-13-plugin-expressions.md`
+  phase 8): `StudioServices.constant(type, set, member)` answers the bot's constant of a plugin's open set as an
+  `Expr` (`BotExprs.constant`), `parameter(type, runParameter)` its parameter; a plugin matches no label.
 - **A plugin declares a constant, a field or a class from its calls** (2026-12-13, plan phase 4):
   `PluginValues.add(set, member, Expr)` and `addClass(set, member, Expr)` write the expression whole, checked by the
   type it builds (`DeclaredValues.notAnElement` by class), nothing evaluated.
