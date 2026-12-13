@@ -153,7 +153,7 @@ final class WritePerformer {
             case PluginWrite.CreateBooleanMethod create -> Optional.ofNullable(
                     methods.createBoolean(create.className(), create.method()).refusal());
             case PluginWrite.AppendCall call -> writes.apply(BotMethods.appendCall(writes.index(), call.method(),
-                    call.owner(), call.name(), call.arguments().stream().map(writes::imported).toList()));
+                    writes.imported(call.call())));
             case PluginWrite.AddRunParameter add -> {
                 ParameterWrite parameter;
                 try {

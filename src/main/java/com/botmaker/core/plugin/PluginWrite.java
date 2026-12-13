@@ -114,8 +114,8 @@ public sealed interface PluginWrite {
     record CreateBooleanMethod(String className, String method) implements PluginWrite {
     }
 
-    /** One call of {@code owner.name}, a canonical class and a public static method, appended to a bot's method. */
-    record AppendCall(String method, String owner, String name, List<JavaValue> arguments) implements PluginWrite {
+    /** One call, a plugin's {@code Expr} written whole with its imports, appended to the bot's method {@code method}. */
+    record AppendCall(String method, JavaValue call) implements PluginWrite {
     }
 
     /** A during-a-run parameter; {@code start} is a String, an int or a boolean, as a {@link ParameterWrite} takes. */

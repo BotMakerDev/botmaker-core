@@ -15,6 +15,7 @@ import com.botmaker.plugin.api.run.LiveRuns;
 import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.SideRuns;
 import com.botmaker.plugin.api.source.PluginValues;
+import com.botmaker.plugin.api.value.Expr;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.plugin.host.LoadedPlugin;
 
@@ -24,6 +25,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -269,6 +271,18 @@ public final class HostServices implements StudioServices {
     public PluginValues hostValues() {
         // Each call made in this project's set, so a read uses its grammar, the calling plugin's own classes.
         return bound(PluginValues.class, calling().map(HostFolders::of).orElse(PluginValues.NONE), PluginValues.NONE);
+    }
+
+    /** The open bot's constants of {@code type}, each an expression naming it; none between projects. */
+    @Override
+    public <T> List<Expr<T>> constants(Class<T> type) {
+        return inSet(() -> HostPluginValues.installed().map(values -> values.constantsOf(type)).orElse(List.of()));
+    }
+
+    /** The open bot's parameters and facts of {@code type}, each an expression naming it; none between projects. */
+    @Override
+    public <T> List<Expr<T>> parameters(Class<T> type) {
+        return inSet(() -> HostPluginValues.installed().map(values -> values.parametersOf(type)).orElse(List.of()));
     }
 
     /**

@@ -3,11 +3,15 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
+import com.botmaker.java.grammar.chains.ChainReader;
 import com.botmaker.java.grammar.chains.ChainWriter;
 import com.botmaker.core.project.managed.ManagedConstants;
+import com.botmaker.core.project.params.JavaParameter;
+import com.botmaker.plugin.api.value.Expr;
 import org.eclipse.jdt.core.dom.QualifiedName;
 
 import java.lang.reflect.Type;
@@ -65,6 +69,40 @@ public final class ConstantValues {
                                             Type form, Object value, SourceNode old) {
         ManagedConstants.Lookup lookup = lookup(grammar, constants);
         return lookup.spell(value).or(() -> grammar.rewrite(form, value, old, lookup));
+    }
+
+    /**
+     * {@code node} as a plugin's expression of {@code type}: its calls, the constants and parameters it names, its kept
+     * parts (plan {@code 2026-12-13-plugin-expressions.md}); empty with no node.
+     */
+    public static <T> Optional<Expr<T>> expression(ValueGrammar grammar, BotNames names, Class<T> type,
+                                                   SourceNode node) {
+        if (node == null || node.node() == null) return Optional.empty();
+        return grammar.expression(type, node, names);
+    }
+
+    /** {@code edited} written as an edit of {@code old}, only its changed calls rewritten; whole with no old tree. */
+    public static Optional<JavaValue> write(ValueGrammar grammar, BotNames names, Expr<?> edited, SourceNode old) {
+        if (edited == null) return Optional.empty();
+        return grammar.write(edited, old, names);
+    }
+
+    /** The bot's constants and, with {@code parameters}, its parameters too, as the names an expression reads. */
+    public static BotNames names(ValueGrammar grammar, Supplier<List<ManagedConstants.Constant>> constants,
+                                 Supplier<List<JavaParameter>> parameters) {
+        return BotExprs.names(lookup(grammar, constants), parameters == null ? List.of() : parameters.get());
+    }
+
+    /**
+     * The refusal of {@code set(Object)} for a value its calls build ({@code Do}, {@code Tree}): the object forgets the
+     * calls, constants and comments the bot wrote, so an editor edits it through {@code expression} and
+     * {@code set(Expr)}. Empty for any other value.
+     */
+    public static Optional<String> chained(Object value) {
+        if (value == null || !ChainReader.chainType(value.getClass())) return Optional.empty();
+        String shown = value.getClass().getSimpleName();
+        return Optional.of("A " + shown + " is built by its calls: edit it through expression(" + shown
+                + ".class) and set(Expr), not set(Object). The field keeps what it had.");
     }
 
     /**

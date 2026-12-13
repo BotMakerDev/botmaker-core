@@ -9,6 +9,8 @@ import com.botmaker.plugin.api.slot.ValueContext;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.PluginValues;
 import com.botmaker.plugin.api.value.ComponentType;
+import com.botmaker.plugin.api.value.Expr;
+import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -150,8 +152,10 @@ public final class HostValueContext implements ValueContext {
 
     @Override
     public <T> Optional<T> value(Class<T> type) {
-        Optional<Object> value = written != null ? Optional.ofNullable(held)
-                : seed == null ? Optional.empty() : ConstantValues.read(grammar, constants, form, seed);
+        // After set(Expr) nothing is held: the tree written is read, as the seed is before any write.
+        Optional<Object> value = written != null && held != null ? Optional.of(held)
+                : current().map(JavaValue::written)
+                        .flatMap(node -> ConstantValues.read(grammar, constants, form, node));
         return value.flatMap(v -> ValueGrammar.as(v, type));
     }
 
@@ -215,6 +219,8 @@ public final class HostValueContext implements ValueContext {
     /** {@link #set}, answering the sentence when nothing was written (2026-10-05). */
     @Override
     public Optional<String> write(Object value) {
+        Optional<String> chained = ConstantValues.chained(value);
+        if (chained.isPresent()) return chained;
         // Over the value as it stands, so a chain read from the bot is edited in place, its comments kept.
         SourceNode old = current().map(JavaValue::written).orElse(null);
         Optional<JavaValue> tree = ConstantValues.write(grammar, constants, form, value, old);
@@ -223,6 +229,31 @@ public final class HostValueContext implements ValueContext {
         written = tree.get();
         if (onChange != null) onChange.accept(written);
         return Optional.empty();
+    }
+
+    /** The value as it stands, read as the bot wrote it: its calls, the constants it names, its kept parts. */
+    @Override
+    public <T> Expr<T> expression(Class<T> type) {
+        SourceNode now = current().map(JavaValue::written).orElse(null);
+        return ConstantValues.expression(grammar, names(), type, now)
+                .orElseThrow(() -> new IllegalStateException("This value has no expression to read."));
+    }
+
+    /** Writes {@code edited} over the value as it stands: only its changed calls are rewritten, comments kept. */
+    @Override
+    public Optional<String> set(Expr<?> edited) {
+        if (edited == null) return Optional.of("No expression was given; the field keeps what it had.");
+        SourceNode old = current().map(JavaValue::written).orElse(null);
+        Optional<JavaValue> tree = ConstantValues.write(grammar, names(), edited, old);
+        if (tree.isEmpty()) return Optional.of("BotMaker could not write that expression; the field keeps what it had.");
+        held = null;
+        written = tree.get();
+        if (onChange != null) onChange.accept(written);
+        return Optional.empty();
+    }
+
+    private BotNames names() {
+        return ConstantValues.names(grammar, constants, null);
     }
 
     @Override

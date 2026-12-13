@@ -126,7 +126,7 @@ class RequestJsonTest {
                 new PluginWrite.RemoveGroup("sdk:PICTURES", "Store"),
                 new PluginWrite.CreateMethod("sdk:ACTIONS", "Mine", "com.mybot.Actions", "mine"),
                 new PluginWrite.CreateBooleanMethod("com.mybot.Checks", "hasOre"),
-                new PluginWrite.AppendCall("com.mybot.Walk#walk", "com.example.Steps", "tap", List.of(value)),
+                new PluginWrite.AppendCall("com.mybot.Walk#walk", value),
                 new PluginWrite.AddRunParameter("Mining", "ore", 3, null, List.of(mark), List.of()),
                 new PluginWrite.AddRunParameter("Mining", "fast", true, null, List.of(), List.of(mark)),
                 new PluginWrite.AddRunParameter("Progress", "visits", null,

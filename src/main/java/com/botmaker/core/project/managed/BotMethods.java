@@ -16,10 +16,12 @@ import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ExpressionStatement;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.PrimitiveType;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.SimpleType;
@@ -212,16 +214,16 @@ public final class BotMethods {
     }
 
     /**
-     * {@code <owner's simple name>.<call>(<arguments>);} appended to the bot's method {@code method}
-     * ({@code Tavern::body}, a top-level class's method with no parameter), before its closing {@code return} when
-     * it ends in one; {@code owner} and each argument's imports are added. Refused when the bot has no such method,
-     * or the bot would not compile with it.
+     * {@code <call>;} appended to the bot's method {@code method} ({@code Tavern::body}, a top-level class's method
+     * with no parameter), before its closing {@code return} when it ends in one; the call's imports are added.
+     * Refused when the bot has no such method, or the bot would not compile with it.
      *
-     * @param owner     the canonical name of the class declaring the called method, {@code com.botmaker.sdk.api.screens.Navigate}
-     * @param arguments each already written as a value of its parameter
+     * @param call the call, a plugin's expression already written whole: {@code Navigate.press(Screens.TAVERN.beerBuy)}
      */
-    public static Refactor.Outcome appendCall(BotIndex index, String method, String owner, String call,
-                                              List<JavaValue> arguments) {
+    public static Refactor.Outcome appendCall(BotIndex index, String method, JavaValue call) {
+        if (call == null) return new Refactor.Refused("No call was given.");
+        if (!(call.node() instanceof MethodInvocation))
+            return new Refactor.Refused("Only a call can be added to a method; " + call.source() + " is not one.");
         int split = method == null ? -1 : method.indexOf("::");
         if (split <= 0) return new Refactor.Refused("“" + method + "” names no method of the bot.");
         String className = method.substring(0, split);
@@ -234,27 +236,34 @@ public final class BotMethods {
         });
         if (file == null) return new Refactor.Refused("The bot has no method " + method + ".");
         String source = index.sources().get(file);
-        String written = withCall(source, className, name, owner, call, arguments);
+        String written = withCall(source, className, name, call);
         if (written.equals(source)) return new Refactor.Refused(method + " could not be written.");
-        String simple = owner.substring(owner.lastIndexOf('.') + 1);
-        return Refactor.checked(index, new Refactor.Planned("Added " + simple + "." + call + " to " + method,
-                Map.of(file, written), Map.of()), "Adding " + simple + "." + call + " to " + method);
+        String shown = shown(call);
+        return Refactor.checked(index, new Refactor.Planned("Added " + shown + " to " + method,
+                Map.of(file, written), Map.of()), "Adding " + shown + " to " + method);
+    }
+
+    /** {@code Navigate.press} for a call, its owner and name, as a history label shows it. */
+    private static String shown(JavaValue call) {
+        if (call.node() instanceof MethodInvocation invocation) {
+            Expression owner = invocation.getExpression();
+            while (owner instanceof MethodInvocation inner) {
+                invocation = inner;
+                owner = inner.getExpression();
+            }
+            return (owner instanceof Name named ? named.getFullyQualifiedName() + "." : "")
+                    + invocation.getName().getIdentifier();
+        }
+        return "a call";
     }
 
     /** {@code source} with the call appended to {@code className.name}, or unchanged when it has no such method. */
-    static String withCall(String source, String className, String name, String owner, String call,
-                           List<JavaValue> arguments) {
+    static String withCall(String source, String className, String name, JavaValue call) {
         CompilationUnit unit = BotParser.syntax(source);
         MethodDeclaration target = target(unit, className, name);
         if (target == null || target.getBody() == null) return source;
         AST ast = unit.getAST();
-        MethodInvocation invocation = ast.newMethodInvocation();
-        invocation.setExpression(ast.newSimpleName(owner.substring(owner.lastIndexOf('.') + 1)));
-        invocation.setName(ast.newSimpleName(call));
-        @SuppressWarnings("unchecked")
-        List<Object> passed = invocation.arguments();
-        for (JavaValue argument : arguments) passed.add(argument.copyInto(ast));
-        ExpressionStatement statement = ast.newExpressionStatement(invocation);
+        ExpressionStatement statement = ast.newExpressionStatement(call.copyInto(ast));
         ASTRewrite rewrite = ASTRewrite.create(ast);
         ListRewrite statements = rewrite.getListRewrite(target.getBody(), Block.STATEMENTS_PROPERTY);
         List<?> existing = target.getBody().statements();
@@ -263,10 +272,7 @@ public final class BotMethods {
         } else {
             statements.insertLast(statement, null);
         }
-        ImportManager.addImport(unit, rewrite, owner);
-        for (JavaValue argument : arguments) {
-            for (String imported : argument.imports()) ImportManager.addImport(unit, rewrite, imported);
-        }
+        for (String imported : call.imports()) ImportManager.addImport(unit, rewrite, imported);
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 

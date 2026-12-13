@@ -12,8 +12,9 @@ import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.plugin.api.source.PluginValues;
 import com.botmaker.plugin.api.source.RunParameter;
-import com.botmaker.plugin.api.value.Ref;
+import com.botmaker.plugin.api.value.Expr;
 import com.botmaker.java.index.nav.Refactor;
+import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.chains.Alike;
 import com.botmaker.core.project.ProjectConfig;
@@ -32,10 +33,6 @@ import com.botmaker.java.index.BotIndex;
 import com.botmaker.core.project.vcs.Checkpoints;
 import com.botmaker.core.services.BotSources;
 
-import java.lang.reflect.Executable;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.lang.reflect.Type;
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.core.calls.CalledBots;
 
@@ -538,43 +535,36 @@ public final class HostPluginValues implements PluginValues {
     // ── a call written into the bot's method ──────────────────────────────────────────────────────────────
 
     @Override
-    public Optional<String> appendCall(String method, Ref call, Argument... arguments) {
+    public Optional<String> appendCall(String method, Expr<?> call) {
         if (call == null) return Optional.of("No call was named.");
-        Executable resolved;
-        try {
-            resolved = Ref.resolve(call);
-        } catch (RuntimeException notAReference) {
-            return Optional.of("The call is not a method reference BotMaker can read.");
-        }
-        if (!(resolved instanceof Method target) || !Modifier.isStatic(target.getModifiers())
-                || !Modifier.isPublic(target.getModifiers())) {
-            return Optional.of(resolved.getName() + " is no public static method, so nothing was written.");
-        }
-        Argument[] given = arguments == null ? new Argument[0] : arguments;
-        Type[] parameters = target.getGenericParameterTypes();
-        if (given.length != parameters.length) {
-            return Optional.of(target.getName() + " takes " + parameters.length + " argument(s), not "
-                    + given.length + ".");
-        }
-        ManagedConstants.Lookup names = new ManagedConstants.Lookup(constants(), PluginHost.grammar());
-        List<JavaValue> written = new ArrayList<>();
-        for (int i = 0; i < given.length; i++) {
-            Argument argument = given[i];
-            Optional<JavaValue> value;
-            if (argument.member() != null) {
-                value = names.member(argument.set().id(), argument.member().toString())
-                        .map(ManagedConstants.Lookup::reference);
-                if (value.isEmpty()) return Optional.of("The bot declares no " + argument.member() + " to name.");
-            } else {
-                value = ConstantValues.write(PluginHost.grammar(), this::constants, parameters[i], argument.value());
-                if (value.isEmpty()) return Optional.of(ConstantValues.refusal(PluginHost.grammar(), parameters[i],
-                        argument.value()));
-            }
-            written.add(value.get());
-        }
-        PluginWrite.AppendCall append = new PluginWrite.AppendCall(method,
-                target.getDeclaringClass().getCanonicalName(), target.getName(), written);
-        return send(append);
+        Optional<JavaValue> written = ConstantValues.write(PluginHost.grammar(), names(), call, null);
+        if (written.isEmpty()) return Optional.of("BotMaker could not write that call, so nothing was written.");
+        return send(new PluginWrite.AppendCall(method, written.get()));
+    }
+
+    // ── the bot's names, as a plugin's expression takes them ─────────────────────────────────────────────
+
+    /** The bot's constants of {@code type}, each an expression naming it ({@code StudioServices.constants}). */
+    public <T> List<Expr<T>> constantsOf(Class<T> type) {
+        return BotExprs.constants(type, new ManagedConstants.Lookup(constants(), PluginHost.grammar()));
+    }
+
+    /** The bot's parameters and facts of {@code type}, each an expression naming it ({@code StudioServices.parameters}). */
+    public <T> List<Expr<T>> parametersOf(Class<T> type) {
+        BotIndex index = index();
+        return BotExprs.parameters(type, index, JavaParameters.over(index, PluginHost.grammar()));
+    }
+
+    /** The bot's constants and parameters, as a written expression is read and written with. */
+    private BotNames names() {
+        BotIndex index = index();
+        return BotExprs.names(new ManagedConstants.Lookup(constants(), PluginHost.grammar()),
+                JavaParameters.over(index, PluginHost.grammar()));
+    }
+
+    /** This project's live values when installed, else empty: what {@link HostServices} asks for the bot's names. */
+    static Optional<HostPluginValues> installed() {
+        return Optional.ofNullable(PluginHost.current().values);
     }
 
     // ── an open set: ManagedSets planned, written by SetWrites ────────────────────────────────────────────

@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A plugin gives and takes an `Expr`** (2026-12-13, plan `2026-12-13-plugin-expressions.md` phase 3):
+  `HostValueContext` answers `expression(Type)` and writes `set(Expr)` as an edit of the value as it stands;
+  `set(Object)` of a value its calls build is refused, naming `expression`. `StudioServices.constants`/`parameters`
+  list the bot's constants and its parameters and facts of a type, each an `Expr` naming it with its import
+  (`BotExprs`), and a written `Farm::name` reads back as a parameter. `PluginValues.appendCall(method, Expr)` writes
+  the call whole (`PluginWrite.AppendCall` carries it as one `JavaValue`).
 - **A parameter of the bot's own enum can be set** (2026-12-12, plan `2026-12-11-press-first-of.md` phase 4): a group
   method returning `List<TwoStepWay>` was read-only ("type argument TwoStepWay is not a known value type"); its body is
   now read through the bot's own names (`BotEnums.holds`), its type resolved with the bot's enums
