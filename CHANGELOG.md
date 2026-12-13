@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A plugin declares a constant, a field or a class from its calls** (2026-12-13, plan phase 4):
+  `PluginValues.add(set, member, Expr)` and `addClass(set, member, Expr)` write the expression whole, checked by the
+  type it builds (`DeclaredValues.notAnElement` by class), nothing evaluated.
 - **A plugin gives and takes an `Expr`** (2026-12-13, plan `2026-12-13-plugin-expressions.md` phase 3):
   `HostValueContext` answers `expression(Type)` and writes `set(Expr)` as an edit of the value as it stands;
   `set(Object)` of a value its calls build is refused, naming `expression`. `StudioServices.constants`/`parameters`

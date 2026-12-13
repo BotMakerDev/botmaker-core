@@ -41,6 +41,16 @@ class HostPluginValuesElementTest {
     }
 
     @Test
+    void anExpressionIsCheckedByTheTypeItBuilds() {
+        // PluginValues.add(set, member, Expr): no value is evaluated, its type answers (2026-12-13).
+        ManagedOpenSet<?> words = DeclaredValues.openSet(DECLARED, WORDS).orElseThrow();
+        assertEquals(Optional.empty(), DeclaredValues.notAnElement(words, "HELLO", StringBuilder.class));
+        assertEquals(Optional.of("COUNT cannot join Words: it is an Integer, and every constant there is a"
+                        + " CharSequence."),
+                DeclaredValues.notAnElement(words, "COUNT", Integer.class));
+    }
+
+    @Test
     void aNewConstantIsDeclaredAsTheSetsTypeNotItsValuesClass() {
         // Goal.of(…) returns a Goal: a field typed Goal.Of, the value's class, did not compile (2026-11-29).
         Optional<ManagedOpenSet<?>> words = DeclaredValues.openSet(DECLARED, WORDS);

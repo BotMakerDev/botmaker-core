@@ -411,6 +411,43 @@ public final class HostPluginValues implements PluginValues {
     }
 
     @Override
+    public Optional<String> addClass(ManagedValue<?> declared, String member, Expr<?> setup) {
+        if (!(declared instanceof ManagedClasses<?> set)) {
+            return Optional.of("No plugin in this project declares that set as a set of classes.");
+        }
+        if (setup == null) return Optional.of("No setup was given for " + member + ".");
+        Class<?> type = set.setup().getReturnType();
+        if (!type.isAssignableFrom(setup.type())) {
+            return Optional.of(member + "'s setup is " + DeclaredValues.article(setup.type()) + ", not "
+                    + DeclaredValues.article(type) + ".");
+        }
+        Optional<JavaValue> written = ConstantValues.write(PluginHost.grammar(), names(), setup, null);
+        if (written.isEmpty()) return Optional.of("BotMaker could not write " + member + "'s setup, so nothing was added.");
+        return send(new PluginWrite.AddClass(set.id(), member, written.get()));
+    }
+
+    @Override
+    public <E> Optional<String> add(ManagedValue<E> set, Member member, Expr<? extends E> value) {
+        if (set == null || member == null) return Optional.of("No constant was named.");
+        if (set instanceof ManagedOpenSet.OfRecords) return Optional.of(RECORDS_ONLY);
+        if (value == null) return Optional.of("No value was given for " + member + ".");
+        String id = set.id();
+        Optional<ManagedOpenSet<?>> open = DeclaredValues.openSet(PluginHost.managedValues(), id);
+        Optional<String> stranger = open.flatMap(declared -> DeclaredValues.notAnElement(declared, member.toString(),
+                value.type()));
+        if (stranger.isPresent()) return stranger;
+        // An enum's constant is its name: nothing of the expression is written, as add(set, member, Object).
+        if (open.filter(declared -> declared instanceof ManagedOpenSet.OneEnum<?>
+                || declared instanceof ManagedOpenSet.EnumGroups<?>).isPresent()) {
+            return send(new PluginWrite.AddConstant(id, member.toString()));
+        }
+        Optional<JavaValue> written = ConstantValues.write(PluginHost.grammar(), names(), value, null);
+        if (written.isEmpty()) return Optional.of("BotMaker could not write " + member + ", so nothing was added.");
+        return send(new PluginWrite.Add(id, member.toString(), DeclaredValues.fieldType(open, value.type()).getName(),
+                written.get()));
+    }
+
+    @Override
     public List<RecordOf> records(ManagedValue<?> set) {
         if (!(set instanceof ManagedOpenSet.OfRecords)) return List.of();
         return NestedRecords.all(index(), set.id());

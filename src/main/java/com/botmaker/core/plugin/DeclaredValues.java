@@ -53,14 +53,19 @@ final class DeclaredValues {
 
     /** The same, against the set already found. */
     static Optional<String> notAnElement(ManagedOpenSet<?> set, String member, Object value) {
+        return notAnElement(set, member, value.getClass());
+    }
+
+    /** The same, of a value of {@code valueClass}: an expression's type. */
+    static Optional<String> notAnElement(ManagedOpenSet<?> set, String member, Class<?> valueClass) {
         // A set of classes takes fields here, each of its field type; a whole class is addClass's.
         boolean classes = set instanceof ManagedClasses<?>;
         Class<?> element = set instanceof ManagedClasses<?> nested ? nested.fieldType() : set.type();
         if (classes && !member.contains(".")) {
             return Optional.of(member + " names a whole class of " + set.holder() + ", which is added with its setup.");
         }
-        if (element == null || isA(value.getClass(), element.getName())) return Optional.empty();
-        return Optional.of(member + " cannot join " + set.holder() + ": it is " + article(value.getClass())
+        if (element == null || isA(valueClass, element.getName())) return Optional.empty();
+        return Optional.of(member + " cannot join " + set.holder() + ": it is " + article(valueClass)
                 + ", and every " + (classes ? "field" : "constant") + " there is " + article(element) + ".");
     }
 
