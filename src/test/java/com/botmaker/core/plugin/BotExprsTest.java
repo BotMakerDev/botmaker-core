@@ -3,6 +3,7 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.bot.params.Params;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.ParameterRow;
@@ -10,6 +11,7 @@ import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
+import com.botmaker.java.grammar.chains.StandIns;
 import com.botmaker.java.grammar.expr.HostExpr;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.plugin.api.value.Expr;
@@ -102,6 +104,19 @@ class BotExprsTest {
         assertTrue(written.imports().contains("com.bot.params.bot.Farm"), written.imports().toString());
     }
 
+    @Test
+    void everyParameterIsAParamsOfReadAsItsStandIn() {
+        BotIndex index = BotIndex.over(Map.of(FARM, FARM_SOURCE), List.of(), Path.of("/bot"));
+
+        List<Expr<Params.Of>> all = BotExprs.parameters(Params.Of.class, index, PARAMETERS);
+
+        assertEquals(List.of("Farm › name", "Farm › rounds"), all.stream().map(e -> e.label().orElseThrow()).toList());
+        Params.Of<?, ?> name = all.getFirst().value();
+        assertEquals(Optional.of("Farm::name"), StandIns.source(name));
+        assertEquals(name, BotExprs.parameters(Params.Of.class, index, PARAMETERS).getFirst().value(),
+                "the same parameter read twice is one value");
+    }
+
     private static final Path PUZZLES = Path.of("/bot/logic/Puzzles.java");
     private static final String PUZZLES_SOURCE = """
             package com.bot.logic;
@@ -138,12 +153,51 @@ class BotExprsTest {
         assertEquals("Puzzles::solve", written.source());
         assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
         assertEquals(Optional.of("Puzzles::solve"), solve.label());
-        assertThrows(Expr.Unreadable.class, solve::value);
+        assertEquals(Optional.of("Puzzles::solve"), StandIns.source(solve.value()), "read as the reader reads one");
         assertTrue(BotExprs.reference(Function.class, index, "Puzzles.Account::email").isPresent(),
                 "a record's component, its receiver counted");
         assertTrue(BotExprs.reference(BooleanSupplier.class, index, "Puzzles::eventOn").isPresent());
         assertTrue(BotExprs.reference(BooleanSupplier.class, index, "Puzzles::solve").isEmpty(),
                 "a void method answers no value");
+    }
+
+    /** A record's component, found by the names it was declared with, and what an expression names read off its node. */
+    @Test
+    void aRecordComponentIsFoundByItsDeclaredNamesAndReadBack() {
+        BotIndex index = BotIndex.over(Map.of(PUZZLES, PUZZLES_SOURCE), List.of(), Path.of("/bot"));
+
+        Expr<Function> email = BotExprs.component(Function.class, index, "Puzzles", "Account", "email").orElseThrow();
+        JavaValue written = ValueGrammar.empty().write(email, null, BotNames.NONE).orElseThrow();
+
+        assertEquals("Puzzles.Account::email", written.source());
+        assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
+        assertEquals(Optional.of(new BotExprs.Named(List.of("Puzzles", "Account"), "email")), BotExprs.named(email));
+        assertTrue(BotExprs.component(Function.class, index, "Puzzles", "Account", "absent").isEmpty());
+        assertTrue(BotExprs.component(Runnable.class, index, "Puzzles", "Account", "email").isEmpty(),
+                "needs its receiver");
+        Expr<Runnable> solve = BotExprs.reference(Runnable.class, index, "Puzzles::solve").orElseThrow();
+        assertEquals(Optional.of(new BotExprs.Named(List.of("Puzzles"), "solve")), BotExprs.named(solve));
+    }
+
+    /** A plugin's own class the bot declares not: written as typed, its top class imported; two answering: none. */
+    @Test
+    void aPluginClassMethodIsFoundWhenTheBotDeclaresNone() {
+        BotIndex index = BotIndex.over(Map.of(PUZZLES, PUZZLES_SOURCE), List.of(), Path.of("/bot"));
+        Function<List<String>, List<Class<?>>> declared = path -> path.equals(List.of("Map", "Entry"))
+                ? List.of(Map.Entry.class) : List.of();
+
+        Expr<Function> key = BotExprs.reference(Function.class, index, declared, "Map.Entry::getKey").orElseThrow();
+        JavaValue written = ValueGrammar.empty().write(key, null, BotNames.NONE).orElseThrow();
+
+        assertEquals("Map.Entry::getKey", written.source());
+        assertTrue(written.imports().contains("java.util.Map"), written.imports().toString());
+        assertEquals(Optional.of("java.util.Map.Entry::getKey"), StandIns.source(key.value()),
+                "its value names the class in full");
+        assertTrue(BotExprs.reference(Runnable.class, index, declared, "Map.Entry::getKey").isEmpty(),
+                "needs its receiver");
+        assertTrue(BotExprs.reference(Function.class, index, declared, "Map.Entry::absent").isEmpty());
+        assertTrue(BotExprs.reference(Function.class, index, path -> List.of(Map.Entry.class, Map.class),
+                "Map.Entry::getKey").isEmpty(), "two classes answering");
     }
 
     @Test

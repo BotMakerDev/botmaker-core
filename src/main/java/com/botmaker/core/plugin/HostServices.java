@@ -15,6 +15,7 @@ import com.botmaker.plugin.api.run.LiveRuns;
 import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.SideRuns;
 import com.botmaker.plugin.api.source.ManagedValue;
+import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.plugin.api.source.PluginValues;
 import com.botmaker.plugin.api.source.RunParameter;
 import com.botmaker.plugin.api.value.Expr;
@@ -297,6 +298,20 @@ public final class HostServices implements StudioServices {
     @Override
     public <T> Optional<Expr<T>> parameter(Class<T> type, RunParameter parameter) {
         return inSet(() -> HostPluginValues.installed().flatMap(values -> values.parameterOf(type, parameter)));
+    }
+
+    /** The parameter {@code written} added, an expression naming it; empty between projects. */
+    @Override
+    public <T> Optional<Expr<T>> parameter(Class<T> type, ParameterWrite written) {
+        return inSet(() -> HostPluginValues.installed().flatMap(values -> values.parameterOf(type, written)));
+    }
+
+    /** The accessor of {@code record}'s {@code component} in {@code set}; empty between projects. */
+    @Override
+    public <F> Optional<Expr<F>> component(Class<F> type, ManagedValue<?> set, PluginValues.RecordOf record,
+                                           PluginValues.Component component) {
+        return inSet(() -> HostPluginValues.installed()
+                .flatMap(values -> values.componentOf(type, set, record, component)));
     }
 
     /** The open bot's method {@code typed} names, a method reference of {@code type}; empty between projects. */

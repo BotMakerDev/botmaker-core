@@ -3,12 +3,14 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.bot.params.Params;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.ValueTypes;
+import com.botmaker.java.grammar.chains.StandIns;
 import com.botmaker.java.grammar.expr.HostExpr;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.JavaLevel;
@@ -42,6 +44,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -110,7 +113,9 @@ public final class BotExprs {
 
     /**
      * The bot's parameters and facts of {@code type}, each {@code Farm::name} labelled {@code Farm › name}, its group's
-     * import carried. Their values never cross: {@link Expr#value()} of one is {@link Expr.Unreadable}.
+     * import carried. Their values never cross: {@link Expr#value()} of one is {@link Expr.Unreadable}. Asked as a
+     * {@link Params.Of}, every parameter fits, as the reference it is, and reads as its stand-in (2026-12-14): an edit
+     * still made of values (a readout's fact) holds it.
      */
     public static <T> List<Expr<T>> parameters(Class<T> type, BotIndex index, List<JavaParameter> parameters) {
         if (type == null || parameters == null) return List.of();
@@ -121,7 +126,8 @@ public final class BotExprs {
         });
         List<Expr<T>> out = new ArrayList<>();
         for (JavaParameter parameter : parameters) {
-            if (!parameter.group() || !fits(type, parameter.form())) continue;
+            boolean asReference = type == Params.Of.class;
+            if (!parameter.group() || !asReference && !fits(type, parameter.form())) continue;
             AST ast = JavaLevel.LATEST.newAst();
             ExpressionMethodReference reference = ast.newExpressionMethodReference();
             reference.setExpression(ast.newSimpleName(parameter.className()));
@@ -129,7 +135,7 @@ public final class BotExprs {
             String pkg = packages.getOrDefault(parameter.file(), "");
             List<String> imports = pkg.isEmpty() ? List.of() : List.of(pkg + "." + parameter.className());
             out.add(HostExpr.written(type, new HostExpr.Parameter(parameter.className() + " › " + parameter.name(),
-                    reference, imports), Optional::empty));
+                    reference, imports), asReference ? standIn(type, reference.toString()) : Optional::empty));
         }
         return List.copyOf(out);
     }
@@ -139,9 +145,20 @@ public final class BotExprs {
      * reference of the functional type {@code type}, labelled as typed and its outer class imported: the method found
      * in the bot's own source by its class's nesting and its name, a record's component counted as its accessor, and
      * fitting {@code type}'s one abstract method by its arguments (an instance method's receiver counted). Its value is
-     * read nowhere here.
+     * the reader's stand-in of {@code type}, as a reference read off the bot.
      */
     public static <F> Optional<Expr<F>> reference(Class<F> type, BotIndex index, String typed) {
+        return reference(type, index, path -> List.of(), typed);
+    }
+
+    /**
+     * As {@link #reference(Class, BotIndex, String)}, and, when the bot declares no such class, a public method of the
+     * one class {@code pluginClasses} answers for the owner's path, {@code [Account]}: a plugin's own, {@code
+     * Account::login}, written so with its top class imported. Two classes answering: none, no guess.
+     */
+    public static <F> Optional<Expr<F>> reference(Class<F> type, BotIndex index,
+                                                   Function<List<String>, List<Class<?>>> pluginClasses,
+                                                   String typed) {
         if (type == null || index == null || typed == null || typed.isBlank()) return Optional.empty();
         Expression parsed;
         try {
@@ -150,8 +167,6 @@ public final class BotExprs {
             return Optional.empty();
         }
         if (type == Enum.class) return enumConstant(type, index, parsed, typed.strip());
-        int wanted = abstractArity(type);
-        if (wanted < 0) return Optional.empty();
         List<String> owner;
         String name;
         switch (parsed) {
@@ -167,6 +182,33 @@ public final class BotExprs {
                 return Optional.empty();
             }
         }
+        return method(type, index, pluginClasses, owner, name, typed.strip(), parsed);
+    }
+
+    /**
+     * The component {@code component} of the bot's record {@code record}, nested in the class {@code holder}
+     * ({@code Shapes}): its accessor as a method reference of {@code type}, {@code Shapes.RecentApp::name}, found as
+     * {@link #reference(Class, BotIndex, String)} finds one, by the names the record was declared with.
+     */
+    public static <F> Optional<Expr<F>> component(Class<F> type, BotIndex index, String holder, String record,
+                                                  String component) {
+        if (type == null || index == null || holder == null || record == null || component == null) {
+            return Optional.empty();
+        }
+        List<String> owner = List.of(holder, record);
+        AST ast = JavaLevel.LATEST.newAst();
+        ExpressionMethodReference node = ast.newExpressionMethodReference();
+        node.setExpression(ast.newName(owner.toArray(String[]::new)));
+        node.setName(ast.newSimpleName(component));
+        return method(type, index, path -> List.of(), owner, component, node.toString(), node);
+    }
+
+    /** The bot's method {@code name} of the class nested as {@code owner}, else a plugin's, as {@code node} writes it. */
+    private static <F> Optional<Expr<F>> method(Class<F> type, BotIndex index,
+                                                Function<List<String>, List<Class<?>>> pluginClasses,
+                                                List<String> owner, String name, String label, Expression parsed) {
+        int wanted = abstractArity(type);
+        if (wanted < 0) return Optional.empty();
         boolean answers = answersValue(type);
         // Two classes of one name in different packages: no guess which the user meant.
         Optional<String> found = index.read(units -> {
@@ -182,11 +224,80 @@ public final class BotExprs {
             }
             return owners.size() == 1 ? Optional.of(owners.getFirst()) : Optional.<String>empty();
         });
-        if (found.isEmpty()) return Optional.empty();
+        if (found.isEmpty()) {
+            List<Class<?>> owners = pluginClasses.apply(owner);
+            // Its value names the class in full, so a value written back imports it.
+            return (owners.size() == 1 ? Optional.<Class<?>>of(owners.getFirst()) : Optional.<Class<?>>empty())
+                    .filter(owning -> declares(owning, name, wanted, answers))
+                    .map(owning -> HostExpr.written(type, new HostExpr.MethodRef(label, referenceTo(owning, name),
+                            List.of(top(owning).getCanonicalName())),
+                            standIn(type, owning.getCanonicalName() + "::" + name)));
+        }
         Expression node = JavaLevel.copy(JavaLevel.LATEST.newAst(), parsed);
         List<String> imports = found.get().isEmpty() ? List.of() : List.of(found.get());
-        return Optional.of(HostExpr.written(type, new HostExpr.MethodRef(typed.strip(), node, imports),
-                Optional::empty));
+        return Optional.of(HostExpr.written(type, new HostExpr.MethodRef(label, node, imports), standIn(type, label)));
+    }
+
+    /** The class nesting and the name a method reference names, {@code [Progress]} and {@code gold}. */
+    public record Named(List<String> owner, String name) {
+        public Named {
+            owner = List.copyOf(owner);
+        }
+    }
+
+    /**
+     * What {@code expr} names when the host gave it as a method reference or a parameter: read off its node, never off
+     * its label. Empty for any other expression.
+     */
+    public static Optional<Named> named(Expr<?> expr) {
+        if (!(expr instanceof HostExpr<?> host)) return Optional.empty();
+        Expression node = switch (host.part()) {
+            case HostExpr.MethodRef reference -> reference.node();
+            case HostExpr.Parameter parameter -> parameter.node();
+            default -> null;
+        };
+        return switch (node) {
+            case ExpressionMethodReference reference when reference.getExpression() instanceof Name owner ->
+                    Optional.of(new Named(segments(owner), reference.getName().getIdentifier()));
+            case TypeMethodReference reference when reference.getType() instanceof SimpleType simple ->
+                    Optional.of(new Named(segments(simple.getName()), reference.getName().getIdentifier()));
+            case null, default -> Optional.empty();
+        };
+    }
+
+    /** The reader's stand-in of {@code type} for {@code source}, as a reference read off the bot reads. */
+    private static Supplier<Optional<Object>> standIn(Class<?> type, String source) {
+        return () -> StandIns.can(type) ? Optional.of(StandIns.of(type, source)) : Optional.empty();
+    }
+
+    /** Whether {@code owner} has a public method {@code name} taking {@code wanted} arguments as a reference. */
+    private static boolean declares(Class<?> owner, String name, int wanted, boolean answers) {
+        for (Class<?> at = owner; at != null; at = at.getEnclosingClass()) {
+            if (!Modifier.isPublic(at.getModifiers())) return false;
+        }
+        for (Method method : owner.getMethods()) {
+            if (!method.getName().equals(name) || answers && method.getReturnType() == void.class) continue;
+            int takes = method.getParameterCount();
+            if (Modifier.isStatic(method.getModifiers()) ? takes == wanted : takes + 1 == wanted) return true;
+        }
+        return false;
+    }
+
+    /** {@code Account::login}: {@code owner} named from its top class, which the bot imports. */
+    private static Expression referenceTo(Class<?> owner, String name) {
+        List<String> path = new ArrayList<>();
+        for (Class<?> at = owner; at != null; at = at.getEnclosingClass()) path.addFirst(at.getSimpleName());
+        AST ast = JavaLevel.LATEST.newAst();
+        ExpressionMethodReference reference = ast.newExpressionMethodReference();
+        reference.setExpression(ast.newName(path.toArray(String[]::new)));
+        reference.setName(ast.newSimpleName(name));
+        return reference;
+    }
+
+    private static Class<?> top(Class<?> type) {
+        Class<?> at = type;
+        while (at.getEnclosingClass() != null) at = at.getEnclosingClass();
+        return at;
     }
 
     /** {@code TwoStepWay.SMS_CODE}: a constant of one of the bot's enums, found by its enum's nesting and its name. */

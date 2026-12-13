@@ -79,21 +79,35 @@ public final class NestedRecords {
      * parameter's type names it (2026-12-01); empty when no one class carries the id or it nests no such record.
      */
     public static Optional<String> qualifiedName(BotIndex index, String id, String record) {
+        return holder(index, id, record).map(found -> found.qualified() + "." + record);
+    }
+
+    /**
+     * The simple name of the one class carrying the set {@code id} that nests the record {@code record}, {@code Shapes}:
+     * what a reference to one of its components names (2026-12-14); empty as {@link #qualifiedName} is.
+     */
+    public static Optional<String> holderName(BotIndex index, String id, String record) {
+        return holder(index, id, record).map(Holding::simple);
+    }
+
+    private record Holding(String qualified, String simple) {}
+
+    private static Optional<Holding> holder(BotIndex index, String id, String record) {
         if (id == null || id.isBlank() || record == null) return Optional.empty();
         return index.read(units -> {
             for (CompilationUnit unit : units.values()) {
                 for (Object each : unit.types()) {
                     if (!(each instanceof AbstractTypeDeclaration type) || !ManagedSets.carries(type, id)) continue;
                     if (records(type).stream().noneMatch(r -> r.getName().getIdentifier().equals(record))) {
-                        return Optional.<String>empty();
+                        return Optional.<Holding>empty();
                     }
                     String holder = type.getName().getIdentifier();
                     PackageDeclaration in = unit.getPackage();
-                    return Optional.of((in == null ? "" : in.getName().getFullyQualifiedName() + ".") + holder + "."
-                            + record);
+                    return Optional.of(new Holding((in == null ? "" : in.getName().getFullyQualifiedName() + ".")
+                            + holder, holder));
                 }
             }
-            return Optional.<String>empty();
+            return Optional.<Holding>empty();
         });
     }
 

@@ -16,6 +16,7 @@ import com.botmaker.plugin.api.value.Expr;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
+import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.chains.Alike;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectState;
@@ -610,9 +611,49 @@ public final class HostPluginValues implements PluginValues {
         return BotExprs.parameters(type, index, named).stream().findFirst();
     }
 
+    /** The parameter {@code written} added, an expression naming it ({@code StudioServices.parameter}). */
+    public <T> Optional<Expr<T>> parameterOf(Class<T> type, ParameterWrite written) {
+        if (written == null) return Optional.empty();
+        BotIndex index = index();
+        List<JavaParameter> named = JavaParameters.over(index, PluginHost.grammar()).stream()
+                .filter(each -> each.className().equals(written.group()) && each.name().equals(written.name()))
+                .toList();
+        return BotExprs.parameters(type, index, named).stream().findFirst();
+    }
+
+    /** The accessor of {@code component} of {@code record} in {@code set} ({@code StudioServices.component}). */
+    public <F> Optional<Expr<F>> componentOf(Class<F> type, ManagedValue<?> set, RecordOf record, Component component) {
+        if (!(set instanceof ManagedOpenSet.OfRecords) || record == null || component == null) return Optional.empty();
+        BotIndex index = index();
+        return NestedRecords.holderName(index, set.id(), record.name())
+                .flatMap(holder -> BotExprs.component(type, index, holder, record.name(), component.name()));
+    }
+
+    @Override
+    public Optional<RunParameter> runParameter(Expr<?> named) {
+        return BotExprs.named(named).flatMap(found -> runParameters().stream()
+                .filter(p -> p.group().equals(found.owner().getLast()) && p.name().equals(found.name()))
+                .findFirst());
+    }
+
     /** The bot's method {@code typed} names, a method reference of {@code type} ({@code StudioServices.reference}). */
     public <F> Optional<Expr<F>> referenceOf(Class<F> type, String typed) {
-        return BotExprs.reference(type, index(), typed);
+        return BotExprs.reference(type, index(), HostPluginValues::declared, typed);
+    }
+
+    /**
+     * The classes the bound plugins declare whose canonical name ends with {@code path}, {@code [Account]}: what a
+     * reference to a plugin's own class the bot declares not names.
+     */
+    private static List<Class<?>> declared(List<String> path) {
+        ValueGrammar grammar = PluginHost.grammar();
+        if (grammar == null) return List.of();
+        String nested = String.join(".", path);
+        return grammar.names().stream()
+                .filter(name -> name.equals(nested) || name.endsWith("." + nested))
+                .flatMap(name -> grammar.named(name).stream())
+                .distinct()
+                .toList();
     }
 
     /** The bot's constants and parameters, as a written expression is read and written with. */

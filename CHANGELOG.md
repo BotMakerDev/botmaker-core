@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **The host hands back what a write made** (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 8b part 2):
+  `StudioServices.parameter(type, ParameterWrite)` and `component(type, set, record, component)` find the declared
+  parameter and record accessor by their declarations (`BotExprs.component`, `NestedRecords.holderName`), and
+  `PluginValues.runParameter(Expr)` reads the owner and name off the expression's node (`BotExprs.named`), never off
+  a label. Asked as a `Params.Of`, every parameter fits and reads as its stand-in, so a readout can hold the fact a
+  write declared. A plugin's class reference (`Map.Entry::getKey`) is found among the grammar's classes by its path, so a
+  plugin qualifies nothing.
 - **The host finds a bot's method or enum constant as typed** (2026-12-14, plan `2026-12-13-plugin-expressions.md`
   phase 8b): `StudioServices.reference` reads the reference with JDT and looks it up in the bot's sources
   (`BotExprs.reference`), its nesting and arity, its receiver counted, and writes it with its import.
