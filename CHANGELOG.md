@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **The host finds a bot's method or enum constant as typed** (2026-12-14, plan `2026-12-13-plugin-expressions.md`
+  phase 8b): `StudioServices.reference` reads the reference with JDT and looks it up in the bot's sources
+  (`BotExprs.reference`), its nesting and arity, its receiver counted, and writes it with its import.
 - **The host names a plugin's constants and parameters** (2026-12-13, plan `2026-12-13-plugin-expressions.md`
   phase 8): `StudioServices.constant(type, set, member)` answers the bot's constant of a plugin's open set as an
   `Expr` (`BotExprs.constant`), `parameter(type, runParameter)` its parameter; a plugin matches no label.

@@ -7,6 +7,7 @@ import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
+import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.grammar.expr.HostExpr;
 import com.botmaker.java.index.BotIndex;
@@ -14,13 +15,26 @@ import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.value.Expr;
 
 import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.EnumConstantDeclaration;
+import org.eclipse.jdt.core.dom.EnumDeclaration;
+import org.eclipse.jdt.core.dom.PrimitiveType;
+import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ExpressionMethodReference;
+import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodReference;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.QualifiedName;
+import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.SimpleName;
+import org.eclipse.jdt.core.dom.SimpleType;
+import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.TypeLiteral;
+import org.eclipse.jdt.core.dom.TypeMethodReference;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -118,6 +132,170 @@ public final class BotExprs {
                     reference, imports), Optional::empty));
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * The bot's method {@code typed} names, {@code Puzzles::solve} or {@code Shapes.Account::email}, as a method
+     * reference of the functional type {@code type}, labelled as typed and its outer class imported: the method found
+     * in the bot's own source by its class's nesting and its name, a record's component counted as its accessor, and
+     * fitting {@code type}'s one abstract method by its arguments (an instance method's receiver counted). Its value is
+     * read nowhere here.
+     */
+    public static <F> Optional<Expr<F>> reference(Class<F> type, BotIndex index, String typed) {
+        if (type == null || index == null || typed == null || typed.isBlank()) return Optional.empty();
+        Expression parsed;
+        try {
+            parsed = SourceParser.expression(JavaLevel.LATEST, typed.strip());
+        } catch (RuntimeException unparsed) {
+            return Optional.empty();
+        }
+        if (type == Enum.class) return enumConstant(type, index, parsed, typed.strip());
+        int wanted = abstractArity(type);
+        if (wanted < 0) return Optional.empty();
+        List<String> owner;
+        String name;
+        switch (parsed) {
+            case ExpressionMethodReference reference when reference.getExpression() instanceof Name named -> {
+                owner = segments(named);
+                name = reference.getName().getIdentifier();
+            }
+            case TypeMethodReference reference when reference.getType() instanceof SimpleType simple -> {
+                owner = segments(simple.getName());
+                name = reference.getName().getIdentifier();
+            }
+            case null, default -> {
+                return Optional.empty();
+            }
+        }
+        boolean answers = answersValue(type);
+        // Two classes of one name in different packages: no guess which the user meant.
+        Optional<String> found = index.read(units -> {
+            List<String> owners = new ArrayList<>();
+            for (CompilationUnit unit : units.values()) {
+                for (Object top : unit.types()) {
+                    AbstractTypeDeclaration declared = nested((AbstractTypeDeclaration) top, owner);
+                    if (declared == null || !declares(declared, name, wanted, answers)) continue;
+                    String pkg = packageOf(unit);
+                    String outer = ((AbstractTypeDeclaration) top).getName().getIdentifier();
+                    owners.add(pkg.isEmpty() ? "" : pkg + "." + outer);
+                }
+            }
+            return owners.size() == 1 ? Optional.of(owners.getFirst()) : Optional.<String>empty();
+        });
+        if (found.isEmpty()) return Optional.empty();
+        Expression node = JavaLevel.copy(JavaLevel.LATEST.newAst(), parsed);
+        List<String> imports = found.get().isEmpty() ? List.of() : List.of(found.get());
+        return Optional.of(HostExpr.written(type, new HostExpr.MethodRef(typed.strip(), node, imports),
+                Optional::empty));
+    }
+
+    /** {@code TwoStepWay.SMS_CODE}: a constant of one of the bot's enums, found by its enum's nesting and its name. */
+    private static <F> Optional<Expr<F>> enumConstant(Class<F> type, BotIndex index, Expression parsed, String typed) {
+        if (!(parsed instanceof QualifiedName qualified)) return Optional.empty();
+        List<String> owner = segments(qualified.getQualifier());
+        String name = qualified.getName().getIdentifier();
+        Optional<String> found = index.read(units -> {
+            List<String> owners = new ArrayList<>();
+            for (CompilationUnit unit : units.values()) {
+                for (Object top : unit.types()) {
+                    if (!(nested((AbstractTypeDeclaration) top, owner) instanceof EnumDeclaration declared)) continue;
+                    boolean has = declared.enumConstants().stream()
+                            .anyMatch(c -> ((EnumConstantDeclaration) c).getName().getIdentifier().equals(name));
+                    if (!has) continue;
+                    String pkg = packageOf(unit);
+                    String outer = ((AbstractTypeDeclaration) top).getName().getIdentifier();
+                    owners.add(pkg.isEmpty() ? "" : pkg + "." + outer);
+                }
+            }
+            return owners.size() == 1 ? Optional.of(owners.getFirst()) : Optional.<String>empty();
+        });
+        if (found.isEmpty()) return Optional.empty();
+        Expression node = JavaLevel.copy(JavaLevel.LATEST.newAst(), parsed);
+        List<String> imports = found.get().isEmpty() ? List.of() : List.of(found.get());
+        return Optional.of(HostExpr.written(type, new HostExpr.Constant(typed, node, imports), Optional::empty));
+    }
+
+    /** The parameter count of {@code type}'s one abstract method; -1 when it is no functional interface. */
+    private static int abstractArity(Class<?> type) {
+        if (!type.isInterface()) return -1;
+        int arity = -1;
+        for (Method method : type.getMethods()) {
+            if (!Modifier.isAbstract(method.getModifiers()) || objectMethod(method)) continue;
+            if (arity >= 0) return -1;
+            arity = method.getParameterCount();
+        }
+        return arity;
+    }
+
+    private static boolean objectMethod(Method method) {
+        try {
+            Object.class.getMethod(method.getName(), method.getParameterTypes());
+            return true;
+        } catch (NoSuchMethodException none) {
+            return false;
+        }
+    }
+
+    private static List<String> segments(Name name) {
+        List<String> out = new ArrayList<>();
+        Name at = name;
+        while (at instanceof QualifiedName qualified) {
+            out.addFirst(qualified.getName().getIdentifier());
+            at = qualified.getQualifier();
+        }
+        out.addFirst(((SimpleName) at).getIdentifier());
+        return out;
+    }
+
+    /** The type {@code path} names from {@code top}, {@code [Shapes, Account]}; null when it is no such nesting. */
+    private static AbstractTypeDeclaration nested(AbstractTypeDeclaration top, List<String> path) {
+        if (!top.getName().getIdentifier().equals(path.getFirst())) return null;
+        AbstractTypeDeclaration at = top;
+        for (String part : path.subList(1, path.size())) {
+            AbstractTypeDeclaration next = null;
+            for (Object member : at.bodyDeclarations()) {
+                if (member instanceof AbstractTypeDeclaration inner && inner.getName().getIdentifier().equals(part)) {
+                    next = inner;
+                }
+            }
+            if (next == null) return null;
+            at = next;
+        }
+        return at;
+    }
+
+    /**
+     * Whether {@code type} declares a method {@code name} taking {@code wanted} arguments as a reference: a static one
+     * all of them, an instance one all but its receiver; a record's component is an instance method of none.
+     */
+    private static boolean declares(AbstractTypeDeclaration type, String name, int wanted, boolean answers) {
+        if (type instanceof RecordDeclaration record && wanted == 1 && answers) {
+            for (Object component : record.recordComponents()) {
+                if (((SingleVariableDeclaration) component).getName().getIdentifier().equals(name)) return true;
+            }
+        }
+        for (Object member : type.bodyDeclarations()) {
+            if (!(member instanceof MethodDeclaration method) || method.isConstructor()
+                    || !method.getName().getIdentifier().equals(name)) continue;
+            // JDT's own flags: a name clash with reflection's Modifier, which abstractArity reads.
+            boolean isStatic = org.eclipse.jdt.core.dom.Modifier.isStatic(method.getModifiers());
+            int takes = method.parameters().size();
+            boolean returnsVoid = method.getReturnType2() instanceof PrimitiveType primitive
+                    && primitive.getPrimitiveTypeCode() == PrimitiveType.VOID;
+            if (answers && returnsVoid) continue;
+            if (isStatic ? takes == wanted : takes + 1 == wanted) return true;
+        }
+        return false;
+    }
+
+    /** Whether {@code type}'s one abstract method answers a value, so a void method cannot stand for it. */
+    private static boolean answersValue(Class<?> type) {
+        for (Method method : type.getMethods()) {
+            if (Modifier.isAbstract(method.getModifiers()) && !objectMethod(method)) {
+                return method.getReturnType() != void.class;
+            }
+        }
+        return false;
     }
 
     private static boolean fits(Class<?> type, Type form) {

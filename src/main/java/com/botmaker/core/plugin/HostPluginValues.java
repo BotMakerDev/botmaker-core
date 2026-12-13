@@ -610,6 +610,11 @@ public final class HostPluginValues implements PluginValues {
         return BotExprs.parameters(type, index, named).stream().findFirst();
     }
 
+    /** The bot's method {@code typed} names, a method reference of {@code type} ({@code StudioServices.reference}). */
+    public <F> Optional<Expr<F>> referenceOf(Class<F> type, String typed) {
+        return BotExprs.reference(type, index(), typed);
+    }
+
     /** The bot's constants and parameters, as a written expression is read and written with. */
     private BotNames names() {
         BotIndex index = index();

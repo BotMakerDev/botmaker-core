@@ -299,6 +299,12 @@ public final class HostServices implements StudioServices {
         return inSet(() -> HostPluginValues.installed().flatMap(values -> values.parameterOf(type, parameter)));
     }
 
+    /** The open bot's method {@code typed} names, a method reference of {@code type}; empty between projects. */
+    @Override
+    public <F> Optional<Expr<F>> reference(Class<F> type, String typed) {
+        return inSet(() -> HostPluginValues.installed().flatMap(values -> values.referenceOf(type, typed)));
+    }
+
     /**
      * The open project's undo history, or {@link History#NONE} between projects — read from {@link HostHistory}
      * each time, for the reason {@link #runs()} is.

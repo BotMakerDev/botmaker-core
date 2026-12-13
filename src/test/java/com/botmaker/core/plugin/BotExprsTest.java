@@ -19,6 +19,9 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -97,6 +100,61 @@ class BotExprsTest {
         JavaValue written = ValueGrammar.empty().write(names.getFirst(), null, BotNames.NONE).orElseThrow();
         assertEquals("Farm::name", written.source());
         assertTrue(written.imports().contains("com.bot.params.bot.Farm"), written.imports().toString());
+    }
+
+    private static final Path PUZZLES = Path.of("/bot/logic/Puzzles.java");
+    private static final String PUZZLES_SOURCE = """
+            package com.bot.logic;
+            public class Puzzles {
+                public static void solve() {}
+                public static boolean eventOn() { return true; }
+                public void tidy() {}
+                public record Account(String email) {}
+                public enum Way { SMS_CODE, TAP_YES }
+            }
+            """;
+
+    /** A constant of the bot's own enum, for an argument typed by it. */
+    @Test
+    void aBotEnumConstantIsFoundByItsTypedName() {
+        BotIndex index = BotIndex.over(Map.of(PUZZLES, PUZZLES_SOURCE), List.of(), Path.of("/bot"));
+
+        Expr<Enum> sms = BotExprs.reference(Enum.class, index, "Puzzles.Way.SMS_CODE").orElseThrow();
+        JavaValue written = ValueGrammar.empty().write(sms, null, BotNames.NONE).orElseThrow();
+
+        assertEquals("Puzzles.Way.SMS_CODE", written.source());
+        assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
+        assertTrue(BotExprs.reference(Enum.class, index, "Puzzles.Way.ABSENT").isEmpty());
+    }
+
+    /** A method the bot declares, found by what was typed and written as a reference of the asked type. */
+    @Test
+    void aBotMethodIsFoundByItsTypedReference() {
+        BotIndex index = BotIndex.over(Map.of(PUZZLES, PUZZLES_SOURCE), List.of(), Path.of("/bot"));
+
+        Expr<Runnable> solve = BotExprs.reference(Runnable.class, index, " Puzzles::solve ").orElseThrow();
+        JavaValue written = ValueGrammar.empty().write(solve, null, BotNames.NONE).orElseThrow();
+
+        assertEquals("Puzzles::solve", written.source());
+        assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
+        assertEquals(Optional.of("Puzzles::solve"), solve.label());
+        assertThrows(Expr.Unreadable.class, solve::value);
+        assertTrue(BotExprs.reference(Function.class, index, "Puzzles.Account::email").isPresent(),
+                "a record's component, its receiver counted");
+        assertTrue(BotExprs.reference(BooleanSupplier.class, index, "Puzzles::eventOn").isPresent());
+        assertTrue(BotExprs.reference(BooleanSupplier.class, index, "Puzzles::solve").isEmpty(),
+                "a void method answers no value");
+    }
+
+    @Test
+    void aReferenceThatFitsNothingIsEmpty() {
+        BotIndex index = BotIndex.over(Map.of(PUZZLES, PUZZLES_SOURCE), List.of(), Path.of("/bot"));
+
+        assertTrue(BotExprs.reference(Runnable.class, index, "Puzzles::absent").isEmpty(), "no such method");
+        assertTrue(BotExprs.reference(Runnable.class, index, "Puzzles::tidy").isEmpty(), "needs its receiver");
+        assertTrue(BotExprs.reference(Runnable.class, index, "Other::solve").isEmpty(), "no such class");
+        assertTrue(BotExprs.reference(Runnable.class, index, "Puzzles.solve()").isEmpty(), "no reference");
+        assertTrue(BotExprs.reference(String.class, index, "Puzzles::solve").isEmpty(), "no functional type");
     }
 
     @Test
