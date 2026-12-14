@@ -84,10 +84,12 @@ public final class ConstantValues {
     /**
      * The refusal of {@code set(Object)} for a value its calls build ({@code Do}, {@code Tree}): the object forgets the
      * calls, constants and comments the bot wrote, so an editor edits it through {@code expression} and
-     * {@code set(Expr)}. Empty for any other value.
+     * {@code set(Expr)}. Empty for any other value, and for one of a class a plugin declares, which its factory
+     * writes whole however many links the class has: the SDK's {@code Point}, whose edits were refused (2026-12-14).
      */
-    public static Optional<String> chained(Object value) {
+    public static Optional<String> chained(ValueGrammar grammar, Object value) {
         if (value == null || !ChainReader.chainType(value.getClass())) return Optional.empty();
+        if (grammar != null && grammar.declared(value.getClass()).isPresent()) return Optional.empty();
         String shown = value.getClass().getSimpleName();
         return Optional.of("A " + shown + " is built by its calls: edit it through expression(" + shown
                 + ".class) and set(Expr), not set(Object). The field keeps what it had.");

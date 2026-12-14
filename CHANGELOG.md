@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A Point edits again** (2026-12-14): `ConstantValues.chained` refused `set(Object)` for any class with a method
+  answering itself, the SDK's `Point` (`offset`) included, so OK in its *Edit values…* dialog wrote nothing.
+  A class a plugin declares is written whole by its factory, so it is no longer refused; a value only its calls build
+  still is.
 - **A plugin block picked on the canvas lands again** (2026-12-14): a palette pick crosses to the core naming its
   facade class, and the core read that name with its own loader only, which holds no plugin's classes; every plugin
   call picked in Studio (Wait ▸ seconds) was refused unread and nothing was drawn. `EditPayloads` now reads a class

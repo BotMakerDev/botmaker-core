@@ -6,6 +6,7 @@ package com.botmaker.core.plugin;
 import com.botmaker.core.plugin.chainfixture.Step;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
+import com.botmaker.plugin.api.value.ComponentType;
 import com.botmaker.plugin.api.value.Expr;
 import com.botmaker.plugin.api.value.Ref;
 import org.junit.jupiter.api.Test;
@@ -66,6 +67,25 @@ class HostValueContextTest {
         assertTrue(refused.orElseThrow().startsWith("A Step is built by its calls"), refused.toString());
         assertTrue(written.isEmpty());
         assertEquals(SEED, context.source());
+    }
+
+    /** A record with a method answering itself, so its class reads as a chain, as the SDK's {@code Point} does. */
+    public record Spot(int x, int y) {
+        public Spot plus(int d) {
+            return new Spot(x + d, y + d);
+        }
+    }
+
+    @Test
+    void aDeclaredTypeIsWrittenByItsFactoryThoughItHasLinks() {
+        List<JavaValue> written = new ArrayList<>();
+        ValueGrammar grammar = ValueGrammar.of(List.of(), List.of(ComponentType.part(Spot.class).writtenAsRecord()));
+        HostValueContext context = HostValueContext.of(Spot.class, grammar, "new Spot(0, 0)", null, written::add);
+
+        assertEquals(Optional.empty(), context.set(new Spot(120, 80)));
+
+        assertEquals(Optional.of(new Spot(120, 80)), context.value(Spot.class));
+        assertTrue(written.getLast().source().contains("120, 80"), written.getLast().source());
     }
 
     @Test

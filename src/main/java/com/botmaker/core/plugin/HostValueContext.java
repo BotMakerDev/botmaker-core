@@ -211,7 +211,7 @@ public final class HostValueContext implements ValueContext {
      */
     @Override
     public Optional<String> set(Object value) {
-        Optional<String> refused = ConstantValues.chained(value);
+        Optional<String> refused = ConstantValues.chained(grammar, value);
         Optional<JavaValue> tree = refused.isPresent() ? Optional.empty()
                 : ConstantValues.write(grammar, constants, form, value);
         if (refused.isEmpty() && tree.isEmpty()) refused = Optional.of(ConstantValues.refusal(grammar, form, value));
