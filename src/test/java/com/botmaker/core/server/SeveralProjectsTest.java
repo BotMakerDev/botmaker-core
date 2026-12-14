@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -201,6 +202,9 @@ class SeveralProjectsTest {
                 awaitTrue(() -> heard.stream().anyMatch(event -> event instanceof CoreEvent.RunsStarted told
                         && told.asked().equals("home-2")), () -> "a's client heard its project start it: " + heard);
             }
+            // The run releases its live-runs entry on its own thread once its bot ends: left to race, it writes
+            // into the folder while JUnit deletes it (CI, 2026-12-14).
+            awaitTrue(() -> liveRuns(data.resolve("live-runs")) == 0, () -> "the run never released its entry");
         } finally {
             if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
             else System.setProperty(UserDirs.DATA_PROPERTY, before);
@@ -510,6 +514,16 @@ class SeveralProjectsTest {
         while (!done.getAsBoolean()) {
             assertTrue(System.nanoTime() < until, why);
             Thread.sleep(20);
+        }
+    }
+
+    /** How many runs {@code dir} still lists: its {@code .json} entries. */
+    private static long liveRuns(Path dir) {
+        if (!Files.isDirectory(dir)) return 0;
+        try (Stream<Path> files = Files.list(dir)) {
+            return files.filter(file -> file.getFileName().toString().endsWith(".json")).count();
+        } catch (IOException e) {
+            return -1;
         }
     }
 
