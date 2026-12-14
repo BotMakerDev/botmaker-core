@@ -3,6 +3,8 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.plugin.api.value.ComponentType;
 import com.botmaker.java.grammar.JavaNames;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -49,7 +51,7 @@ class HostValueContextConstantsTest {
     void aValueEqualToAConstantIsWrittenAsTheConstantWithItsImport() {
         List<String> written = new ArrayList<>();
         HostValueContext context = HostValueContext.of(FORM, GRAMMAR, "", null,
-                value -> { written.add(value.source()); written.addAll(value.imports()); }, () -> CONSTANTS);
+                value -> { written.add(value.source()); written.addAll(TestImports.names(value)); }, () -> CONSTANTS);
 
         context.set(new Picture("images/ore.png"));
 

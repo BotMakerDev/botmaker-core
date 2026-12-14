@@ -39,6 +39,7 @@ import org.eclipse.jdt.core.dom.ExpressionStatement;
 import org.eclipse.jdt.core.dom.IfStatement;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.PostfixExpression;
 import org.eclipse.jdt.core.dom.PrefixExpression;
 import org.eclipse.jdt.core.dom.QualifiedName;
@@ -181,12 +182,12 @@ final class StatementEdits {
      * Inserts a statement the host built as a tree — a recorded call, whose classes came from the plugin that
      * declared it — with exactly {@code imports}. One edit, so one undo step.
      */
-    void insertStatement(String bodyId, int index, Statement statement, List<String> imports) {
+    void insertStatement(String bodyId, int index, Statement statement, List<Name> imports) {
         ASTNode targetBody = gate.nodeAt(bodyId);
         if (statement == null || targetBody == null) return;
         gate.insert(targetBody, EditKind.BODY, false, (cu, code) -> {
             EditContext ctx = gate.ctx(cu);
-            for (String qualified : imports) ctx.addImport(qualified);
+            imports.forEach(ctx::addImport);
             ASTRewrite rewriter = ctx.rewriter();
             Statement copied = (Statement) JavaLevel.copy(cu.getAST(), statement);
             ListRewrite listRewrite = AstRewriteHelper.getListRewriteForBody(rewriter, targetBody);

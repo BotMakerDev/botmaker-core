@@ -4,7 +4,9 @@
 package com.botmaker.core.project.params;
 
 import com.botmaker.core.project.managed.ManagedHolders;
+import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.ValueTypes;
@@ -23,6 +25,7 @@ import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
@@ -32,10 +35,8 @@ import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * The rewrites the Parameters window makes on a bot's {@code @Pools} group (2026-11-16, spec
@@ -61,17 +62,17 @@ public final class PoolEdits {
      * @param element    each element's type: the parameter's, or its list's element with {@code take}
      * @param all        every constant of {@code element}, new ones included; {@code elements} is then not written
      * @param elements   the elements as the grammar writes each
-     * @param imports    what the elements name
+     * @param imports    what the elements name, each a name node carried as the reading gave it
      * @param take       how many elements a run takes; {@code 0} for one
      * @param each       how many live runs share one element
      * @param rotates    the least recently used element first, rather than the run's last one
      */
     public record Shape(String group, String name, String fillsClass, String fills, Type parameter, Type element,
-                        boolean all, List<String> elements, List<String> imports, int take, int each, boolean rotates) {
+                        boolean all, List<String> elements, List<Name> imports, int take, int each, boolean rotates) {
 
         public Shape {
             elements = List.copyOf(elements);
-            imports = List.copyOf(imports);
+            imports = ImportNodes.distinct(imports);
             each = Math.max(1, each);
             take = Math.max(0, take);
         }
@@ -80,7 +81,7 @@ public final class PoolEdits {
         public static Optional<Shape> of(PoolReader.Reading reading) {
             if (!reading.reads() || reading.fills().isEmpty()) return Optional.empty();
             PoolReader.Filled filled = reading.fills().get();
-            Set<String> imports = new LinkedHashSet<>();
+            List<Name> imports = new ArrayList<>();
             List<String> elements = new ArrayList<>();
             if (reading.allOf().isEmpty()) {
                 for (JavaValue value : reading.elements()) {
@@ -90,7 +91,7 @@ public final class PoolEdits {
             }
             return Optional.of(new Shape(simpleName(reading.group()), reading.method(), simpleName(filled.owner()),
                     filled.method(), filled.type(), filled.element(), reading.allOf().isPresent(), elements,
-                    List.copyOf(imports), reading.take(), reading.each(), reading.rotates()));
+                    imports, reading.take(), reading.each(), reading.rotates()));
         }
 
         /** The same pool with no element listed: its starting copy's, which deals nothing until this PC lists some. */
@@ -99,7 +100,7 @@ public final class PoolEdits {
         }
 
         /** The same pool listing {@code listed}, which names {@code named}. */
-        public Shape withElements(List<String> listed, List<String> named) {
+        public Shape withElements(List<String> listed, List<Name> named) {
             // A run cannot take more than are listed: the reader refuses take(3) of two.
             int taking = take > 0 && !listed.isEmpty() ? Math.min(take, listed.size()) : take;
             return new Shape(group, name, fillsClass, fills, parameter, element, all, listed, named, taking, each,
@@ -151,7 +152,7 @@ public final class PoolEdits {
         modifiers.add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
         modifiers.add(ast.newModifier(Modifier.ModifierKeyword.FINAL_KEYWORD));
         return ManagedHolders.unit(ast, pack,
-                Set.of(Pools.class.getCanonicalName()), group);
+                ImportNodes.all(ast, Pools.class), group);
     }
 
     /**
@@ -178,8 +179,8 @@ public final class PoolEdits {
         TypeDeclaration type = group(unit, shape.group());
         if (type == null) return source;
         MethodDeclaration was = method(type, shape.name());
-        Set<String> imports = new LinkedHashSet<>(shape.imports());
-        imports.add(Pool.class.getCanonicalName());
+        List<Name> imports = new ArrayList<>(shape.imports());
+        ImportNodes.of(ast, Pool.class).ifPresent(pool -> ImportNodes.add(imports, pool));
         List<Expression> kept = keepListed && !shape.all() && was != null ? listed(was) : List.of();
         Optional<Expression> chain = chain(ast, shape, imports);
         if (chain.isPresent() && !kept.isEmpty()) {
@@ -216,7 +217,7 @@ public final class PoolEdits {
                 AstRewriteHelper.applyRewrite(rewrite, source));
         CompilationUnit reparsed = BotParser.syntax(written);
         ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
-        JavaParameterEdits.addImports(reparsed, importing, List.copyOf(imports));
+        ImportManager.addImports(reparsed, importing, imports);
         return AstRewriteHelper.applyRewrite(importing, written);
     }
 
@@ -236,7 +237,7 @@ public final class PoolEdits {
      * Only shown, never written back: {@link #put} writes the tree.
      */
     public static Optional<String> shown(Shape shape) {
-        return chain(JavaLevel.LATEST.newAst(), shape, new LinkedHashSet<>()).map(Expression::toString);
+        return chain(JavaLevel.LATEST.newAst(), shape, new ArrayList<>()).map(Expression::toString);
     }
 
     /** Whether {@code source}'s group {@code group} has a method {@code name}. */
@@ -247,7 +248,7 @@ public final class PoolEdits {
 
     /** {@code Pool.of(…)} or {@code Pool.all(X.class)}, then its steps, then {@code fills(Group::parameter)}. */
     @SuppressWarnings("unchecked")
-    private static Optional<Expression> chain(AST ast, Shape shape, Set<String> imports) {
+    private static Optional<Expression> chain(AST ast, Shape shape, List<Name> imports) {
         MethodInvocation root = ast.newMethodInvocation();
         root.setExpression(ast.newSimpleName(Pool.class.getSimpleName()));
         Optional<org.eclipse.jdt.core.dom.Type> element = ValueTypes.node(ast, boxed(shape.element()), imports);

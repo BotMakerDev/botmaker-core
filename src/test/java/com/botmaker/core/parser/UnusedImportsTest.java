@@ -100,9 +100,7 @@ class UnusedImportsTest {
     }
 
     @Test
-    void aBinaryNameReachingAddImportIsWrittenCanonical() {
-        assertEquals("import java.util.Map.Entry;", importWrittenBy(
-                (cu, rewrite) -> ImportManager.addImport(cu, rewrite, "java.util.Map$Entry")));
+    void aNestedClassIsImportedByItsCanonicalName() {
         assertEquals("import java.util.Map.Entry;", importWrittenBy(
                 (cu, rewrite) -> ImportManager.addImport(cu, rewrite, java.util.Map.Entry.class)));
     }
@@ -117,8 +115,8 @@ class UnusedImportsTest {
                 """;
         CompilationUnit cu = BotParser.SYNTAX.parse(null, code);
         ASTRewrite rewrite = ASTRewrite.create(cu.getAST());
-        ImportManager.addImport(cu, rewrite, "java.util.List");
-        ImportManager.addImport(cu, rewrite, "java.util.List");
+        ImportManager.addImport(cu, rewrite, cu.getAST().newName("java.util.List"));
+        ImportManager.addImport(cu, rewrite, cu.getAST().newName("java.util.List"));
         String written = AstRewriteHelper.applyRewrite(rewrite, code);
         assertEquals(1, written.lines().filter(line -> line.equals("import java.util.List;")).count(), written);
     }

@@ -8,7 +8,12 @@ import com.botmaker.core.project.managed.BotMethods;
 import com.botmaker.core.project.managed.ManagedSets;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.index.nav.Refactor;
+import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.source.PluginValues.MethodWrite;
+import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.Name;
+import org.eclipse.jdt.core.dom.SimpleName;
 
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -31,7 +36,7 @@ final class MethodWrites {
     MethodWrite create(String id, String group, String className, String method) {
         BotIndex index = writes.index();
         String returns = null;
-        String imported = null;
+        Name imported = null;
         String first = null;
         if (id != null || group != null) {
             Optional<ManagedSets.Group> found = ManagedSets.group(index, id, group);
@@ -40,8 +45,7 @@ final class MethodWrites {
                 return new MethodWrite(null, found.get().qualified() + " has no constant to return.");
             }
             returns = found.get().qualified();
-            String canonical = canonical(index, found.get());
-            imported = canonical.substring(0, canonical.length() - group.length() - 1);
+            imported = imported(index, found.get());
             first = found.get().members().getFirst().name();
         }
         return written(index, className, method, returns, imported, first);
@@ -53,7 +57,7 @@ final class MethodWrites {
     }
 
     /** {@link BotMethods#create}'s method written into the bot, creating its class when there is none. */
-    private MethodWrite written(BotIndex index, String className, String method, String returns, String imported,
+    private MethodWrite written(BotIndex index, String className, String method, String returns, Name imported,
                                 String first) {
         Path file = className == null ? null : config.mainPackageDir().resolve(className + ".java");
         Refactor.Outcome planned = BotMethods.create(index, config.mainPackage(), file, className, method, returns,
@@ -78,6 +82,20 @@ final class MethodWrites {
         Optional<String> refused = writes.apply(planned);
         return refused.isPresent() ? new MethodWrite(null, refused.get())
                 : new MethodWrite(className + "::" + method, null);
+    }
+
+    /**
+     * The import of a nested enum's top-level class — {@code com.bot.plugins.sdk.Activities} — built from its file's
+     * package node; a simple name in the default package, which needs none.
+     */
+    private static Name imported(BotIndex index, ManagedSets.Group group) {
+        AST ast = JavaLevel.LATEST.newAst();
+        return index.read(units -> {
+            CompilationUnit unit = units.get(group.file());
+            SimpleName top = ast.newSimpleName(group.className());
+            return unit == null || unit.getPackage() == null ? top
+                    : ast.newQualifiedName(JavaLevel.copy(ast, unit.getPackage().getName()), top);
+        });
     }
 
     /** The canonical name of a nested enum — {@code com.bot.plugins.sdk.Activities.Collect}. */

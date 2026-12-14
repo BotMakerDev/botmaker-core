@@ -3,15 +3,19 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.core.TestImports;
 import com.botmaker.core.project.params.TestValues;
 import com.botmaker.core.project.params.ParameterRow;
 import com.botmaker.core.project.params.JavaParameterSource;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.core.project.params.BotRecords;
 import com.botmaker.java.grammar.ValueTypes;
+import com.botmaker.java.parse.JavaLevel;
+import org.eclipse.jdt.core.dom.Name;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -186,7 +190,9 @@ class JavaParameterSourceTest {
         assertEquals(ValueTypes.mapOf(TestValues.TEXT, ValueTypes.listOf(TestValues.DURATION)), parameter.form());
         // A leaf by its simple name; the import is what a declaration adds beside it.
         assertEquals("java.util.Map<String, java.util.List<Duration>>", ValueTypes.sourceName(parameter.form()));
-        assertEquals(List.of("java.time.Duration"), TestValues.GRAMMAR.imports(parameter.form()));
+        List<Name> imports = new ArrayList<>();
+        ValueTypes.node(JavaLevel.LATEST.newAst(), parameter.form(), imports).orElseThrow();
+        assertTrue(TestImports.names(imports).contains("java.time.Duration"), imports.toString());
     }
 
     /**

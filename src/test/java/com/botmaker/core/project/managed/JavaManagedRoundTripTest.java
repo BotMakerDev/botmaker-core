@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.managed;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.core.project.managed.JavaManagedSource;
 import com.botmaker.core.project.managed.TestValue;
 import com.botmaker.core.project.managed.ManagedMethod;
@@ -202,7 +204,7 @@ class JavaManagedRoundTripTest {
 
     /** Java as a value to write, kept as written and naming {@code imports}. */
     private static JavaValue java(String source, String... imports) {
-        return new JavaValue(JavaValue.parse(source).orElseThrow().node(), List.of(imports), source);
+        return new JavaValue(JavaValue.parse(source).orElseThrow().node(), TestImports.nodes(imports), source);
     }
 
     @Test

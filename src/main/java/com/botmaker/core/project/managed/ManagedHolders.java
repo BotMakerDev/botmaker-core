@@ -20,6 +20,7 @@ import com.botmaker.plugin.api.source.ManagedParam;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.core.plugin.DuplicatePlugins;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamDeclarations;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -41,6 +42,8 @@ import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
+import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.NormalAnnotation;
 import org.eclipse.jdt.core.dom.PackageDeclaration;
 import org.eclipse.jdt.core.dom.ReturnStatement;
@@ -56,12 +59,12 @@ import javax.lang.model.SourceVersion;
 import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * The class a plugin's managed values live in, written by the host when a project has none
@@ -111,7 +114,7 @@ public final class ManagedHolders {
         }
         String folder = segment.replace('.', '/');
         AST ast = JavaLevel.LATEST.newAst();
-        TreeSet<String> imports = new TreeSet<>();
+        List<Name> imports = new ArrayList<>();
         // A parameter is a method of its plugin's group in params/ (2026-11-04), never a field of the holder.
         if (value instanceof ManagedParam<?>) {
             String pkg = config.parametersPackage() + "." + segment;
@@ -143,7 +146,7 @@ public final class ManagedHolders {
                                     + " is not a value BotMaker can be given a file for.");
         }
         AST ast = JavaLevel.LATEST.newAst();
-        TreeSet<String> imports = new TreeSet<>();
+        List<Name> imports = new ArrayList<>();
         AbstractTypeDeclaration written;
         try {
             written = value instanceof ManagedOpenSet.OneEnum<?> ? enumHolder(ast, plugin, value, imports)
@@ -161,9 +164,11 @@ public final class ManagedHolders {
 
     /**
      * One file's unit — its package (none when {@code pkg} is empty), the imports it needs and its one type — as
-     * source. Every new file of the bot is built through this.
+     * source. Every new file of the bot is built through this; its imports, name nodes of any tree, are copied in
+     * once each, in name order.
      */
-    public static String unit(AST ast, String pkg, Set<String> imports, AbstractTypeDeclaration written) {
+    public static String unit(AST ast, String pkg, Collection<? extends Name> imports,
+                              AbstractTypeDeclaration written) {
         CompilationUnit unit = ast.newCompilationUnit();
         if (pkg != null && !pkg.isEmpty()) {
             PackageDeclaration declaration = ast.newPackageDeclaration();
@@ -172,10 +177,10 @@ public final class ManagedHolders {
         }
         @SuppressWarnings("unchecked")
         List<ImportDeclaration> importList = unit.imports();
-        for (String name : imports) {
+        for (Name name : sorted(imports)) {
             if (isImplicit(name, pkg)) continue;
             ImportDeclaration each = ast.newImportDeclaration();
-            each.setName(ast.newName(name));
+            each.setName(JavaLevel.copy(ast, name));
             importList.add(each);
         }
         @SuppressWarnings("unchecked")
@@ -191,7 +196,7 @@ public final class ManagedHolders {
      */
     private static TypeDeclaration groupClass(AST ast, PluginCoordinate plugin, String holder,
                                               List<ManagedValue<?>> declared, ValueGrammar grammar,
-                                              TreeSet<String> imports) {
+                                              List<Name> imports) {
         TypeDeclaration type = groupShell(ast, plugin, holder, imports);
         @SuppressWarnings("unchecked")
         List<BodyDeclaration> members = type.bodyDeclarations();
@@ -217,14 +222,14 @@ public final class ManagedHolders {
         String segment = segment(plugin);
         if (segment == null || holder == null) return null;
         AST ast = JavaLevel.LATEST.newAst();
-        TreeSet<String> imports = new TreeSet<>();
+        List<Name> imports = new ArrayList<>();
         TypeDeclaration group = groupShell(ast, plugin, holder, imports);
         return unit(ast, config.parametersPackage() + "." + segment, imports, group);
     }
 
     /** {@code @Param public class <holder>} with its doc comment and no member. */
     private static TypeDeclaration groupShell(AST ast, PluginCoordinate plugin, String holder,
-                                              TreeSet<String> imports) {
+                                              List<Name> imports) {
         TypeDeclaration type = ast.newTypeDeclaration();
         type.setName(ast.newSimpleName(holder));
         type.setJavadoc(javadoc(ast, List.of("Parameters of " + plugin + " for this bot, each one method, whole: its"
@@ -236,7 +241,7 @@ public final class ManagedHolders {
         param.setTypeName(ast.newSimpleName(Param.class.getSimpleName()));
         modifiers.add(param);
         modifiers.add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
-        imports.add(Param.class.getCanonicalName());
+        importing(ast, imports, Param.class);
         return type;
     }
 
@@ -244,7 +249,7 @@ public final class ManagedHolders {
      * An enum set's holder: {@code @SdkValue(…) public enum Outcomes implements Outcome {}} — no constant yet,
      * and nothing else, since a constant's name is all of it. Null when the element type has no node.
      */
-    private static EnumDeclaration enumHolder(AST ast, PluginCoordinate plugin, ManagedValue<?> value, Set<String> imports) {
+    private static EnumDeclaration enumHolder(AST ast, PluginCoordinate plugin, ManagedValue<?> value, List<Name> imports) {
         org.eclipse.jdt.core.dom.Type element = ValueTypes.node(ast, value.type(), imports).orElse(null);
         if (element == null) return null;
         EnumDeclaration type = ast.newEnumDeclaration();
@@ -266,7 +271,7 @@ public final class ManagedHolders {
      */
     private static TypeDeclaration classHolder(AST ast, PluginCoordinate plugin, ManagedValue<?> value,
                                                List<ManagedValue<?>> declared, ValueGrammar grammar,
-                                               TreeSet<String> imports) {
+                                               List<Name> imports) {
         String holder = value.holder();
         TypeDeclaration type = ast.newTypeDeclaration();
         type.setName(ast.newSimpleName(holder));
@@ -367,10 +372,10 @@ public final class ManagedHolders {
         Optional<TypeDeclaration> type = holderType(cu, value);
         if (type.isEmpty() || carriesMark(type.get(), value)) return Optional.empty();
         ASTRewrite rewriter = ASTRewrite.create(cu.getAST());
-        Set<String> imports = new TreeSet<>();
+        List<Name> imports = new ArrayList<>();
         rewriter.getListRewrite(type.get(), TypeDeclaration.MODIFIERS2_PROPERTY)
                 .insertFirst(mark(cu.getAST(), value, imports), null);
-        imports.forEach(name -> ImportManager.addImport(cu, rewriter, name));
+        ImportManager.addImports(cu, rewriter, sorted(imports));
         return Optional.of(AstRewriteHelper.applyRewrite(rewriter, source));
     }
 
@@ -392,12 +397,12 @@ public final class ManagedHolders {
     }
 
     /** {@code value}'s mark, {@code @SdkValue(SdkValue.Id.SETTINGS)}, its import added to {@code imports}. */
-    private static SingleMemberAnnotation mark(AST ast, ManagedValue<?> value, Set<String> imports) {
+    private static SingleMemberAnnotation mark(AST ast, ManagedValue<?> value, List<Name> imports) {
         SingleMemberAnnotation annotation = ast.newSingleMemberAnnotation();
         ManagedIds.Typed id = ManagedIds.Typed.of(value);
         annotation.setTypeName(ast.newSimpleName(id.markerSimple()));
         annotation.setValue(ast.newName(id.markerSimple() + "." + id.enumSimple() + "." + id.constant()));
-        imports.add(id.markerCanonical());
+        ImportNodes.add(imports, ast.newName(id.markerCanonical()));
         return annotation;
     }
 
@@ -465,13 +470,13 @@ public final class ManagedHolders {
      * {@code imports}; null when the type has no node or no fresh value.
      */
     private static MethodDeclaration method(AST ast, ManagedMethod<?> value, ValueGrammar grammar,
-                                            TreeSet<String> imports) {
+                                            List<Name> imports) {
         // Its whole type: List<Launcher>, which value.type()'s List would write raw and no reader could edit.
         Type type = value.form();
         JavaValue fresh = (value.initial() != null ? grammar.spell(type, value.initial())
                 : grammar.freshSpelling(type)).orElse(null);
         if (fresh == null) return null;
-        Set<String> needed = new LinkedHashSet<>();
+        List<Name> needed = new ArrayList<>();
         org.eclipse.jdt.core.dom.Type returnType = ValueTypes.node(ast, type, needed).orElse(null);
         if (returnType == null) return null;
 
@@ -502,12 +507,12 @@ public final class ManagedHolders {
      * {@code imports}; null when its type has no node or its first value no spelling.
      */
     private static MethodDeclaration paramMethod(AST ast, ManagedParam<?> value, ValueGrammar grammar,
-                                                 Set<String> imports) {
+                                                 List<Name> imports) {
         Type type = value.form();
         JavaValue first = (value.initial() != null ? grammar.spell(type, value.initial())
                 : grammar.freshSpelling(type)).orElse(null);
         if (first == null) return null;
-        Set<String> needed = new LinkedHashSet<>();
+        List<Name> needed = new ArrayList<>();
         org.eclipse.jdt.core.dom.Type returnType = ValueTypes.node(ast, type, needed).orElse(null);
         if (returnType == null) return null;
 
@@ -533,13 +538,13 @@ public final class ManagedHolders {
     }
 
     /** {@code @Param.Shown(…)} as the plugin declared it, each member only when it says something; null for none. */
-    private static Annotation shown(AST ast, ManagedParam<?> value, Set<String> imports) {
+    private static Annotation shown(AST ast, ManagedParam<?> value, List<Name> imports) {
         List<MemberValuePair> members = new ArrayList<>();
         if (!value.description().isBlank()) {
             members.add(member(ast, "description", string(ast, value.description())));
         }
         if (members.isEmpty()) return null;
-        imports.add(Param.class.getCanonicalName());
+        importing(ast, imports, Param.class);
         NormalAnnotation annotation = ast.newNormalAnnotation();
         annotation.setTypeName(ast.newName(Param.class.getSimpleName() + "." + Param.Shown.class.getSimpleName()));
         @SuppressWarnings("unchecked")
@@ -582,7 +587,7 @@ public final class ManagedHolders {
     }
 
     private static String withMember(String source, String className, ManagedValue<?> value,
-                                     java.util.function.BiFunction<AST, TreeSet<String>, MethodDeclaration> written) {
+                                     java.util.function.BiFunction<AST, List<Name>, MethodDeclaration> written) {
         CompilationUnit unit = com.botmaker.java.parse.BotParser.syntax(source);
         AST ast = unit.getAST();
         TypeDeclaration holder = null;
@@ -596,7 +601,7 @@ public final class ManagedHolders {
                 .anyMatch(each -> each.getName().getIdentifier().equals(name))) {
             return source;
         }
-        TreeSet<String> imports = new TreeSet<>();
+        List<Name> imports = new ArrayList<>();
         MethodDeclaration method = written.apply(ast, imports);
         if (method == null) return source;
         org.eclipse.jdt.core.dom.rewrite.ASTRewrite rewrite = org.eclipse.jdt.core.dom.rewrite.ASTRewrite.create(ast);
@@ -614,10 +619,7 @@ public final class ManagedHolders {
         if (lastMethod != null) body.insertAfter(method, lastMethod, null);
         else if (constructor != null) body.insertBefore(method, constructor, null);
         else body.insertLast(method, null);
-        String pkg = unit.getPackage() == null ? "" : unit.getPackage().getName().getFullyQualifiedName();
-        for (String each : imports) {
-            if (!isImplicit(each, pkg)) ImportManager.addImport(unit, rewrite, each);
-        }
+        ImportManager.addImports(unit, rewrite, sorted(imports));
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 
@@ -819,9 +821,22 @@ public final class ManagedHolders {
         return SourceVersion.isIdentifier(name) && !SourceVersion.isKeyword(name) ? name : null;
     }
 
-    private static boolean isImplicit(String name, String pkg) {
-        int dot = name.lastIndexOf('.');
-        String owner = dot < 0 ? "" : name.substring(0, dot);
+    /** Whether {@code name} needs no import in package {@code pkg}: a simple name, {@code java.lang}'s or its own. */
+    private static boolean isImplicit(Name name, String pkg) {
+        if (!(name instanceof QualifiedName qualified)) return true;
+        String owner = qualified.getQualifier().getFullyQualifiedName();
         return owner.equals("java.lang") || owner.equals(pkg);
+    }
+
+    /** {@code type}'s import, as a node of {@code ast}, added to {@code imports}. */
+    /** The imports once each, by name: the order a new or a grown import block is written in. */
+    private static List<Name> sorted(Collection<? extends Name> imports) {
+        List<Name> sorted = new ArrayList<>(ImportNodes.distinct(imports));
+        sorted.sort(Comparator.comparing(Name::getFullyQualifiedName));
+        return sorted;
+    }
+
+    private static void importing(AST ast, List<Name> imports, Class<?> type) {
+        ImportNodes.of(ast, type).ifPresent(name -> ImportNodes.add(imports, name));
     }
 }

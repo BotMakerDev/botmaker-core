@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.core.project.params.TestValues;
 import com.botmaker.core.project.params.JavaParameterEdits;
 import com.botmaker.core.project.params.JavaParameterSource;
@@ -73,7 +75,7 @@ class JavaParameterEditsTest {
 
     /** Java as a value to write, kept as written and naming {@code imports}. */
     private static JavaValue java(String source, String... imports) {
-        return new JavaValue(JavaValue.parse(source).orElseThrow().node(), List.of(imports), source);
+        return new JavaValue(JavaValue.parse(source).orElseThrow().node(), TestImports.nodes(imports), source);
     }
 
     // ---- values ---------------------------------------------------------------------------------------

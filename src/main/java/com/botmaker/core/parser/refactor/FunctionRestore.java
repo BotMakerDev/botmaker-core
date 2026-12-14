@@ -8,6 +8,7 @@ import com.botmaker.core.project.vcs.ProjectVcs;
 import com.botmaker.core.project.vcs.VersionReader;
 import com.botmaker.java.edit.EditContext;
 import com.botmaker.java.edit.refactor.ReviewMarks;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.TypeNodes;
 import com.botmaker.java.parse.BotParser;
@@ -15,6 +16,7 @@ import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
@@ -51,7 +53,7 @@ public final class FunctionRestore {
     }
 
     /** The function as an earlier version wrote it, the version's title, and the imports the declaration names. */
-    private record Earlier(String version, String declaration, List<String> imports) {}
+    private record Earlier(String version, String declaration, List<Name> imports) {}
 
     /**
      * {@code source}, the text of {@code file} in the project at {@code projectDir}, with its function
@@ -73,7 +75,7 @@ public final class FunctionRestore {
         EditContext ctx = EditContext.of(unit, null, PluginHost.typesOnly());
         ctx.rewriter().replace(target,
                 ctx.rewriter().createStringPlaceholder(earlier.declaration(), target.getNodeType()), null);
-        for (String name : earlier.imports()) ctx.addImport(name);
+        earlier.imports().forEach(ctx::addImport);
         String rewritten = ctx.applyTo(source);
         // Same rule as every other rewrite: a result that does not parse is not written.
         if (rewritten == null || SourceParser.hasSyntaxErrors(BotParser.syntax(rewritten))) {
@@ -121,12 +123,11 @@ public final class FunctionRestore {
                 if (ReviewMarks.openEntriesOf(method).stream().anyMatch(entries::contains)) continue;
                 String text = source.substring(method.getStartPosition(),
                         method.getStartPosition() + method.getLength());
-                List<String> imports = new ArrayList<>();
+                List<Name> imports = new ArrayList<>();
                 for (Object each : unit.imports()) {
                     ImportDeclaration imported = (ImportDeclaration) each;
                     if (imported.isStatic() || imported.isOnDemand()) continue;
-                    String qualified = imported.getName().getFullyQualifiedName();
-                    if (names(method, qualified.substring(qualified.lastIndexOf('.') + 1))) imports.add(qualified);
+                    if (names(method, ImportNodes.simple(imported.getName()))) imports.add(imported.getName());
                 }
                 return new Earlier(version, text, List.copyOf(imports));
             }

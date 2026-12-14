@@ -16,6 +16,7 @@ import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.BotAnnotation;
 import com.botmaker.java.grammar.Factory;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.SourceParser;
@@ -33,6 +34,7 @@ import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.MemberValuePair;
@@ -438,7 +440,7 @@ public final class MigrationSteps {
      * and what that needs added to {@code imports}; empty when a part cannot be written.
      */
     public static Optional<MethodDeclaration> method(ValueGrammar grammar, AST ast, Step step, String name,
-                                                     Set<String> imports) {
+                                                     List<Name> imports) {
         Shape shape = shape(grammar, step.from(), step.to());
         Optional<org.eclipse.jdt.core.dom.Type> source = ValueTypes.node(ast, step.from(), imports);
         Optional<org.eclipse.jdt.core.dom.Type> target = ValueTypes.node(ast, step.to(), imports);
@@ -471,13 +473,13 @@ public final class MigrationSteps {
         ret.setExpression(returned.get());
         statements(body).add(ret);
         method.setBody(body);
-        imports.add(Migrate.class.getName());
+        ImportNodes.of(ast, Migrate.class).ifPresent(migrate -> ImportNodes.add(imports, migrate));
         return Optional.of(method);
     }
 
     /** One parameter per old part, typed as its part or as the type it migrates to; the new type's call over them. */
     private static Optional<Expression> calls(ValueGrammar grammar, AST ast, MethodDeclaration method, Class<?> to,
-                                              Shape.Parts shape, List<Choice> choices, Set<String> imports) {
+                                              Shape.Parts shape, List<Choice> choices, List<Name> imports) {
         List<String> names = parameterNames(shape.from());
         List<Class<?>> forms = new ArrayList<>(shape.from().stream().<Class<?>>map(Part::type).toList());
         List<JavaValue> written = new ArrayList<>();
@@ -510,7 +512,7 @@ public final class MigrationSteps {
 
     /** The one constant as {@code old}; a {@code switch} over it, one arm per old constant. */
     private static Optional<Expression> arms(ValueGrammar grammar, AST ast, MethodDeclaration method, Step.Arms step,
-                                             Set<String> imports) {
+                                             List<Name> imports) {
         Optional<org.eclipse.jdt.core.dom.Type> form = ValueTypes.node(ast, step.from(), imports);
         if (form.isEmpty()) return Optional.empty();
         SingleVariableDeclaration parameter = ast.newSingleVariableDeclaration();
@@ -768,7 +770,7 @@ public final class MigrationSteps {
         MethodDeclaration replaced = over == null ? null : declared(holder, over);
         String name = replaced != null ? replaced.getName().getIdentifier() : freeName(holder, step);
         AST ast = unit.getAST();
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         Optional<MethodDeclaration> method = method(grammar, ast, step, name, imports);
         if (method.isEmpty()) return null;
         ASTRewrite rewrite = ASTRewrite.create(ast);
@@ -778,7 +780,7 @@ public final class MigrationSteps {
             ListRewrite body = rewrite.getListRewrite(holder, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
             body.insertLast(method.get(), null);
         }
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        ImportManager.addImports(unit, rewrite, imports);
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 

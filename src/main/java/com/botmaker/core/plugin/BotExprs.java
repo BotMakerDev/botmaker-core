@@ -7,6 +7,7 @@ import com.botmaker.bot.params.Params;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.java.grammar.BotNames;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.ValueTypes;
@@ -133,7 +134,8 @@ public final class BotExprs {
             reference.setExpression(ast.newSimpleName(parameter.className()));
             reference.setName(ast.newSimpleName(parameter.name()));
             String pkg = packages.getOrDefault(parameter.file(), "");
-            List<String> imports = pkg.isEmpty() ? List.of() : List.of(pkg + "." + parameter.className());
+            List<Name> imports = pkg.isEmpty() ? List.of()
+                    : List.of(ast.newQualifiedName(ast.newName(pkg), ast.newSimpleName(parameter.className())));
             out.add(HostExpr.written(type, new HostExpr.Parameter(parameter.className() + " › " + parameter.name(),
                     reference, imports), asReference ? standIn(type, reference.toString()) : Optional::empty));
         }
@@ -230,11 +232,11 @@ public final class BotExprs {
             return (owners.size() == 1 ? Optional.<Class<?>>of(owners.getFirst()) : Optional.<Class<?>>empty())
                     .filter(owning -> declares(owning, name, wanted, answers))
                     .map(owning -> HostExpr.written(type, new HostExpr.MethodRef(label, referenceTo(owning, name),
-                            List.of(top(owning).getCanonicalName())),
+                            ImportNodes.of(JavaLevel.LATEST.newAst(), top(owning)).stream().toList()),
                             standIn(type, owning.getCanonicalName() + "::" + name)));
         }
         Expression node = JavaLevel.copy(JavaLevel.LATEST.newAst(), parsed);
-        List<String> imports = found.get().isEmpty() ? List.of() : List.of(found.get());
+        List<Name> imports = found.get().isEmpty() ? List.of() : List.of(node.getAST().newName(found.get()));
         return Optional.of(HostExpr.written(type, new HostExpr.MethodRef(label, node, imports), standIn(type, label)));
     }
 
@@ -322,7 +324,7 @@ public final class BotExprs {
         });
         if (found.isEmpty()) return Optional.empty();
         Expression node = JavaLevel.copy(JavaLevel.LATEST.newAst(), parsed);
-        List<String> imports = found.get().isEmpty() ? List.of() : List.of(found.get());
+        List<Name> imports = found.get().isEmpty() ? List.of() : List.of(node.getAST().newName(found.get()));
         return Optional.of(HostExpr.written(type, new HostExpr.Constant(typed, node, imports), Optional::empty));
     }
 

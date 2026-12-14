@@ -29,6 +29,7 @@ import org.eclipse.jdt.core.dom.EnumConstantDeclaration;
 import org.eclipse.jdt.core.dom.EnumDeclaration;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
@@ -475,7 +476,7 @@ public final class ManagedSets {
         AbstractTypeDeclaration target = topLevel(unit, className);
         if (target instanceof EnumDeclaration enumeration) return addedConstant(source, unit, enumeration, name);
         if (!(target instanceof TypeDeclaration holder) || initializer == null) return source;
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         Optional<org.eclipse.jdt.core.dom.Type> declared = ValueTypes.node(ast, type, imports);
         if (declared.isEmpty()) return source;
 
@@ -494,7 +495,7 @@ public final class ManagedSets {
         if (fields.length == 0) body.insertFirst(field, null);
         else body.insertAfter(field, fields[fields.length - 1], null);
         imports.addAll(initializer.imports());
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        ImportManager.addImports(unit, rewrite, imports);
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 
@@ -543,7 +544,7 @@ public final class ManagedSets {
         CompilationUnit unit = BotParser.syntax(source);
         AST ast = unit.getAST();
         if (!(topLevel(unit, className) instanceof TypeDeclaration holder)) return source;
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         EnumDeclaration nested = ast.newEnumDeclaration();
         nested.setName(ast.newSimpleName(name));
         @SuppressWarnings("unchecked")
@@ -569,7 +570,7 @@ public final class ManagedSets {
         for (Object each : holder.bodyDeclarations()) if (each instanceof EnumDeclaration e) last = e;
         if (last == null) body.insertFirst(nested, null);
         else body.insertAfter(nested, last, null);
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        ImportManager.addImports(unit, rewrite, imports);
         // The rewrite writes a new node flat, "implements Outcome{NEXT,WON}": only what it added is laid out.
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }

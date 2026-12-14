@@ -20,6 +20,7 @@ import com.botmaker.java.edit.palette.BlockCategory;
 import com.botmaker.java.edit.palette.BlockType;
 import com.botmaker.java.edit.palette.ExpressionCatalog;
 import com.botmaker.java.edit.palette.ExpressionType;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.parse.BotParser;
@@ -615,8 +616,9 @@ public final class EditSession {
         AST ast = JavaLevel.LATEST.newAst();
         QualifiedName constant = ast.newQualifiedName(ast.newName(written), ast.newSimpleName(name));
         // A local enum has no name to import; it is in scope where it is used.
-        String imported = top.getQualifiedName();
-        return Optional.of(JavaValue.built(constant, imported.isEmpty() || top.isLocal() ? List.of() : List.of(imported)));
+        List<Name> imported = top.isLocal() ? List.of()
+                : ImportNodes.named(ast, top.getBinaryName()).stream().toList();
+        return Optional.of(JavaValue.built(constant, imported));
     }
 
     private static List<String> enumConstants(ITypeBinding type) {
@@ -665,7 +667,7 @@ public final class EditSession {
         AST ast = JavaLevel.LATEST.newAst();
         QualifiedName name = ast.newQualifiedName(ast.newName(given.substring(0, dot)),
                 ast.newSimpleName(given.substring(dot + 1)));
-        return Optional.of(JavaValue.built(name, List.of(owner)));
+        return Optional.of(JavaValue.built(name, ImportNodes.named(ast, owner).stream().toList()));
     }
 
     private static boolean constantOf(IVariableBinding field, ITypeBinding type) {
@@ -678,7 +680,7 @@ public final class EditSession {
         AST ast = JavaLevel.LATEST.newAst();
         QualifiedName name = ast.newQualifiedName(ast.newName(constant.simpleOwner()),
                 ast.newSimpleName(constant.field()));
-        return JavaValue.built(name, List.of(constant.topLevel()));
+        return JavaValue.built(name, ImportNodes.named(ast, constant.topLevel()).stream().toList());
     }
 
     // ---- types -------------------------------------------------------------------------------------------

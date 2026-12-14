@@ -21,6 +21,7 @@ import com.botmaker.java.edit.handlers.LambdaCallHandler;
 import com.botmaker.core.plugin.PaletteCuration;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.managed.HolderFiles;
+import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.java.parse.SourceSet;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.types.ProjectAnalyzer;
@@ -474,10 +475,13 @@ public class StatementFactory {
      * it did not for a file never opened, and the call landed naming an unimported {@code Sdk}.
      */
     static void importHolder(EditContext ctx, String holder, Optional<CompilationUnit> unit) {
-        Optional<String> pkg = unit.map(CompilationUnit::getPackage)
-                .map(declared -> declared.getName().getFullyQualifiedName());
-        if (pkg.isPresent()) ctx.addImport(pkg.get() + "." + holder);
-        else ctx.addImportForSimpleName(holder);
+        Optional<Name> pkg = unit.map(CompilationUnit::getPackage).map(PackageDeclaration::getName);
+        if (pkg.isPresent()) {
+            AST ast = ctx.ast();
+            ctx.addImport(ast.newQualifiedName(JavaLevel.copy(ast, pkg.get()), ast.newSimpleName(holder)));
+        } else {
+            ctx.addImportForSimpleName(holder);
+        }
     }
 
     /** Whether {@code l}'s method is a plugin's {@code @EntryPoint}, offered inside {@code main} only. */

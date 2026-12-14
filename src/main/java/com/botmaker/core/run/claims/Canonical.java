@@ -3,6 +3,7 @@
 
 package com.botmaker.core.run.claims;
 
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import org.eclipse.jdt.core.dom.BooleanLiteral;
 import org.eclipse.jdt.core.dom.CharacterLiteral;
@@ -56,9 +57,9 @@ public final class Canonical {
 
     private final Map<String, String> imports = new HashMap<>();
 
-    private Canonical(List<String> imports) {
-        for (String canonical : imports) this.imports.putIfAbsent(canonical.substring(canonical.lastIndexOf('.') + 1),
-                canonical);
+    private Canonical(List<Name> imports) {
+        // The canonical text is this class's output, so the name is read as text here, at that edge.
+        for (Name each : imports) this.imports.putIfAbsent(ImportNodes.simple(each), each.getFullyQualifiedName());
     }
 
     /**

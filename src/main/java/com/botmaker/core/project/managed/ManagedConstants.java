@@ -10,6 +10,7 @@ import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.java.grammar.BotNames;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.grammar.TypeNodes;
@@ -305,7 +306,8 @@ public final class ManagedConstants {
                 if (constant.isGroup() && value.equals(constant.member())) {
                     TypeLiteral literal = ast.newTypeLiteral();
                     literal.setType(ast.newSimpleType(ast.newName(constant.simpleOwner())));
-                    return Optional.of(JavaValue.built(literal, List.of(constant.topLevel())));
+                    return Optional.of(JavaValue.built(literal,
+                            ImportNodes.named(ast, constant.topLevel()).stream().toList()));
                 }
                 // A field of a set referred to by name: the plugin's value for the name is that field, whatever
                 // its initialiser holds.
@@ -373,7 +375,7 @@ public final class ManagedConstants {
             AST ast = JavaLevel.LATEST.newAst();
             QualifiedName reference = ast.newQualifiedName(ast.newName(constant.simpleOwner()),
                     ast.newSimpleName(constant.field()));
-            return JavaValue.built(reference, List.of(constant.topLevel()));
+            return JavaValue.built(reference, ImportNodes.named(ast, constant.topLevel()).stream().toList());
         }
 
         private synchronized List<Optional<JavaValue>> written() {

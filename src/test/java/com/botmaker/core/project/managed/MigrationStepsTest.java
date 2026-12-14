@@ -27,8 +27,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -315,7 +315,7 @@ class MigrationStepsTest {
     private static String written(Step step) {
         AST ast = AST.newAST(AST.getJLSLatest(), false);
         return MigrationSteps.method(GRAMMAR, ast, step, Character.toLowerCase(step.to().getSimpleName().charAt(0))
-                + step.to().getSimpleName().substring(1), new LinkedHashSet<>()).orElseThrow().toString();
+                + step.to().getSimpleName().substring(1), new ArrayList<>()).orElseThrow().toString();
     }
 
     private static BotIndex index(Path root, Map<Path, String> files) {

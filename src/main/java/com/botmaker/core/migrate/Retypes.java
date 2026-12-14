@@ -5,6 +5,7 @@ package com.botmaker.core.migrate;
 
 import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.JavaLevel;
@@ -15,17 +16,17 @@ import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.ITypeBinding;
 import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.VariableDeclarationStatement;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * A declaration a plugin's new return type left behind (2026-12-07: the SDK's {@code Button.types(…)} now gives a
@@ -64,7 +65,8 @@ public final class Retypes {
     /** {@code source} with its misfit declarations retyped, each counted in {@code retypes}; null when none is. */
     private static String retyped(CompilationUnit unit, String source, int[] retypes) {
         ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
+        int before = retypes[0];
         unit.accept(new ASTVisitor() {
             @Override
             public boolean visit(FieldDeclaration field) {
@@ -94,12 +96,13 @@ public final class Retypes {
                 AST ast = declared.getAST();
                 Type type = ast.newSimpleType(ast.newSimpleName(given.getName()));
                 rewrite.replace(declared, type, null);
-                imports.add(given.getErasure().getQualifiedName());
+                ImportNodes.named(ast, given.getErasure().getBinaryName())
+                        .ifPresent(name -> ImportNodes.add(imports, name));
                 retypes[0]++;
             }
         });
-        if (imports.isEmpty()) return null;
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        if (retypes[0] == before) return null;
+        ImportManager.addImports(unit, rewrite, imports);
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source,
                 AstRewriteHelper.applyRewrite(rewrite, source));
     }

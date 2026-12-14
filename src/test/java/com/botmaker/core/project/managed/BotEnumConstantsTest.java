@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.managed;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.chains.EnumStandIns;
@@ -62,7 +64,7 @@ class BotEnumConstantsTest {
         JavaValue spelled = lookup.spell(read.getFirst().member()).orElseThrow();
 
         assertEquals("TwoStepWay.TAP_YES", spelled.source());
-        assertTrue(spelled.imports().contains("com.bot.params.bot.TwoStepWay"), spelled.imports().toString());
+        assertTrue(TestImports.names(spelled).contains("com.bot.params.bot.TwoStepWay"), spelled.imports().toString());
     }
 
     /** A plugin names the enum by its simple name only (edit_plan's firstOf): spelled as the bot's, imported. */
@@ -75,7 +77,7 @@ class BotEnumConstantsTest {
         JavaValue spelled = lookup.spell(standIn).orElseThrow();
 
         assertEquals("TwoStepWay.SMS_CODE", spelled.source());
-        assertTrue(spelled.imports().contains("com.bot.params.bot.TwoStepWay"), spelled.imports().toString());
+        assertTrue(TestImports.names(spelled).contains("com.bot.params.bot.TwoStepWay"), spelled.imports().toString());
         assertTrue(lookup.spell(EnumStandIns.of("Other", List.of("SMS_CODE"), "SMS_CODE").orElseThrow()).isEmpty());
     }
 }

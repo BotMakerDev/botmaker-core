@@ -21,6 +21,7 @@ import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.EnumDeclaration;
 import org.eclipse.jdt.core.dom.Expression;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.SimpleType;
@@ -265,7 +266,7 @@ public final class BotRecords {
         AST ast = JavaLevel.LATEST.newAst();
         ClassInstanceCreation creation = ast.newClassInstanceCreation();
         creation.setType(ast.newSimpleType(ast.newName(shape.qualifiedName())));
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         @SuppressWarnings("unchecked")
         List<Expression> arguments = creation.arguments();
         for (JavaValue part : parts) {

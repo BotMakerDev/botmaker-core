@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.managed;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.index.BotIndex;
@@ -43,7 +45,7 @@ class AppendCallTest {
 
     /** {@code source} written whole, needing {@code imports}: what the grammar answers for a plugin's {@code Expr}. */
     private static JavaValue call(String source, String... imports) {
-        return JavaValue.built(value(source).node(), List.of(imports));
+        return JavaValue.built(value(source).node(), TestImports.nodes(imports));
     }
 
     @Test

@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **Imports cross as nodes** (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 11): every writer of a value's
+  imports (`ManagedHolders`, `NestedClasses`, `JavaParameterEdits`, `PoolEdits.Shape`, `BotMethods`, `MigrationSteps`,
+  `BotExprs`, `ManagedConstants.Lookup`, `EditSession`, `BotValues`, …) carries `Name` nodes. Text is read into a node
+  only at an edge: `EditPayloads`' and `CanvasEdit.InsertStatement`'s JSON, a binding's or a class file's name, and a
+  `@Migrate` rule's; and back to text only for javac's input (`TrialCaller`) and `Canonical`'s output.
+  `JavaManagedEdits` lost its own import writer for `ImportManager.addImportReplacing`.
+
 - **A value context answers its refusal from `set`** (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 10):
   `HostValueContext.set(Object)` answers why not and still tells the status line; `write(Object)` and the `Object`
   overload of `HostPluginValues.addClass` are gone with the contract's. `source()` stays a public method of the host's

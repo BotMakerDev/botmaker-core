@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.params;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.core.TestSources;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.index.BotIndex;
@@ -67,7 +69,7 @@ class JavaParametersPoolsTest {
         assertTrue(logins.reads(), logins.problem());
         assertEquals(List.of("new Login(\"main\", 1)", "new Login(\"alt\", 2)"),
                 logins.elements().stream().map(JavaValue::source).toList());
-        assertEquals(List.of("com.refbot.Login"), logins.elements().getFirst().imports());
+        assertEquals(List.of("com.refbot.Login"), TestImports.names(logins.elements().getFirst()));
         assertEquals("()Lcom/refbot/Login;", logins.fills().orElseThrow().descriptor());
         assertFalse(pools.get(1).reads(), "a String pool filling a Login");
         assertTrue(pools.get(1).elements().isEmpty());

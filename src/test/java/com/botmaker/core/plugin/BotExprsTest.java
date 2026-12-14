@@ -3,6 +3,8 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.bot.params.Params;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
@@ -65,7 +67,7 @@ class BotExprsTest {
         assertEquals("ok", constants.getFirst().value());
         JavaValue written = ValueGrammar.empty().write(constants.getFirst(), null, BotNames.NONE).orElseThrow();
         assertEquals("Pictures.OK", written.source());
-        assertTrue(written.imports().contains("com.bot.Pictures"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("com.bot.Pictures"), written.imports().toString());
     }
 
     /** {@code StudioServices.constant}: a member found by its set and name, a nested class's field too, never by label. */
@@ -83,7 +85,7 @@ class BotExprsTest {
         assertEquals("buy", field.value());
         JavaValue written = ValueGrammar.empty().write(field, null, BotNames.NONE).orElseThrow();
         assertEquals("Screens.MARKET.beerBuy", written.source());
-        assertTrue(written.imports().contains("com.bot.Screens"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("com.bot.Screens"), written.imports().toString());
         assertTrue(lookup.member("PICTURES", "MARKET.beerBuy").isEmpty(), "another set's member");
         assertTrue(lookup.member("SCREEN_MAP", "MARKET.beerBuy")
                 .flatMap(found -> BotExprs.constant(Integer.class, found, lookup)).isEmpty(), "another type");
@@ -101,7 +103,7 @@ class BotExprsTest {
         assertThrows(Expr.Unreadable.class, () -> names.getFirst().value());
         JavaValue written = ValueGrammar.empty().write(names.getFirst(), null, BotNames.NONE).orElseThrow();
         assertEquals("Farm::name", written.source());
-        assertTrue(written.imports().contains("com.bot.params.bot.Farm"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("com.bot.params.bot.Farm"), written.imports().toString());
     }
 
     @Test
@@ -138,7 +140,7 @@ class BotExprsTest {
         JavaValue written = ValueGrammar.empty().write(sms, null, BotNames.NONE).orElseThrow();
 
         assertEquals("Puzzles.Way.SMS_CODE", written.source());
-        assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("com.bot.logic.Puzzles"), written.imports().toString());
         assertTrue(BotExprs.reference(Enum.class, index, "Puzzles.Way.ABSENT").isEmpty());
     }
 
@@ -151,7 +153,7 @@ class BotExprsTest {
         JavaValue written = ValueGrammar.empty().write(solve, null, BotNames.NONE).orElseThrow();
 
         assertEquals("Puzzles::solve", written.source());
-        assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("com.bot.logic.Puzzles"), written.imports().toString());
         assertEquals(Optional.of("Puzzles::solve"), solve.label());
         assertEquals(Optional.of("Puzzles::solve"), StandIns.source(solve.value()), "read as the reader reads one");
         assertTrue(BotExprs.reference(Function.class, index, "Puzzles.Account::email").isPresent(),
@@ -170,7 +172,7 @@ class BotExprsTest {
         JavaValue written = ValueGrammar.empty().write(email, null, BotNames.NONE).orElseThrow();
 
         assertEquals("Puzzles.Account::email", written.source());
-        assertTrue(written.imports().contains("com.bot.logic.Puzzles"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("com.bot.logic.Puzzles"), written.imports().toString());
         assertEquals(Optional.of(new BotExprs.Named(List.of("Puzzles", "Account"), "email")), BotExprs.named(email));
         assertTrue(BotExprs.component(Function.class, index, "Puzzles", "Account", "absent").isEmpty());
         assertTrue(BotExprs.component(Runnable.class, index, "Puzzles", "Account", "email").isEmpty(),
@@ -190,7 +192,7 @@ class BotExprsTest {
         JavaValue written = ValueGrammar.empty().write(key, null, BotNames.NONE).orElseThrow();
 
         assertEquals("Map.Entry::getKey", written.source());
-        assertTrue(written.imports().contains("java.util.Map"), written.imports().toString());
+        assertTrue(TestImports.names(written.imports()).contains("java.util.Map"), written.imports().toString());
         assertEquals(Optional.of("java.util.Map.Entry::getKey"), StandIns.source(key.value()),
                 "its value names the class in full");
         assertTrue(BotExprs.reference(Runnable.class, index, declared, "Map.Entry::getKey").isEmpty(),

@@ -24,6 +24,7 @@ import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.java.index.nav.Usages;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamValues;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -705,7 +706,7 @@ public final class JavaParameters {
         @SuppressWarnings("unchecked")
         List<BodyDeclaration> members = holder.bodyDeclarations();
         members.add(constructor);
-        String source = ManagedHolders.unit(ast, config.parametersPackage(), Set.of(Param.class.getCanonicalName()), holder);
+        String source = ManagedHolders.unit(ast, config.parametersPackage(), ImportNodes.all(ast, Param.class), holder);
         return ProjectWrites.create(config, file, source, "Create " + className) ? Optional.of(file) : Optional.empty();
     }
 
@@ -1113,7 +1114,7 @@ public final class JavaParameters {
         modifiers.add(param);
         modifiers.add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
         return ManagedHolders.unit(ast, config.parametersPackage() + "." + JavaParameterSource.BOT,
-                Set.of(Param.class.getCanonicalName()), group);
+                ImportNodes.all(ast, Param.class), group);
     }
 
     /**

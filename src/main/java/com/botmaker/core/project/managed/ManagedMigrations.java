@@ -38,6 +38,7 @@ import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.NormalAnnotation;
 import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.ReturnStatement;
@@ -58,7 +59,6 @@ import java.lang.reflect.Type;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -458,7 +458,7 @@ public final class ManagedMigrations {
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         ListRewrite body = rewrite.getListRewrite(holder, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         FieldDeclaration[] fields = holder.getFields();
         ASTNode last = fields.length == 0 ? null : fields[fields.length - 1];
         boolean marked = false;
@@ -501,8 +501,8 @@ public final class ManagedMigrations {
             written.add(qualified);
         }
         if (written.isEmpty()) return source;
-        if (marked) imports.add(Migrated.class.getName());
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        if (marked) ImportManager.addImport(unit, rewrite, Migrated.class);
+        ImportManager.addImports(unit, rewrite, imports);
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 

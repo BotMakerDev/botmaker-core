@@ -33,6 +33,7 @@ import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.IfStatement;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.NumberLiteral;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.SimpleName;
@@ -134,16 +135,6 @@ public class CodeEditor {
     /** Replaces {@code toReplace} with a ready-made expression snippet (e.g. a capture-source helper call). */
     public void replaceWithRawExpression(Expression toReplace, String exprCode) {
         expressions.replaceWithRawExpression(toReplace, exprCode);
-    }
-
-    /** The same for a snippet that names {@code importFqn} by its simple name, adding that import. */
-    public void replaceWithRawExpression(Expression toReplace, String exprCode, String importFqn) {
-        expressions.replaceWithRawExpression(toReplace, exprCode, importFqn);
-    }
-
-    /** The same with any number of imports, applied in one rewrite. */
-    public void replaceWithRawExpression(Expression toReplace, String exprCode, List<String> importFqns) {
-        expressions.replaceWithRawExpression(toReplace, exprCode, importFqns);
     }
 
     /** Replaces {@code toReplace} with a value the host's grammar wrote, with every import it names. */
@@ -492,7 +483,7 @@ public class CodeEditor {
     }
 
     /** Inserts a statement the host built as a tree, with exactly {@code imports}. One edit, so one undo step. */
-    public void insertStatement(String bodyId, int index, Statement statement, List<String> imports) {
+    public void insertStatement(String bodyId, int index, Statement statement, List<Name> imports) {
         statements.insertStatement(bodyId, index, statement, imports);
     }
 

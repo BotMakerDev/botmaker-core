@@ -9,6 +9,7 @@ import com.botmaker.plugin.api.source.ParameterWrite;
 import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.grammar.SourceFormatter;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.ValueTypes;
@@ -41,7 +42,7 @@ import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -104,7 +105,7 @@ public final class JavaParameterEdits {
         TypeDeclaration type = typeDeclaration(unit, group);
         // A static method of that name (an older bot's rename rule) leaves the name free for a parameter.
         if (type == null || parameterOf(type, name) != null) return source;
-        Set<String> imports = new LinkedHashSet<>(value.imports());
+        List<Name> imports = new ArrayList<>(value.imports());
         org.eclipse.jdt.core.dom.Type returnType = ValueTypes.node(ast, form, imports).orElse(null);
         if (returnType == null) return source;
         MethodDeclaration method = ast.newMethodDeclaration();
@@ -116,7 +117,7 @@ public final class JavaParameterEdits {
             shown.setTypeName(ast.newName(SHOWN));
             shown.values().addAll(members);
             method.modifiers().add(shown);
-            if (!importsSimpleName(unit, Param.class.getSimpleName())) imports.add(Param.class.getCanonicalName());
+            if (!importsSimpleName(unit, Param.class.getSimpleName())) importing(ast, imports, Param.class);
         }
         method.modifiers().add(ast.newModifier(Modifier.ModifierKeyword.PUBLIC_KEYWORD));
         method.setReturnType2(returnType);
@@ -131,7 +132,7 @@ public final class JavaParameterEdits {
         String declared = SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
         CompilationUnit reparsed = BotParser.syntax(declared);
         ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
-        addImports(reparsed, importing, List.copyOf(imports));
+        addImports(reparsed, importing, imports);
         return AstRewriteHelper.applyRewrite(importing, declared);
     }
 
@@ -152,7 +153,7 @@ public final class JavaParameterEdits {
         TypeDeclaration type = typeDeclaration(unit, group);
         MethodDeclaration method = type == null ? null : methodOf(type, name);
         if (method == null) return Optional.empty();
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         ListRewrite onMethod = rewrite.getListRewrite(method, MethodDeclaration.MODIFIERS2_PROPERTY);
         ASTNode firstPlain = firstPlainModifier(method.modifiers());
@@ -171,7 +172,7 @@ public final class JavaParameterEdits {
             if (firstOfGroup != null) onGroup.insertBefore(written.get(), firstOfGroup, null);
             else onGroup.insertLast(written.get(), null);
         }
-        addImports(unit, rewrite, List.copyOf(imports));
+        addImports(unit, rewrite, imports);
         return Optional.of(AstRewriteHelper.applyRewrite(rewrite, source));
     }
 
@@ -207,10 +208,11 @@ public final class JavaParameterEdits {
 
     private static Optional<Annotation> annotation(AST ast, ParameterWrite.Mark mark,
                                                    Function<ParameterWrite.ClassOf, Optional<ClassName>> classes,
-                                                   Set<String> imports) {
+                                                   List<Name> imports) {
         String binary = mark.annotation();
         int outer = binary.indexOf('$');
-        imports.add(outer < 0 ? binary : binary.substring(0, outer));
+        // The contract names the annotation by its binary name: read into a node here, at the edge.
+        ImportNodes.add(imports, ast.newName(outer < 0 ? binary : binary.substring(0, outer)));
         Name typeName = ast.newName(spelledAnnotation(mark));
         if (mark.members().isEmpty()) {
             MarkerAnnotation marker = ast.newMarkerAnnotation();
@@ -235,7 +237,7 @@ public final class JavaParameterEdits {
 
     private static Optional<Expression> memberValue(AST ast, Object value,
                                                     Function<ParameterWrite.ClassOf, Optional<ClassName>> classes,
-                                                    Set<String> imports) {
+                                                    List<Name> imports) {
         return switch (value) {
             case String text -> {
                 StringLiteral literal = ast.newStringLiteral();
@@ -244,7 +246,7 @@ public final class JavaParameterEdits {
             }
             case Integer number -> Optional.of(ast.newNumberLiteral(number.toString()));
             case ParameterWrite.ClassOf classOf -> classes.apply(classOf).map(named -> {
-                imports.add(named.imported());
+                ImportNodes.add(imports, ast.newName(named.imported()));
                 TypeLiteral literal = ast.newTypeLiteral();
                 literal.setType(ast.newSimpleType(ast.newName(named.spelled())));
                 return literal;
@@ -301,7 +303,7 @@ public final class JavaParameterEdits {
             else pairs.insertLast(replacement, null);
         }
         if (fresh && normal.values().isEmpty()) return source;
-        if (namesParam && !imported) addImports(unit, rewrite, List.of(Param.class.getCanonicalName()));
+        if (namesParam && !imported) ImportManager.addImport(unit, rewrite, Param.class);
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 
@@ -373,14 +375,14 @@ public final class JavaParameterEdits {
         if (!writable(grammar, form)) return source;
         JavaValue initializer = grammar.freshSpelling(form).orElse(null);
         return edit(source, className, fieldName, (unit, ast, rewrite, field, fragment) -> {
-            Set<String> imports = new LinkedHashSet<>();
+            List<Name> imports = new ArrayList<>();
             org.eclipse.jdt.core.dom.Type type = ValueTypes.node(ast, form, imports).orElse(null);
             if (type == null) return;
             rewrite.set(field, FieldDeclaration.TYPE_PROPERTY, type, null);
             rewrite.set(fragment, VariableDeclarationFragment.INITIALIZER_PROPERTY,
                     initializer == null ? null : initializer.copyInto(ast), null);
             if (initializer != null) imports.addAll(initializer.imports());
-            addImports(unit, rewrite, List.copyOf(imports));
+            addImports(unit, rewrite, imports);
         });
     }
 
@@ -562,10 +564,10 @@ public final class JavaParameterEdits {
         if (target == null || declares(target, fieldName)) return source;
 
         AST ast = unit.getAST();
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         // The annotation is written @Param, so the file must import it — unless it already imports a class of
         // that simple name, which a second import would collide with; the author's fields beside it use that.
-        if (!importsSimpleName(unit, Param.class.getSimpleName())) imports.add(Param.class.getCanonicalName());
+        if (!importsSimpleName(unit, Param.class.getSimpleName())) importing(ast, imports, Param.class);
         org.eclipse.jdt.core.dom.Type type = ValueTypes.node(ast, form, imports).orElse(null);
         if (type == null) return source;
         VariableDeclarationFragment fragment = ast.newVariableDeclarationFragment();
@@ -589,7 +591,7 @@ public final class JavaParameterEdits {
 
         CompilationUnit reparsed = BotParser.syntax(declared);
         ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
-        addImports(reparsed, importing, List.copyOf(imports));
+        addImports(reparsed, importing, imports);
         return AstRewriteHelper.applyRewrite(importing, declared);
     }
 
@@ -674,9 +676,13 @@ public final class JavaParameterEdits {
     }
 
     /** Each import into {@code unit}'s rewrite, skipping one already there — {@code ImportManager}'s rule. */
-    public static void addImports(CompilationUnit unit, ASTRewrite rewrite, List<String> imports) {
-        if (imports == null) return;
-        for (String name : imports) ImportManager.addImport(unit, rewrite, name);
+    public static void addImports(CompilationUnit unit, ASTRewrite rewrite, Collection<? extends Name> imports) {
+        if (imports != null) ImportManager.addImports(unit, rewrite, imports);
+    }
+
+    /** {@code type}'s import, as a node of {@code ast}, added to {@code imports}. */
+    private static void importing(AST ast, List<Name> imports, Class<?> type) {
+        ImportNodes.of(ast, type).ifPresent(name -> ImportNodes.add(imports, name));
     }
 
     /** Finds {@code className.fieldName}, applies {@code edit}, and answers the rewritten source. */

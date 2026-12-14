@@ -29,6 +29,7 @@ import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
@@ -227,7 +228,7 @@ public final class BotValues {
             return load().live().stream().filter(entry -> entry.key().equals(key)).findFirst()
                     .flatMap(entry -> Optional.ofNullable(entry.value()).map(value -> JavaValue.built(value,
                             entry.imports().stream().filter(each -> !each.isStatic() && !each.isOnDemand())
-                                    .map(each -> each.getName().getFullyQualifiedName()).toList())));
+                                    .map(ImportDeclaration::getName).toList())));
         }
     }
 
@@ -445,13 +446,13 @@ public final class BotValues {
         }
 
         /** The same, importing each of {@code canonicalNames} too. */
-        Entry importing(List<String> canonicalNames) {
-            if (canonicalNames.isEmpty()) return this;
+        Entry importing(List<Name> names) {
+            if (names.isEmpty()) return this;
             AST ast = method.getAST();
             List<ImportDeclaration> all = new ArrayList<>(imports);
-            for (String name : canonicalNames) {
+            for (Name name : names) {
                 ImportDeclaration added = ast.newImportDeclaration();
-                added.setName(ast.newName(name));
+                added.setName(JavaLevel.copy(ast, name));
                 all.add(added);
             }
             return new Entry(key, group, method, all, reason);

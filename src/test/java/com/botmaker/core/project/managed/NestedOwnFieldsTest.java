@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.managed;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.parse.BotParser;
@@ -82,7 +84,7 @@ class NestedOwnFieldsTest {
                 "Account ACCOUNT = new Account()");
         JavaValue value = JavaValue.parse("String.valueOf(Account::login)").orElseThrow();
         String set = NestedClasses.fieldSet(source, "Screens", "HOME", "ore", new JavaValue(value.node(),
-                List.of("com.botmaker.sdk.api.signin.Account"), value.source()));
+                TestImports.nodes("com.botmaker.sdk.api.signin.Account"), value.source()));
         assertTrue(set.contains("ore = String.valueOf(com.botmaker.sdk.api.signin.Account::login)"), set);
         assertFalse(set.contains("import com.botmaker.sdk.api.signin.Account;"), set);
     }

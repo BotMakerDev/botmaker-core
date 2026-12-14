@@ -5,7 +5,9 @@ package com.botmaker.core.project.params;
 
 import com.botmaker.bot.params.Param;
 import com.botmaker.core.project.managed.ManagedHolders;
+import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.parse.BotParser;
@@ -119,9 +121,8 @@ public final class BotMarker {
         EnumDeclaration id = ast.newEnumDeclaration();
         id.setName(ast.newSimpleName(ID));
         marker.bodyDeclarations().add(id);
-        return ManagedHolders.unit(ast, pkg, new LinkedHashSet<>(List.of(Param.class.getCanonicalName(),
-                ElementType.class.getCanonicalName(), Retention.class.getCanonicalName(),
-                RetentionPolicy.class.getCanonicalName(), Target.class.getCanonicalName())), marker);
+        return ManagedHolders.unit(ast, pkg, ImportNodes.all(ast, Param.class, ElementType.class, Retention.class,
+                RetentionPolicy.class, Target.class), marker);
     }
 
     /** Whether {@code unit} declares a marker, its simple name; empty when it declares none. */
@@ -227,7 +228,7 @@ public final class BotMarker {
                 AstRewriteHelper.applyRewrite(rewrite, source));
         CompilationUnit reparsed = BotParser.syntax(renamed);
         ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
-        JavaParameterEdits.addImports(reparsed, importing, List.of(Migrate.class.getCanonicalName()));
+        ImportManager.addImport(reparsed, importing, Migrate.class);
         return AstRewriteHelper.applyRewrite(importing, renamed);
     }
 
@@ -253,10 +254,8 @@ public final class BotMarker {
         }
         if (firstPlain != null) modifiers.insertBefore(mark, firstPlain, null);
         else modifiers.insertLast(mark, null);
-        String pkg = unit.getPackage() == null ? "" : unit.getPackage().getName().getFullyQualifiedName();
-        if (!canonical.equals(pkg + "." + simple)) {
-            JavaParameterEdits.addImports(unit, rewrite, List.of(canonical));
-        }
+        // The marker's own package needs no import, which addImport knows.
+        ImportManager.addImport(unit, rewrite, ast.newName(canonical));
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 

@@ -440,7 +440,7 @@ public class MethodHandler {
      */
     public static Type typeNodeFor(EditContext ctx, java.lang.reflect.Type type) {
         if (type == void.class) return ctx.ast().newPrimitiveType(PrimitiveType.VOID);
-        java.util.Set<String> imports = new java.util.LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         Optional<Type> node = ValueTypes.node(ctx.ast(), type, imports);
         if (node.isEmpty()) return ProjectAnalyzer.createTypeNode(ctx.ast(), ValueTypes.sourceName(type));
         imports.forEach(ctx::addImport);
@@ -461,7 +461,7 @@ public class MethodHandler {
         if (!choice.isList()) {
             return ProjectAnalyzer.createTypeNode(ast, choice.type().typeName());
         }
-        ctx.addImport(LIST_FQN);
+        ctx.addImport(List.class);
         ParameterizedType listType =
                 ast.newParameterizedType(ast.newSimpleType(ast.newSimpleName("List")));
         listType.typeArguments().add(ProjectAnalyzer.createTypeNode(ast, choice.elementName()));
@@ -500,7 +500,7 @@ public class MethodHandler {
     /** {@code List.of()} for a list, and the type's own catalogue default otherwise. */
     private static Expression defaultValueFor(EditContext ctx, BotType.Choice choice) {
         if (choice.isList()) {
-            ctx.addImport(LIST_FQN);
+            ctx.addImport(List.class);
             MethodInvocation of = ctx.ast().newMethodInvocation();
             of.setExpression(ctx.ast().newSimpleName("List"));
             of.setName(ctx.ast().newSimpleName("of"));
@@ -510,8 +510,6 @@ public class MethodHandler {
                 .map(init -> StatementFactory.buildExpression(ctx, init))
                 .orElseGet(() -> ctx.ast().newNullLiteral());
     }
-
-    private static final String LIST_FQN = "java.util.List";
 
     /** Default {@code return} value for {@code type}: literal for primitives/String/char, {@code null} for objects. */
     private static Expression defaultReturnExpression(AST ast, ResolvedType type) {

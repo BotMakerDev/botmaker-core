@@ -341,7 +341,7 @@ public final class NestedClasses {
         if (!(ManagedSets.topLevel(unit, holderName) instanceof TypeDeclaration holder) || value == null) return source;
         if (memberClass(holder, className) != null || field(holder, constant) != null) return null;
         value = ShortNames.fittedTo(value, unit);
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         Optional<Type> extended = ValueTypes.node(ast, element, imports);
         Optional<Type> returned = ValueTypes.node(ast, setup.getGenericReturnType(), imports);
         if (extended.isEmpty() || returned.isEmpty()) return source;
@@ -394,7 +394,7 @@ public final class NestedClasses {
             list.insertAfter(nested, last, null);
         }
         imports.addAll(value.imports());
-        for (String each : imports) ImportManager.addImportReplacing(unit, rewrite, each);
+        imports.forEach(each -> ImportManager.addImportReplacing(unit, rewrite, each));
         // The rewrite writes new nodes flat: only what it added is laid out.
         return SourceFormatter.formatValue(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
@@ -407,7 +407,7 @@ public final class NestedClasses {
         TypeDeclaration nested = classOf(ManagedSets.topLevel(unit, holderName), constant);
         if (nested == null || value == null) return source;
         value = ShortNames.fittedTo(value, unit);
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         Optional<Type> declared = ValueTypes.node(ast, type, imports);
         if (declared.isEmpty()) return source;
         VariableDeclarationFragment fragment = ast.newVariableDeclarationFragment();
@@ -424,7 +424,7 @@ public final class NestedClasses {
         if (fields.length == 0) body.insertFirst(field, null);
         else body.insertAfter(field, fields[fields.length - 1], null);
         imports.addAll(value.imports());
-        for (String each : imports) ImportManager.addImportReplacing(unit, rewrite, each);
+        imports.forEach(each -> ImportManager.addImportReplacing(unit, rewrite, each));
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 
@@ -439,7 +439,7 @@ public final class NestedClasses {
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.set(fragment(field, name), VariableDeclarationFragment.INITIALIZER_PROPERTY,
                 ownFieldsBare(value.copyInto(ast), holderName, constant), null);
-        for (String each : value.imports()) ImportManager.addImportReplacing(unit, rewrite, each);
+        value.imports().forEach(each -> ImportManager.addImportReplacing(unit, rewrite, each));
         return AstRewriteHelper.applyRewrite(rewrite, source);
     }
 
@@ -535,7 +535,7 @@ public final class NestedClasses {
         AST ast = unit.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.set(returns, ReturnStatement.EXPRESSION_PROPERTY, value.copyInto(ast), null);
-        for (String each : value.imports()) ImportManager.addImportReplacing(unit, rewrite, each);
+        value.imports().forEach(each -> ImportManager.addImportReplacing(unit, rewrite, each));
         return SourceFormatter.formatValue(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 

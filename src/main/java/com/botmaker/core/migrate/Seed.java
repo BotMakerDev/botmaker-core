@@ -9,6 +9,7 @@ import com.botmaker.plugin.api.meta.Refactor;
 import com.botmaker.java.edit.ImportManager;
 import com.botmaker.java.edit.guard.CompileGuard.Problem;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.SourceFormatter;
 import com.botmaker.core.parser.refactor.CallMigrator;
 import com.botmaker.core.project.managed.ManagedHolders;
@@ -135,9 +136,12 @@ public final class Seed {
             seeded.add(element);
         }
         if (seeded.isEmpty()) return new Seeded(null, List.of(), unseeded);
-        imports.add(Migrate.class.getName());
-        imports.add(Refactor.class.getName());
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        // The old API's names come off its class files: read into nodes here, at that edge.
+        for (String each : imports) {
+            ImportNodes.named(unit.getAST(), each).ifPresent(name -> ImportManager.addImport(unit, rewrite, name));
+        }
+        ImportManager.addImport(unit, rewrite, Migrate.class);
+        ImportManager.addImport(unit, rewrite, Refactor.class);
         String written = SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
         return new Seeded(written, List.copyOf(seeded), unseeded);
     }

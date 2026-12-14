@@ -156,23 +156,6 @@ final class ExpressionEdits {
     }
 
     /**
-     * Replaces {@code toReplace} with a snippet that names {@code importFqn} by its simple name, adding that
-     * import. Lets a picker commit {@code Precision.TIGHT} instead of the fully-qualified form the
-     * import-free {@link #replaceWithRawExpression(Expression, String)} above requires.
-     */
-    void replaceWithRawExpression(Expression toReplace, String exprCode, String importFqn) {
-        gate.edit(toReplace, EditKind.BODY, false,
-                (cu, code) -> RawExpressionHandler.replaceWithExpression(cu, code, toReplace, exprCode, importFqn));
-    }
-
-    /** The same with any number of imports, applied in one rewrite. */
-    void replaceWithRawExpression(Expression toReplace, String exprCode, List<String> importFqns) {
-        gate.edit(toReplace, EditKind.BODY, false,
-                (cu, code) -> RawExpressionHandler.replaceWithExpression(cu, code, toReplace, exprCode,
-                        importFqns == null ? List.of() : importFqns));
-    }
-
-    /**
      * Replaces {@code toReplace} with a value the host's grammar wrote — its tree copied into this file's,
      * with every import it names, in one rewrite. No text is parsed on the way.
      */
@@ -181,7 +164,7 @@ final class ExpressionEdits {
         gate.edit(toReplace, EditKind.BODY, false, (cu, code) -> {
             ASTRewrite rewriter = ASTRewrite.create(cu.getAST());
             rewriter.replace(toReplace, value.copyInto(cu.getAST()), null);
-            for (String type : value.imports()) ImportManager.addImport(cu, rewriter, type);
+            ImportManager.addImports(cu, rewriter, value.imports());
             return AstRewriteHelper.applyRewrite(rewriter, code);
         });
     }

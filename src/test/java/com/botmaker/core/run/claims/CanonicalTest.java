@@ -3,6 +3,8 @@
 
 package com.botmaker.core.run.claims;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.java.grammar.JavaValue;
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +17,7 @@ class CanonicalTest {
 
     private static String of(String source, String... imports) {
         JavaValue parsed = JavaValue.parse(source).orElseThrow();
-        return Canonical.of(JavaValue.built(parsed.node(), List.of(imports)));
+        return Canonical.of(JavaValue.built(parsed.node(), TestImports.nodes(imports)));
     }
 
     @Test

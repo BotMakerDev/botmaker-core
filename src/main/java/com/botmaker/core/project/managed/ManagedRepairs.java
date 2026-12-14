@@ -41,6 +41,7 @@ import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.IExtendedModifier;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.Statement;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
@@ -431,12 +432,12 @@ public final class ManagedRepairs {
             return Optional.empty();
         }
         AST ast = unit.getAST();
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         Optional<org.eclipse.jdt.core.dom.Type> typed = ValueTypes.node(ast, method.form(), imports);
         if (typed.isEmpty()) return Optional.empty();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         rewrite.replace(declared.getReturnType2(), typed.get(), null);
-        imports.forEach(name -> ImportManager.addImport(unit, rewrite, name));
+        ImportManager.addImports(unit, rewrite, imports);
         return Optional.of(SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source,
                 AstRewriteHelper.applyRewrite(rewrite, source)));
     }
@@ -484,7 +485,7 @@ public final class ManagedRepairs {
                 rewrite.getListRewrite(unit, CompilationUnit.IMPORTS_PROPERTY).remove(declared, null);
             }
         }
-        if (!imported) ImportManager.addImport(unit, rewrite, type.getCanonicalName());
+        if (!imported) ImportManager.addImport(unit, rewrite, type);
         return Optional.of(SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source,
                 AstRewriteHelper.applyRewrite(rewrite, source)));
     }

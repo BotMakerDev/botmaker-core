@@ -8,6 +8,7 @@ import com.botmaker.core.project.ProjectState;
 import com.botmaker.java.edit.BlockId;
 import com.botmaker.java.edit.ExpressionChoice;
 import com.botmaker.java.edit.palette.ExpressionType;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.edit.palette.FunctionDraft;
 import com.botmaker.java.edit.refactor.MethodReferences;
 import com.botmaker.java.edit.refactor.SignatureMigration;
@@ -28,6 +29,7 @@ import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.IfStatement;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.NumberLiteral;
 import org.eclipse.jdt.core.dom.ReturnStatement;
 import org.eclipse.jdt.core.dom.SimpleName;
@@ -39,6 +41,8 @@ import org.eclipse.jdt.core.dom.TextBlock;
 import org.eclipse.jdt.core.dom.TryStatement;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.VariableDeclarationStatement;
+
+import java.util.List;
 
 /**
  * Runs one {@link CanvasEdit} on the {@link CodeEditor} over the open file: its ids become the nodes they name in the
@@ -193,13 +197,18 @@ final class CanvasEditor {
         }
     }
 
-    /** The statement as source, parsed at the bot's own level: its text is all that crosses. */
+    /**
+     * The statement as source, parsed at the bot's own level: its text is all that crosses, and its imports' names,
+     * each read into a name node of the statement's tree here, at the edge.
+     */
     private void insertStatement(CanvasEdit.InsertStatement edit) {
         Block parsed = SourceParser.statements(state.level(), edit.source());
         if (parsed == null || parsed.statements().size() != 1) {
             throw new IllegalArgumentException("Not one statement: " + edit.source());
         }
-        editor.insertStatement(edit.bodyId(), edit.index(), (Statement) parsed.statements().getFirst(), edit.imports());
+        List<Name> imports = edit.imports().stream()
+                .flatMap(each -> ImportNodes.named(parsed.getAST(), each).stream()).toList();
+        editor.insertStatement(edit.bodyId(), edit.index(), (Statement) parsed.statements().getFirst(), imports);
     }
 
     /** The core reads the project for the calls itself, so the plan is the file's as it stands, not as a client saw it. */

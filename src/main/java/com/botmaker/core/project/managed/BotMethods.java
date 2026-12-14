@@ -131,11 +131,11 @@ public final class BotMethods {
      *
      * @param returns  how the bot writes the returned type once {@code imported} is imported —
      *                 {@code Activities.Collect} — or null for {@code void}
-     * @param imported the top-level class to import for it, or null
+     * @param imported the top-level class to import for it, a name node of any tree, or null
      * @param first    the constant the new method returns; ignored for {@code void}
      */
     public static Refactor.Outcome create(BotIndex index, String mainPackage, Path newFile, String className,
-                                          String name, String returns, String imported, String first) {
+                                          String name, String returns, Name imported, String first) {
         if (!isJavaName(className)) return new Refactor.Refused("“" + className + "” is not a class name Java accepts.");
         if (!isJavaName(name)) return new Refactor.Refused("“" + name + "” is not a method name Java accepts.");
         if (returns != null && !returns.equals(BOOLEAN) && !isJavaName(first)) return new Refactor.Refused(returns + " has no constant to return.");
@@ -169,7 +169,7 @@ public final class BotMethods {
     }
 
     /** {@code source} with the method added at the end of {@code className}; null when the name is taken. */
-    static String withMethod(String source, String className, String name, String returns, String imported,
+    static String withMethod(String source, String className, String name, String returns, Name imported,
                              String first) {
         CompilationUnit unit = BotParser.syntax(source);
         TypeDeclaration holder = null;
@@ -272,7 +272,7 @@ public final class BotMethods {
         } else {
             statements.insertLast(statement, null);
         }
-        for (String imported : call.imports()) ImportManager.addImport(unit, rewrite, imported);
+        ImportManager.addImports(unit, rewrite, call.imports());
         return SourceFormatter.formatChanged(JavaLevel.of(rewrite.getAST()), source, AstRewriteHelper.applyRewrite(rewrite, source));
     }
 

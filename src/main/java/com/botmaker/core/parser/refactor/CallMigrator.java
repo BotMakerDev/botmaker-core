@@ -159,7 +159,7 @@ public final class CallMigrator {
         // Only List needs importing: every non-primitive BotType offers is written fully qualified since
         // 2026-09-01, when the fourteen SDK class literals left and the rest became plugin-seeded.
         type.described().ifPresent(choice -> {
-            if (choice.isList()) ctx.addImport("java.util.List");
+            if (choice.isList()) ctx.addImport(List.class);
         });
         ResolvedType resolved = resolvedOf(type);
         Expression value = InitializerFactory.createDefaultInitializer(ctx.ast(), resolved, ctx.cu(), ctx.sources());

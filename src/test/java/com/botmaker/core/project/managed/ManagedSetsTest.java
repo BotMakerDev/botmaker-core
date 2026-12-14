@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.managed;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.core.project.managed.TestOutcome;
 import com.botmaker.core.project.managed.TestValue;
 import com.botmaker.plugin.api.source.ManagedValue;
@@ -373,11 +375,12 @@ class ManagedSetsTest {
 
         String into =assertInstanceOf(Refactor.Planned.class, BotMethods.create(index, "com.bot",
                 root.resolve("com/bot/Collect.java"), "Collect", "again", "Activities.Collect",
-                "com.bot.plugins.sdk.Activities", "NEXT")).rewrites().get(collect);
+                TestImports.nodes("com.bot.plugins.sdk.Activities").getFirst(), "NEXT")).rewrites().get(collect);
         assertTrue(into.contains("public static Activities.Collect again() {"), into);
         assertTrue(into.contains("return Activities.Collect.NEXT;"), into);
         assertInstanceOf(Refactor.Refused.class, BotMethods.create(index, "com.bot", collect, "Collect", "body",
-                "Activities.Collect", "com.bot.plugins.sdk.Activities", "NEXT"), "body is taken");
+                "Activities.Collect", TestImports.nodes("com.bot.plugins.sdk.Activities").getFirst(), "NEXT"),
+                "body is taken");
 
         Path rest = root.resolve("com/bot/Rest.java");
         String created = assertInstanceOf(Refactor.Planned.class, BotMethods.create(index, "com.bot", rest, "Rest",

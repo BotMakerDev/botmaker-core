@@ -15,6 +15,7 @@ import org.eclipse.jdt.core.dom.IAnnotationBinding;
 import org.eclipse.jdt.core.dom.IMethodBinding;
 import org.eclipse.jdt.core.dom.ITypeBinding;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
+import org.eclipse.jdt.core.dom.Name;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -96,7 +97,9 @@ public final class TrialCaller {
             String written = switch (value) {
                 case Computed ignored when local.initializer() != null -> local.initializer();
                 case Given given -> {
-                    for (String each : given.value().imports()) imports.add("import " + each + ";");
+                    for (Name each : given.value().imports()) {
+                        imports.add("import " + each.getFullyQualifiedName() + ";");
+                    }
                     yield given.value().source();
                 }
                 case null, default -> throw new IllegalArgumentException(local.name() + " needs a value.");

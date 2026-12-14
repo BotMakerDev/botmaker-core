@@ -14,6 +14,7 @@ import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.java.edit.helpers.Precedence;
 import com.botmaker.java.edit.refactor.ReviewMarks;
 import com.botmaker.core.plugin.PluginHost;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.BotParser;
 import org.eclipse.jdt.core.dom.AST;
@@ -536,7 +537,10 @@ public final class Rewrite {
     static String imported(String source, Set<String> imports, Set<String> statics) {
         CompilationUnit unit = BotParser.syntax(source);
         ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        // A rule's imports are the names its @Migrate source spelled: read into nodes here, at that edge.
+        for (String each : imports) {
+            ImportNodes.named(unit.getAST(), each).ifPresent(name -> ImportManager.addImport(unit, rewrite, name));
+        }
         if (!statics.isEmpty()) {
             Set<String> present = new LinkedHashSet<>();
             for (Object each : unit.imports()) {

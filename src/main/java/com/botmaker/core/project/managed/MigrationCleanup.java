@@ -13,6 +13,7 @@ import com.botmaker.core.parser.refactor.ReviewMarker;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.BotParser;
+import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.java.grammar.BotAnnotation;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTNode;
@@ -85,7 +86,7 @@ public final class MigrationCleanup {
         Set<String> named = new HashSet<>();
         ManagedSets.members(index, into.get().id(), grammar).forEach(member -> named.add(member.name()));
         Set<String> copies = migrated(index, holder);
-        String qualified = qualifiedName(index, holder);
+        Name qualified = qualifiedName(index, holder);
         if (qualified == null) return refused(holder.className() + " could not be read.");
 
         List<String> left = new ArrayList<>();
@@ -161,7 +162,7 @@ public final class MigrationCleanup {
 
     /** Each file with its uses written as {@code Holder.NAME}, the holder imported where it is not already. */
     private static Map<Path, String> switched(BotIndex index, Map<Path, List<Use>> byFile, String className,
-                                              String qualified) {
+                                              Name qualified) {
         Map<Path, String> out = new LinkedHashMap<>();
         index.read(units -> {
             byFile.forEach((file, uses) -> {
@@ -473,12 +474,14 @@ public final class MigrationCleanup {
     }
 
     /** {@code holder}'s class as an import names it, or {@code null} when its file is not in the index. */
-    private static String qualifiedName(BotIndex index, ManagedSets.Holder holder) {
+    private static Name qualifiedName(BotIndex index, ManagedSets.Holder holder) {
         return index.read(units -> {
             CompilationUnit unit = units.get(holder.file());
             if (unit == null) return null;
-            return unit.getPackage() == null ? holder.className()
-                    : unit.getPackage().getName().getFullyQualifiedName() + "." + holder.className();
+            AST ast = unit.getAST();
+            SimpleName top = ast.newSimpleName(holder.className());
+            return unit.getPackage() == null ? top
+                    : ast.newQualifiedName(JavaLevel.copy(ast, unit.getPackage().getName()), top);
         });
     }
 

@@ -78,7 +78,7 @@ final class CallEdits {
             for (JavaValue value : values) {
                 if (value == null) continue;
                 args.insertLast(value.copyInto(ast), null);
-                for (String type : value.imports()) ImportManager.addImport(cu, rewriter, type);
+                ImportManager.addImports(cu, rewriter, value.imports());
             }
             return AstRewriteHelper.applyRewrite(rewriter, code);
         });

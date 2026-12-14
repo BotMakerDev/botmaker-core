@@ -5,6 +5,7 @@ package com.botmaker.core.edit;
 
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.java.edit.palette.BotType;
+import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.types.ResolvedType;
@@ -21,6 +22,8 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
 import com.fasterxml.jackson.databind.ser.BeanSerializerModifier;
 import com.fasterxml.jackson.databind.type.TypeFactory;
+import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.Name;
 
 import java.io.IOException;
 import java.lang.reflect.ParameterizedType;
@@ -78,7 +81,7 @@ public final class EditPayloads {
                 out.writeStartObject();
                 out.writeStringField("source", value.source());
                 out.writeArrayFieldStart("imports");
-                for (String each : value.imports()) out.writeString(each);
+                for (Name each : value.imports()) out.writeString(each.getFullyQualifiedName());
                 out.writeEndArray();
                 out.writeEndObject();
             }
@@ -90,8 +93,10 @@ public final class EditPayloads {
                 String source = tree.get("source").asText();
                 JavaValue parsed = JavaValue.parse(source)
                         .orElseThrow(() -> new IllegalArgumentException("not one expression: " + source));
-                List<String> imports = new ArrayList<>();
-                tree.get("imports").forEach(each -> imports.add(each.asText()));
+                // The JSON edge: each import's name read into a node of the value's own tree.
+                AST ast = parsed.node().getAST();
+                List<Name> imports = new ArrayList<>();
+                tree.get("imports").forEach(each -> ImportNodes.named(ast, each.asText()).ifPresent(imports::add));
                 return new JavaValue(parsed.node(), imports, source);
             }
         });

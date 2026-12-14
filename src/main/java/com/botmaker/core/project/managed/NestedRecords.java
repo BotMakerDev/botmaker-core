@@ -19,6 +19,7 @@ import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
+import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.PackageDeclaration;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.RecordDeclaration;
@@ -32,7 +33,6 @@ import javax.lang.model.SourceVersion;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -232,7 +232,7 @@ public final class NestedRecords {
                 return new Written(null, holderName + " already has " + name + ".");
             }
         }
-        Set<String> imports = new LinkedHashSet<>();
+        List<Name> imports = new ArrayList<>();
         RecordDeclaration record = ast.newRecordDeclaration();
         record.setName(ast.newSimpleName(name));
         @SuppressWarnings("unchecked")
@@ -282,7 +282,7 @@ public final class NestedRecords {
         ASTNode last = existing.isEmpty() ? null : existing.getLast();
         if (last == null) list.insertLast(record, null);
         else list.insertAfter(record, last, null);
-        for (String each : imports) ImportManager.addImport(unit, rewrite, each);
+        ImportManager.addImports(unit, rewrite, imports);
         String added = SourceFormatter.formatValue(JavaLevel.of(rewrite.getAST()), source,
                 AstRewriteHelper.applyRewrite(rewrite, source));
         return added.equals(source) ? new Written(null, holderName + "." + name + " could not be written.")

@@ -3,6 +3,8 @@
 
 package com.botmaker.core.project.managed;
 
+import com.botmaker.core.TestImports;
+
 import com.botmaker.bot.calls.CalledBot;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -52,7 +54,7 @@ class CalledBotConstantsTest {
         JavaValue spelled = lookup.spell(CHOOSER).orElseThrow();
 
         assertEquals("Bots.GOOGLE_CHOOSE_ACCOUNT", spelled.source());
-        assertTrue(spelled.imports().contains("com.bot.calls.Bots"), spelled.imports().toString());
+        assertTrue(TestImports.names(spelled).contains("com.bot.calls.Bots"), spelled.imports().toString());
     }
 
     @Test
