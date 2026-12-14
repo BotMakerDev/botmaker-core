@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A value context answers its refusal from `set`** (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 10):
+  `HostValueContext.set(Object)` answers why not and still tells the status line; `write(Object)` and the `Object`
+  overload of `HostPluginValues.addClass` are gone with the contract's. `source()` stays a public method of the host's
+  own, no longer the contract's.
+
 - **No weave step, and a run's unwritable value is refused by name** (2026-12-14, plan
   `2026-12-13-plugin-expressions.md` phase 9): the pom runs no weaver; a host value the grammar cannot write
   (`HostValueContext`, `ConstantValues`) fails with `ValueGrammar.unwritable`'s message, naming the type.

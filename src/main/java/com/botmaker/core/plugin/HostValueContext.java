@@ -207,22 +207,15 @@ public final class HostValueContext implements ValueContext {
     /**
      * Writes {@code value} through the grammar, or as the bot's constant holding it. A value the grammar
      * cannot write for this form is not written half-way: there is no expression for it, the field keeps what
-     * it had, and the status line says so.
+     * it had, and the status line and the answer say so.
      */
     @Override
-    public void set(Object value) {
-        write(value).ifPresent(refused -> {
-            if (services != null) services.status(refused);
-        });
-    }
-
-    /** {@link #set}, answering the sentence when nothing was written (2026-10-05). */
-    @Override
-    public Optional<String> write(Object value) {
-        Optional<String> chained = ConstantValues.chained(value);
-        if (chained.isPresent()) return chained;
-        Optional<JavaValue> tree = ConstantValues.write(grammar, constants, form, value);
-        if (tree.isEmpty()) return Optional.of(ConstantValues.refusal(grammar, form, value));
+    public Optional<String> set(Object value) {
+        Optional<String> refused = ConstantValues.chained(value);
+        Optional<JavaValue> tree = refused.isPresent() ? Optional.empty()
+                : ConstantValues.write(grammar, constants, form, value);
+        if (refused.isEmpty() && tree.isEmpty()) refused = Optional.of(ConstantValues.refusal(grammar, form, value));
+        if (refused.isPresent()) return told(refused.get());
         held = value;
         written = tree.get();
         if (onChange != null) onChange.accept(written);
@@ -240,21 +233,27 @@ public final class HostValueContext implements ValueContext {
     /** Writes {@code edited} over the value as it stands: only its changed calls are rewritten, comments kept. */
     @Override
     public Optional<String> set(Expr<?> edited) {
-        if (edited == null) return Optional.of("No expression was given; the field keeps what it had.");
+        if (edited == null) return told("No expression was given; the field keeps what it had.");
         SourceNode old = current().map(JavaValue::written).orElse(null);
         Optional<JavaValue> tree = ConstantValues.write(grammar, names(), edited, old);
-        if (tree.isEmpty()) return Optional.of("BotMaker could not write that expression; the field keeps what it had.");
+        if (tree.isEmpty()) return told("BotMaker could not write that expression; the field keeps what it had.");
         held = null;
         written = tree.get();
         if (onChange != null) onChange.accept(written);
         return Optional.empty();
     }
 
+    /** {@code refused}, told to the status line too, for an editor that does not show it itself. */
+    private Optional<String> told(String refused) {
+        if (services != null) services.status(refused);
+        return Optional.of(refused);
+    }
+
     private BotNames names() {
         return ConstantValues.names(grammar, constants, null);
     }
 
-    @Override
+    /** The Java this value holds now, as written: what a host composing it into an initialiser and its tests read. */
     public String source() {
         return written != null ? written.source() : seedText;
     }

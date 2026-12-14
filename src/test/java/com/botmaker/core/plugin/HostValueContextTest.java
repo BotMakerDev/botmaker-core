@@ -61,7 +61,7 @@ class HostValueContextTest {
         List<JavaValue> written = new ArrayList<>();
         HostValueContext context = HostValueContext.of(Step.class, ValueGrammar.empty(), SEED, null, written::add);
 
-        Optional<String> refused = context.write(Step.press("go").ifUnmet());
+        Optional<String> refused = context.set(Step.press("go").ifUnmet());
 
         assertTrue(refused.orElseThrow().startsWith("A Step is built by its calls"), refused.toString());
         assertTrue(written.isEmpty());
@@ -75,7 +75,7 @@ class HostValueContextTest {
                 written::add);
 
         assertEquals(Optional.of("a"), context.value(String.class));
-        assertEquals(Optional.empty(), context.write("b"));
+        assertEquals(Optional.empty(), context.set("b"));
         assertEquals("\"b\"", written.getLast().source());
     }
 }

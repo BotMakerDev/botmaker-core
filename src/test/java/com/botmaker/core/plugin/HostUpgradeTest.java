@@ -152,7 +152,7 @@ public class HostUpgradeTest {
             file.toFile().setWritable(true);
             Optional<String> refused = next.create(ADDED);
             assertTrue(refused.orElse("").contains("read-only"), "a new value is refused, saying why: " + refused);
-            next.open(GREETING).orElseThrow().write("after");
+            next.open(GREETING).orElseThrow().set("after");
             assertEquals(old, Files.readString(file), "nor is a write taken");
             ProjectVcs vcs = new ProjectVcs(next.folder());
             String head = vcs.head();

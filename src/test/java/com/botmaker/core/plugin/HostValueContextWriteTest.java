@@ -4,6 +4,7 @@
 package com.botmaker.core.plugin;
 
 import com.botmaker.java.grammar.ValueGrammar;
+import com.botmaker.plugin.api.value.Expr;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -31,11 +32,24 @@ class HostValueContextWriteTest {
         List<String> written = new ArrayList<>();
         HostValueContext context = HostValueContext.of(int.class, GRAMMAR, "1", null, v -> written.add(v.source()));
 
-        Optional<String> refused = context.write(new Undeclared());
+        Optional<String> refused = context.set(new Undeclared());
 
         assertTrue(refused.orElse("").contains("Undeclared"), refused::toString);
         assertTrue(written.isEmpty(), "nothing reached the file");
         assertEquals(1, context.value(Integer.class).orElseThrow(), "the field still reads what it held");
+    }
+
+    /** An expression the host cannot write answers why, as {@code set(Object)} does, and the value stays as written. */
+    @Test
+    void anExpressionTheHostCannotWriteIsRefusedAndTheValueKept() {
+        List<String> written = new ArrayList<>();
+        HostValueContext context = HostValueContext.of(int.class, GRAMMAR, "1", null, v -> written.add(v.source()));
+
+        Optional<String> refused = context.set(Expr.of(new Undeclared()));
+
+        assertTrue(refused.isPresent(), "an unwritable expression is refused");
+        assertTrue(written.isEmpty(), "nothing reached the file");
+        assertEquals("1", context.source(), "the value reads as it was written");
     }
 
     /** A JDK value of the wrong kind is refused as not fitting, never as a class nobody writes. */
@@ -43,7 +57,7 @@ class HostValueContextWriteTest {
     void aValueOfTheWrongKindIsRefusedNamingTheField() {
         HostValueContext context = HostValueContext.of(int.class, GRAMMAR, "1", null, null);
 
-        String refused = context.write("seven").orElseThrow();
+        String refused = context.set("seven").orElseThrow();
 
         assertTrue(refused.contains("(String) as int"), refused);
         assertTrue(refused.contains("does not fit the field"), refused);
@@ -54,7 +68,7 @@ class HostValueContextWriteTest {
         List<String> written = new ArrayList<>();
         HostValueContext context = HostValueContext.of(int.class, GRAMMAR, "1", null, v -> written.add(v.source()));
 
-        assertTrue(context.write(7).isEmpty());
+        assertTrue(context.set(7).isEmpty());
         assertEquals(List.of("7"), written);
     }
 
@@ -62,6 +76,6 @@ class HostValueContextWriteTest {
     void nothingToWriteIsRefusedToo() {
         HostValueContext context = HostValueContext.of(int.class, GRAMMAR, "1", null, null);
 
-        assertTrue(context.write(null).isPresent());
+        assertTrue(context.set((Object) null).isPresent());
     }
 }

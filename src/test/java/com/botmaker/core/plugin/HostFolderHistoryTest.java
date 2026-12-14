@@ -35,7 +35,7 @@ class HostFolderHistoryTest {
     }
 
     private static void write(HostValues values, String greeting) {
-        values.open(GREETING).orElseThrow().write(greeting);
+        values.open(GREETING).orElseThrow().set(greeting);
     }
 
     private static String greeting(HostValues values) throws Exception {

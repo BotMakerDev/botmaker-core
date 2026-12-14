@@ -101,7 +101,7 @@ public class HostValuesTest {
         assertEquals("1.0.0", values.recorded());
 
         ValueContext opened = values.open(GREETING).orElseThrow();
-        opened.write("goodbye");
+        opened.set("goodbye");
         assertTrue(text(file).contains("\"goodbye\""), text(file));
         assertEquals(List.of("Set GREETING", "Added GREETING", "Initial commit"), titles(values),
                 "each accepted write is one commit, newest first");
@@ -179,7 +179,7 @@ public class HostValuesTest {
         List<String> history = titles(values);
 
         ValueContext opened = values.open(GREETING).orElseThrow();
-        opened.write("again");
+        opened.set("again");
         assertEquals(before, text(file), "the file is put back");
         assertEquals(history, titles(values), "a refused write commits nothing");
     }
@@ -191,7 +191,7 @@ public class HostValuesTest {
         Path file = older.sourcesDir().resolve("Emulators.java");
         String before = text(file);
 
-        older.open(GREETING).orElseThrow().write("older");
+        older.open(GREETING).orElseThrow().set("older");
         assertEquals(before, text(file));
         Files.delete(file);
         Optional<String> refused = older.create(GREETING);
@@ -202,7 +202,7 @@ public class HostValuesTest {
 
         values("2.0.0").create(GREETING);
 
-        values("2.1.0-SNAPSHOT").open(GREETING).orElseThrow().write("newer");
+        values("2.1.0-SNAPSHOT").open(GREETING).orElseThrow().set("newer");
         assertEquals("2.1.0-SNAPSHOT", older.recorded());
     }
 
@@ -222,10 +222,10 @@ public class HostValuesTest {
     void aReadSeesAnotherCopysWriteAfterAnEarlierRead() {
         HostValues first = values("1.0.0");
         first.create(GREETING);
-        first.open(GREETING).orElseThrow().write("mine");
+        first.open(GREETING).orElseThrow().set("mine");
         assertEquals(Optional.of("mine"), first.open(GREETING).orElseThrow().value(String.class));
 
-        values("1.0.0").open(GREETING).orElseThrow().write("theirs");
+        values("1.0.0").open(GREETING).orElseThrow().set("theirs");
         assertEquals(Optional.of("theirs"), first.open(GREETING).orElseThrow().value(String.class));
     }
 
@@ -237,10 +237,10 @@ public class HostValuesTest {
         HostValues second = values("1.0.0");
         int writes = 4;
         Thread greeting = Thread.ofPlatform().start(() -> {
-            for (int i = 0; i < writes; i++) first.open(GREETING).orElseThrow().write("g" + i);
+            for (int i = 0; i < writes; i++) first.open(GREETING).orElseThrow().set("g" + i);
         });
         Thread speed = Thread.ofPlatform().start(() -> {
-            for (int i = 0; i < writes; i++) second.open(SPEED).orElseThrow().write(10 + i);
+            for (int i = 0; i < writes; i++) second.open(SPEED).orElseThrow().set(10 + i);
         });
         greeting.join();
         speed.join();

@@ -94,8 +94,8 @@ public final class ConstantValues {
     }
 
     /**
-     * What a context answers when {@link #write} wrote nothing for {@code value} — {@code ValueContext.write}'s
-     * refusal, and the status line {@code set} shows. The grammar answers only "no expression", so the sentence
+     * What a context answers when {@link #write} wrote nothing for {@code value} — {@code ValueContext.set}'s
+     * refusal, which the status line shows too. The grammar answers only "no expression", so the sentence
      * names both causes it can stand for: a value that does not fit the field's type ({@code "x"} for an
      * {@code int}, a list holding the wrong element) and one whose class no loaded plugin writes.
      */

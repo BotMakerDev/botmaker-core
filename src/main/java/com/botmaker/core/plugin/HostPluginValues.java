@@ -393,26 +393,6 @@ public final class HostPluginValues implements PluginValues {
     }
 
     @Override
-    public Optional<String> addClass(ManagedValue<?> declared, String member, Object setup) {
-        if (!(declared instanceof ManagedClasses<?> set)) {
-            return Optional.of("No plugin in this project declares that set as a set of classes.");
-        }
-        if (setup == null) return Optional.of("No setup was given for " + member + ".");
-        Class<?> type = set.setup().getReturnType();
-        if (!type.isInstance(setup)) {
-            return Optional.of(member + "'s setup is " + DeclaredValues.article(setup.getClass()) + ", not "
-                    + DeclaredValues.article(type) + ".");
-        }
-        ManagedConstants.Lookup names = new ManagedConstants.Lookup(constants(), PluginHost.grammar());
-        Optional<JavaValue> written = PluginHost.grammar().write(setup.getClass(), setup, names);
-        if (written.isEmpty()) {
-            return Optional.of("No plugin in this project declares " + type.getSimpleName() + ", so " + member
-                    + " cannot be written.");
-        }
-        return send(new PluginWrite.AddClass(set.id(), member, written.get()));
-    }
-
-    @Override
     public Optional<String> addClass(ManagedValue<?> declared, String member, Expr<?> setup) {
         if (!(declared instanceof ManagedClasses<?> set)) {
             return Optional.of("No plugin in this project declares that set as a set of classes.");
