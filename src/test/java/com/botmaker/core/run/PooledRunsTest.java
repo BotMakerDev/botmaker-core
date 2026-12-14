@@ -297,10 +297,13 @@ class PooledRunsTest {
         RunRegistry registry = new RunRegistry(dir.resolve("live"), RunRegistry.Alive.PROCESSES);
         PooledRuns.Launcher real = launcher(dir, registry);
         List<String> launched = new ArrayList<>();
+        List<Process> processes = new ArrayList<>();
         PooledRuns.Launcher secondFails = (runId, row) -> {
             launched.add(runId);
             if (launched.size() == 2) throw new IOException("no JVM");
-            return real.launch(runId, row);
+            Process process = real.launch(runId, row);
+            processes.add(process);
+            return process;
         };
 
         PooledRuns.Outcome outcome = PooledRuns.start("bot", dir.resolve("bot"), read(FIRST, SECOND),
@@ -309,6 +312,8 @@ class PooledRunsTest {
         assertTrue(outcome.words().contains("did not start: no JVM"), outcome.words());
         assertTrue(outcome.words().endsWith("all or none was asked, so none started"), outcome.words());
         assertEquals(List.of(), registry.live(), "both freed");
+        // The stopped JVM may still be writing into dir: left to race, JUnit's delete of dir failed (CI, 2026-12-14).
+        for (Process process : processes) process.onExit().get();
     }
 
     @Test
