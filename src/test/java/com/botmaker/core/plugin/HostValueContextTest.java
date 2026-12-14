@@ -63,7 +63,7 @@ class HostValueContextTest {
 
         Optional<String> refused = context.write(Step.press("go").ifUnmet());
 
-        assertTrue(refused.orElseThrow().contains("expression(Step.class)"), refused.toString());
+        assertTrue(refused.orElseThrow().startsWith("A Step is built by its calls"), refused.toString());
         assertTrue(written.isEmpty());
         assertEquals(SEED, context.source());
     }

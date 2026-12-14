@@ -8,7 +8,6 @@ import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.grammar.chains.ChainReader;
-import com.botmaker.java.grammar.chains.ChainWriter;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.plugin.api.value.Expr;
@@ -56,19 +55,8 @@ public final class ConstantValues {
     public static Optional<JavaValue> write(ValueGrammar grammar,
                                             Supplier<List<ManagedConstants.Constant>> constants,
                                             Type form, Object value) {
-        return write(grammar, constants, form, value, null);
-    }
-
-    /**
-     * {@link #write(ValueGrammar, Supplier, Type, Object)} as an edit of {@code old}, the tree the value replaces, when
-     * there is one: a woven value's chain is diffed against it, so the author's comments and line breaks stay
-     * (2026-12-11).
-     */
-    public static Optional<JavaValue> write(ValueGrammar grammar,
-                                            Supplier<List<ManagedConstants.Constant>> constants,
-                                            Type form, Object value, SourceNode old) {
         ManagedConstants.Lookup lookup = lookup(grammar, constants);
-        return lookup.spell(value).or(() -> grammar.rewrite(form, value, old, lookup));
+        return lookup.spell(value).or(() -> grammar.write(form, value, lookup));
     }
 
     /**
@@ -113,8 +101,8 @@ public final class ConstantValues {
      */
     public static String refusal(ValueGrammar grammar, Type form, Object value) {
         if (value == null) return "There is no value to write; the field keeps what it had.";
-        Optional<String> chainless = ChainWriter.chainless(value);
-        if (chainless.isPresent()) return chainless.get() + " The field keeps what it had.";
+        Optional<String> unwritable = grammar.unwritable(value);
+        if (unwritable.isPresent()) return unwritable.get() + " The field keeps what it had.";
         Class<?> kind = value.getClass();
         String shown = kind.getSimpleName().isEmpty() ? kind.getName() : kind.getSimpleName();
         String field = HostValueContext.typeRef(form, grammar).displayName();

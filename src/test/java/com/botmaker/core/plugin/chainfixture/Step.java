@@ -3,7 +3,7 @@
 
 package com.botmaker.core.plugin.chainfixture;
 
-/** A plugin value of factories and links, woven at {@code process-test-classes} as a plugin's build weaves one. */
+/** A plugin value of factories and links, which no plugin declares a factory for. */
 public record Step(String press, String then, boolean unmet) {
 
     public static Step press(String input) {

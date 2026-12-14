@@ -221,9 +221,7 @@ public final class HostValueContext implements ValueContext {
     public Optional<String> write(Object value) {
         Optional<String> chained = ConstantValues.chained(value);
         if (chained.isPresent()) return chained;
-        // Over the value as it stands, so a chain read from the bot is edited in place, its comments kept.
-        SourceNode old = current().map(JavaValue::written).orElse(null);
-        Optional<JavaValue> tree = ConstantValues.write(grammar, constants, form, value, old);
+        Optional<JavaValue> tree = ConstantValues.write(grammar, constants, form, value);
         if (tree.isEmpty()) return Optional.of(ConstantValues.refusal(grammar, form, value));
         held = value;
         written = tree.get();

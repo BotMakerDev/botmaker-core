@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **No weave step, and a run's unwritable value is refused by name** (2026-12-14, plan
+  `2026-12-13-plugin-expressions.md` phase 9): the pom runs no weaver; a host value the grammar cannot write
+  (`HostValueContext`, `ConstantValues`) fails with `ValueGrammar.unwritable`'s message, naming the type.
+
 - **The host hands back what a write made** (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 8b part 2):
   `StudioServices.parameter(type, ParameterWrite)` and `component(type, set, record, component)` find the declared
   parameter and record accessor by their declarations (`BotExprs.component`, `NestedRecords.holderName`), and
