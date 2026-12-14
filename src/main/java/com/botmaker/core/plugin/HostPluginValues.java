@@ -356,6 +356,14 @@ public final class HostPluginValues implements PluginValues {
     }
 
     @Override
+    public Optional<Member> member(ManagedValue<?> set, Expr<?> named) {
+        if (set == null || named == null) return Optional.empty();
+        ManagedConstants.Lookup lookup = new ManagedConstants.Lookup(constants(), PluginHost.grammar());
+        List<String> classes = set instanceof ManagedClasses<?> ? groups(set) : List.of();
+        return BotExprs.member(lookup, set.id(), classes, named).flatMap(Member::read);
+    }
+
+    @Override
     public Optional<ValueContext> open(ManagedValue<?> set, Member member) {
         if (set == null || member == null) return Optional.empty();
         if (set instanceof ManagedClasses<?> classes && !member.grouped()) return openSetup(classes, member.name());

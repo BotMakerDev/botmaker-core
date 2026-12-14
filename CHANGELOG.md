@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **Which constant an expression names** (2026-12-14, plan `2026-12-14-tools-read-expr-parts.md` phase 1):
+  `HostPluginValues.member(set, named)` reads a `HostExpr` constant's node through `ManagedConstants.Lookup`, as
+  javac resolves it (`HOME.market` inside `Screens`, `Screens.HOME.market` elsewhere), and a nested class's constant
+  (`HOME`, `Screens.HOME`) by its name in the class carrying the set (`BotExprs.member`).
+
 - **Imports cross as nodes** (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 11): every writer of a value's
   imports (`ManagedHolders`, `NestedClasses`, `JavaParameterEdits`, `PoolEdits.Shape`, `BotMethods`, `MigrationSteps`,
   `BotExprs`, `ManagedConstants.Lookup`, `EditSession`, `BotValues`, …) carries `Name` nodes. Text is read into a node

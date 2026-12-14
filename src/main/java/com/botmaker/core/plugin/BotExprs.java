@@ -9,6 +9,7 @@ import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
+import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.java.grammar.chains.StandIns;
@@ -28,6 +29,7 @@ import org.eclipse.jdt.core.dom.ExpressionMethodReference;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodReference;
 import org.eclipse.jdt.core.dom.Name;
+import org.eclipse.jdt.core.dom.ParenthesizedExpression;
 import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.SimpleName;
@@ -238,6 +240,36 @@ public final class BotExprs {
         Expression node = JavaLevel.copy(JavaLevel.LATEST.newAst(), parsed);
         List<Name> imports = found.get().isEmpty() ? List.of() : List.of(node.getAST().newName(found.get()));
         return Optional.of(HostExpr.written(type, new HostExpr.MethodRef(label, node, imports), standIn(type, label)));
+    }
+
+    /**
+     * The constant of the open set {@code id} that {@code named} names, spelled as {@code PluginValues.Member} reads it
+     * ({@code HOME.market}, {@code ORE}), off its node, never its label: a field by the constant owning it, resolved as
+     * javac would ({@link ManagedConstants.Lookup#member(String, Expression)}); one of {@code classes}, the constants
+     * holding a nested class's instance ({@code HOME}, {@code Screens.HOME}), by its name in the class carrying the set.
+     * Empty for any other expression.
+     */
+    public static Optional<String> member(ManagedConstants.Lookup lookup, String id, List<String> classes,
+                                          Expr<?> named) {
+        if (!(named instanceof HostExpr<?> host) || !(host.part() instanceof HostExpr.Constant constant)) {
+            return Optional.empty();
+        }
+        Expression node = constant.node();
+        while (node instanceof ParenthesizedExpression inner) node = inner.getExpression();
+        if (!(node instanceof Name name)) return Optional.empty();
+        Optional<String> field = lookup.member(id, name).map(ManagedConstants.Constant::memberName);
+        if (field.isPresent()) return field;
+        String last = name instanceof QualifiedName qualified ? qualified.getName().getIdentifier()
+                : ((SimpleName) name).getIdentifier();
+        if (!classes.contains(last)) return Optional.empty();
+        if (name instanceof QualifiedName qualified) {
+            Optional<String> carrier = lookup.constants().stream().filter(c -> id.equals(c.set()))
+                    .map(ManagedConstants.Constant::topLevel).findFirst();
+            if (carrier.isEmpty() || !SourceNames.refersTo(qualified.getQualifier(), carrier.get())) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(last);
     }
 
     /** The class nesting and the name a method reference names, {@code [Progress]} and {@code gold}. */
