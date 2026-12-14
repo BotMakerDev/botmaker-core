@@ -3,7 +3,12 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.core.CoreJson;
 import com.botmaker.core.assist.PluginTools;
+import com.botmaker.core.edit.CanvasEdit;
+import com.botmaker.core.edit.Edit;
+import com.botmaker.java.edit.palette.BlockCategory;
+import com.botmaker.java.edit.palette.BlockType;
 import com.botmaker.core.project.ProjectConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -105,6 +110,22 @@ class PluginHostInstancesTest {
                 "the work's own set wins over the shown one");
         PluginHost.show(null);
         assertTrue(PluginHost.plugins().isEmpty());
+    }
+
+    @Test
+    void a_palette_pick_on_a_class_only_a_plugin_ships_reaches_the_core() throws IOException {
+        first.bind(List.of(pluginJar("alpha").toString()), null, false);
+        Class<?> facade = first.plugins().getFirst().plugin().getClass();
+        assertThrows(ClassNotFoundException.class, () -> Class.forName(facade.getName()),
+                "the core's own loader does not know the plugin's class");
+        BlockType pick = new BlockType.LibraryCall("SDK_Plugin_run", "Plugin.run", BlockCategory.UTILITY, facade,
+                "run", List.of());
+
+        Edit read = PluginHost.in(first, () -> CoreJson.read(
+                CoreJson.write(new CanvasEdit.InsertBlock("types[0]/body", 0, pick)), Edit.class));
+
+        BlockType.LibraryCall call = (BlockType.LibraryCall) ((CanvasEdit.InsertBlock) read).block();
+        assertSame(facade, call.facade(), "named by the bound plugin's loader");
     }
 
     @Test

@@ -114,6 +114,15 @@ public final class EditPayloads {
                         .orElseThrow(() -> new IllegalArgumentException("no such offered type: " + name));
             }
         });
+        // A palette pick's facade, a Class component of a BlockType.
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Class<Class<?>> classType = (Class) Class.class;
+        module.addDeserializer(classType, new JsonDeserializer<>() {
+            @Override
+            public Class<?> deserialize(JsonParser in, DeserializationContext context) throws IOException {
+                return classNamed(in.getValueAsString(), context.getTypeFactory());
+            }
+        });
         module.addSerializer(Type.class, new JsonSerializer<>() {
             @Override
             public void serialize(Type type, JsonGenerator out, SerializerProvider ignored) throws IOException {
@@ -168,11 +177,20 @@ public final class EditPayloads {
         return new ValueTypes.Parameterized(classNamed(tree.get("raw").asText(), types), arguments);
     }
 
+    /**
+     * The class {@code name} names: the core's own, else the bound plugins'. A plugin's class, such as the SDK's
+     * {@code Wait} a palette pick calls, is on no classpath of the core's own (2026-12-14: every plugin call picked on
+     * the canvas was refused unread, and Studio drew nothing).
+     */
     private static Class<?> classNamed(String name, TypeFactory types) {
         try {
             return types.findClass(name);
-        } catch (ClassNotFoundException e) {
-            throw new IllegalArgumentException("no such class here: " + name, e);
+        } catch (ClassNotFoundException notOwn) {
+            try {
+                return Class.forName(name, false, PluginHost.classLoader());
+            } catch (ClassNotFoundException e) {
+                throw new IllegalArgumentException("no such class here: " + name, e);
+            }
         }
     }
 }

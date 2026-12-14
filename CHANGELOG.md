@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **A plugin block picked on the canvas lands again** (2026-12-14): a palette pick crosses to the core naming its
+  facade class, and the core read that name with its own loader only, which holds no plugin's classes; every plugin
+  call picked in Studio (Wait ▸ seconds) was refused unread and nothing was drawn. `EditPayloads` now reads a class
+  name through the bound plugins' loader when the core's own lacks it.
+
 - **Which constant an expression names** (2026-12-14, plan `2026-12-14-tools-read-expr-parts.md` phase 1):
   `HostPluginValues.member(set, named)` reads a `HostExpr` constant's node through `ManagedConstants.Lookup`, as
   javac resolves it (`HOME.market` inside `Screens`, `Screens.HOME.market` elsewhere), and a nested class's constant
