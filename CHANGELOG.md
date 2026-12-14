@@ -5,6 +5,12 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [0.5.1] — 2026-12-14
+
+### Changed
+
+- Built against botmaker-cli 0.16.1 (was 0.16.0).
+
 ## [0.5.0] — 2026-12-14
 
 - **A Point edits again** (2026-12-14): `ConstantValues.chained` refused `set(Object)` for any class with a method
