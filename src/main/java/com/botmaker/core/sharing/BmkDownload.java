@@ -73,7 +73,16 @@ public final class BmkDownload {
      * @throws IOException with a sentence for the user: no file pinned, none on the release, or not the pinned one
      */
     public Path fetch(GalleryEntry entry, Path cache, Progress progress) throws IOException {
-        String tag = entry.tag();
+        return fetch(entry, entry.tag(), cache, progress);
+    }
+
+    /**
+     * Downloads the {@code .bmk} the catalog pins for {@code entry}'s release {@code tag}, any approved one: what a
+     * caller's link to that release fetches (2026-12-14). Blocking.
+     *
+     * @throws IOException with a sentence for the user: no file pinned, none on the release, or not the pinned one
+     */
+    public Path fetch(GalleryEntry entry, String tag, Path cache, Progress progress) throws IOException {
         String pinned = entry.bmkShaOf(tag).orElseThrow(() -> new IOException(
                 "The catalog lists no ready-to-run file of " + entry.slug() + " " + tag + " yet."));
         Asset asset = asset(entry, tag);

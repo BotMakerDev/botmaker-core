@@ -62,6 +62,7 @@ class SourceWritesTest {
             entry("plugin/HostProject.java", "a plugin's project of this PC: its pom and classes"),
             entry("plugin/ValueProject.java", "a private project's .gitignore and .gitattributes"),
             entry("run/variant/Variants.java", "a run's variant sources and classes, below target/"),
+            entry("calls/CatalogReleases.java", "a called release's downloaded .bmk, moved into ~/.m2"),
             entry("calls/LinkedLibraries.java", "a library-bot's compiled classes and pom, below target/"),
             entry("run/CodeExecutionService.java", "▶ Try's generated caller, below target/botmaker-trial"),
             // No Java.

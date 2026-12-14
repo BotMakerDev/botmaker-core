@@ -114,8 +114,12 @@ public final class CalledBots {
     /** Where bots are looked for: the bot list's folder, the local repository and the remote one. */
     public record Places(Path projects, Path localRepository, Remote remote) {
         public static Places ofThisPc() {
-            return new Places(AppPaths.projectsRoot(), Path.of(System.getProperty("user.home"), ".m2", "repository"),
-                    bot -> MavenService.fetchBotFile(bot.groupId(), bot.artifactId(), bot.version()));
+            Path m2 = Path.of(System.getProperty("user.home"), ".m2", "repository");
+            CatalogReleases listed = CatalogReleases.ofThisPc(m2);
+            // A Maven repository first (a library-bot's <type>bmk</type>), then the release the catalog lists.
+            return new Places(AppPaths.projectsRoot(), m2,
+                    bot -> MavenService.fetchBotFile(bot.groupId(), bot.artifactId(), bot.version())
+                            .or(() -> listed.fetch(bot)));
         }
 
         /** This PC's places without the network: what a compile resolves with, a link having fetched what it needs. */
