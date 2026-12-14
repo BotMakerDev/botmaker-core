@@ -5,7 +5,7 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.5.0] — 2026-12-14
 
 - **A Point edits again** (2026-12-14): `ConstantValues.chained` refused `set(Object)` for any class with a method
   answering itself, the SDK's `Point` (`offset`) included, so OK in its *Edit values…* dialog wrote nothing.
@@ -377,6 +377,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A call's values are Java** (2026-12-03): the caller's grammar writes them and the called run's reads them against
   the parameter's declared type, with no per-type code between. A type no plugin of the called bot declares (a
   `Duration` without plugin-basics, an undeclared enum) now fails the call.
+- Built against botmaker-sdk 1.14.0 (was 1.13.0).
+- Built against botmaker-shared 0.13.0 (was 0.12.0).
+- Built against botmaker-session 0.11.0 (was 0.10.0).
+- Built against botmaker-studio-api 0.23.0 (was 0.22.0).
+- Built against botmaker-plugin-host 0.16.0 (was 0.15.0).
+- Built against botmaker-cli 0.16.0 (was 0.15.0).
+- Built against botmaker-java 0.6.0 (was 0.5.0).
+- Built against botmaker-bot-api 0.2.0 (was 0.1.0).
 
 ### Removed
 
