@@ -146,7 +146,7 @@ public final class CallRunner implements CallHost {
             }
 
             @Override
-            public void frame(byte[] payload) {
+            public void frame(String runId, boolean lone, byte[] payload) {
             }
         };
     }

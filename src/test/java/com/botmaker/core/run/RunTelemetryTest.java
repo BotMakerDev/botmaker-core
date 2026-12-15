@@ -22,10 +22,12 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -51,10 +53,42 @@ class RunTelemetryTest {
         }
 
         @Override
-        public void frame(byte[] payload) {
+        public void frame(String runId, boolean lone, byte[] payload) {
             relayed.add(payload);
         }
     };
+
+    /**
+     * A frame of one of several runs started at once goes out with its run's id and not as the lone run's, so only a
+     * watch of that run shows it; its trace is not told (2026-12-15).
+     */
+    @Test
+    void pooledFrameToldWithItsRunId() throws IOException {
+        RunRegistry registry = new RunRegistry(dir, RunRegistry.Alive.PROCESSES);
+        HeldRun held = HeldRun.open(registry, "Farm").orElseThrow();
+        RunTelemetry.Relay relay = new RunTelemetry.Relay(Optional.of(held));
+        RunTelemetry.Listener pooled = RunTelemetry.pooled(RunTelemetry.told(told::add));
+
+        RunTelemetry.publish(told::add, pooled, relay, frameOf(new TelemetryEvent.Step("Collect", "", 3)));
+        pooled.trace(new TraceLine(Instant.EPOCH, TraceLine.Level.INFO, "Bot", "hidden", 1, "", "", "",
+                OptionalInt.empty(), Optional.empty()));
+
+        assertEquals(1, told.size(), "the frame only, no trace line");
+        CoreEvent.RunFrame frame = (CoreEvent.RunFrame) told.getFirst();
+        assertEquals(held.runId(), frame.runId());
+        assertFalse(frame.lone());
+        held.close();
+    }
+
+    /** The project's one run's frame is told as the lone run's, with its id. */
+    @Test
+    void loneFrameToldAsLone() throws IOException {
+        RunTelemetry.publish(told::add, RunTelemetry.told(told::add), new RunTelemetry.Relay(Optional.empty()),
+                frameOf(new TelemetryEvent.Step("Collect", "", 3)));
+        CoreEvent.RunFrame frame = (CoreEvent.RunFrame) told.getFirst();
+        assertEquals("", frame.runId());
+        assertTrue(frame.lone());
+    }
 
     /** A status is told stamped with the run's id, kept in its registry entry with its pictures, and never relayed. */
     @Test

@@ -165,20 +165,29 @@ public sealed interface CoreEvent {
         }
     }
 
-    /** A telemetry frame the core does not read, as the bytes the bot wrote: what a plugin's listener decodes. */
-    record RunFrame(byte[] payload) implements CoreEvent {
+    /**
+     * A telemetry frame the core does not read, as the bytes the bot wrote: what a plugin's listener decodes.
+     *
+     * @param runId the run it came from, by its registry id; empty for a run held in none (a try, a debug session)
+     * @param lone  true for the project's one run (Run, Try, Debug), what {@code Runs.onTelemetry} hears; false for one
+     *              of several runs started at once, heard only by a watch of its id (2026-12-15, plan
+     *              {@code 2026-12-15-explore-live-runs.md})
+     */
+    record RunFrame(String runId, boolean lone, byte[] payload) implements CoreEvent {
         public RunFrame {
+            runId = runId == null ? "" : runId;
             if (payload == null) throw new IllegalArgumentException("a frame has its bytes");
         }
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof RunFrame frame && Arrays.equals(payload, frame.payload);
+            return other instanceof RunFrame frame && runId.equals(frame.runId) && lone == frame.lone
+                    && Arrays.equals(payload, frame.payload);
         }
 
         @Override
         public int hashCode() {
-            return Arrays.hashCode(payload);
+            return 31 * (31 * runId.hashCode() + Boolean.hashCode(lone)) + Arrays.hashCode(payload);
         }
     }
 

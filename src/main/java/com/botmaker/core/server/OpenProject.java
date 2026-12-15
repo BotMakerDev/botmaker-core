@@ -1478,7 +1478,7 @@ public final class OpenProject implements AutoCloseable {
                 }
                 notices.told(status);
             }
-            case CoreEvent.RunFrame frame -> runs.telemetry(frame.payload());
+            case CoreEvent.RunFrame frame when frame.lone() -> runs.telemetry(frame.payload());
             case CoreEvent.RunTraced traced -> runs.trace(traced.traceLine());
             default -> {
             }

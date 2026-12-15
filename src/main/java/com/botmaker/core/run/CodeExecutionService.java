@@ -984,8 +984,8 @@ public class CodeExecutionService {
                             .redirectErrorStream(true)
                             .redirectOutput(outputs.resolve(runId + ".log").toFile());
                     // Its own channel, so it calls bots with what it was dealt and its cards are kept (2026-12-03);
-                    // its trace stays in its log, out of the one run's view.
-                    TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.Listener.NONE, builder,
+                    // its trace stays in its log, out of the one run's view; its frames go out by its id (2026-12-15).
+                    TelemetryServer channel = RunTelemetry.start(events, RunTelemetry.pooled(telemetry), builder,
                             Optional.of(HeldRun.dealt(registry, runId)), calls,
                             keeper(runId, start));
                     Process process;

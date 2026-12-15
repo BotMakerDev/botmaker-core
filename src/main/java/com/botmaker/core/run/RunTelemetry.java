@@ -66,14 +66,34 @@ public final class RunTelemetry {
             }
 
             @Override
-            public void frame(byte[] payload) {
+            public void frame(String runId, boolean lone, byte[] payload) {
             }
         };
 
         void trace(TraceLine line);
 
-        /** A frame the host does not read, without the wire's length prefix. */
-        void frame(byte[] payload);
+        /**
+         * A frame the host does not read, without the wire's length prefix, from the run {@code runId} (empty when
+         * it is held in no registry); {@code lone} as {@link CoreEvent.RunFrame#lone()}.
+         */
+        void frame(String runId, boolean lone, byte[] payload);
+    }
+
+    /**
+     * {@code to} for one of several runs started at once: its frames go on, marked not lone, so only a watch of its
+     * id shows them; its trace stays in its log, out of the one run's view.
+     */
+    public static Listener pooled(Listener to) {
+        return new Listener() {
+            @Override
+            public void trace(TraceLine line) {
+            }
+
+            @Override
+            public void frame(String runId, boolean lone, byte[] payload) {
+                to.frame(runId, false, payload);
+            }
+        };
     }
 
     /**
@@ -193,8 +213,8 @@ public final class RunTelemetry {
             }
 
             @Override
-            public void frame(byte[] payload) {
-                events.accept(new CoreEvent.RunFrame(payload));
+            public void frame(String runId, boolean lone, byte[] payload) {
+                events.accept(new CoreEvent.RunFrame(runId, lone, payload));
             }
         };
     }
@@ -284,7 +304,7 @@ public final class RunTelemetry {
             // How the run goes is a client's to show, so it is read here, kept and never relayed.
             events.accept(relay.told(status.get()));
         } else {
-            listener.frame(payload(frame));
+            listener.frame(relay.runId(), true, payload(frame));
         }
     }
 

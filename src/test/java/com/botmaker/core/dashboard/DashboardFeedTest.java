@@ -78,10 +78,17 @@ class DashboardFeedTest {
 
     @Test
     void framesCarryNoPicture() {
-        feed.told(new CoreEvent.RunFrame(new byte[100_000]), "project");
+        feed.told(new CoreEvent.RunFrame("r-1", true, new byte[100_000]), "project");
         DashboardFeed.Told told = (DashboardFeed.Told) feed.kept().getFirst();
         assertEquals(100_000, told.dropped());
         assertTrue(CoreJson.write(new Reply.Told(told.event())).length() < 200);
+    }
+
+    /** A frame of one of several runs at once is not kept: hundreds of them would crowd every other row out. */
+    @Test
+    void aPooledRunsFrameIsNotKept() {
+        feed.told(new CoreEvent.RunFrame("r-2", false, new byte[]{1}), "project");
+        assertTrue(feed.kept().isEmpty());
     }
 
     @Test

@@ -44,7 +44,8 @@ class CoreEventJsonTest {
             new CoreEvent.RunTraced(1_000, "warn", "Vision", "no ore", 3, "com.mybot.Mouse", "click", "com.mybot.Main",
                     14, new CoreEvent.RunTraced.Region(1, 2, 3, 4), Map.of("screen", "Home")),
             new CoreEvent.RunTraced(0, "", "", "hi", 1, "", "", "", -1, null, Map.of()),
-            new CoreEvent.RunFrame(new byte[]{1, 2, -3}),
+            new CoreEvent.RunFrame("", true, new byte[]{1, 2, -3}),
+            new CoreEvent.RunFrame("r-7", false, new byte[]{1, 2}),
             new CoreEvent.RunProcess(4242),
             new CoreEvent.RunsStarted("5f0c-ab12","1 of 2 can run: 1 instance missing", List.of(
                     new CoreEvent.RunsStarted.Started(1, "r-1", Map.of("INSTANCE", List.of("Instance.named(\"ld-1\")")),

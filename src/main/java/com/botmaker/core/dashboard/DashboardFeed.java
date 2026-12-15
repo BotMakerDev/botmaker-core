@@ -110,6 +110,9 @@ public final class DashboardFeed {
 
     /** {@code event}, told by {@code source}, with its pictures and pooled values left out. */
     public void told(CoreEvent event, String source) {
+        // A frame of one of several runs at once would crowd the kept rows out by the hundred: the page shows the
+        // lone run's only (2026-12-15).
+        if (event instanceof CoreEvent.RunFrame frame && !frame.lone()) return;
         int[] dropped = {0};
         CoreEvent kept = withoutPictures(event, dropped);
         seen(new Told(clock.millis(), source, kept, dropped[0]));
@@ -162,7 +165,7 @@ public final class DashboardFeed {
         return switch (event) {
             case CoreEvent.RunFrame frame -> {
                 dropped[0] = frame.payload().length;
-                yield new CoreEvent.RunFrame(new byte[0]);
+                yield new CoreEvent.RunFrame(frame.runId(), frame.lone(), new byte[0]);
             }
             case CoreEvent.ToolCallEnded ended -> {
                 List<CoreEvent.ToolCallEnded.Part> parts = new ArrayList<>();

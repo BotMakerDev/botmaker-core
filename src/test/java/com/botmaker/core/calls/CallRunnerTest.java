@@ -566,7 +566,7 @@ class CallRunnerTest {
             }
 
             @Override
-            public void frame(byte[] payload) {
+            public void frame(String runId, boolean lone, byte[] payload) {
             }
         };
         TraceLine said = new TraceLine(Instant.EPOCH, TraceLine.Level.INFO, "Emulator", "click {1, 2}", 1, "", "", "",

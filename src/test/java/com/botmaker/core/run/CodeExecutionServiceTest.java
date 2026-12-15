@@ -86,7 +86,7 @@ class CodeExecutionServiceTest {
             }
 
             @Override
-            public void frame(byte[] payload) {
+            public void frame(String runId, boolean lone, byte[] payload) {
             }
         };
         return new Harness(new CodeExecutionService(config, state, RunCheck.NONE, event -> {

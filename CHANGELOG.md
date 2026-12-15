@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.5.2] — 2026-12-15
 
+### Changed
+
+- A run's telemetry frame says which run it came from (`CoreEvent.RunFrame` gains `runId` and `lone`), and a run of
+  several started at once now tells its frames too, marked not lone: the one run's listeners hear only the lone run's,
+  as before, and the dashboard keeps only the lone run's (plan `2026-12-15-explore-live-runs.md`).
+
 ### Fixed
 
 - A plugin's parameter no longer says it is declared by `com_github_botmakerdev` (the folder's mangled groupId): it
