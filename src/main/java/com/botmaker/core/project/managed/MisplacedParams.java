@@ -5,6 +5,8 @@ package com.botmaker.core.project.managed;
 
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
+import com.botmaker.java.grammar.SourceFormatter;
+import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.parse.BotParser;
 import com.botmaker.plugin.api.source.ManagedMethod;
@@ -221,15 +223,16 @@ public final class MisplacedParams {
         TypeDeclaration into = type(target, toClass);
         if (moving == null || into == null || method(target, toClass, method) != null) return Optional.empty();
         int start = source.getExtendedStartPosition(moving);
-        String text = dedented(from.substring(start, start + source.getExtendedLength(moving)),
-                start - (from.lastIndexOf('\n', start - 1) + 1));
+        String text = from.substring(start, start + source.getExtendedLength(moving));
         String fromAfter = without(from, source, moving);
 
         ASTRewrite in = ASTRewrite.create(target.getAST());
         ListRewrite members = in.getListRewrite(into, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
         members.insertLast(in.createStringPlaceholder(text, ASTNode.METHOD_DECLARATION), null);
         addImports(in, target, source, moving);
-        return Optional.of(new Moved(fromAfter, AstRewriteHelper.applyRewrite(in, to)));
+        // The placeholder indents the copy's lines after the first once more; the formatter lays out what changed.
+        return Optional.of(new Moved(fromAfter, SourceFormatter.formatChanged(JavaLevel.of(target.getAST()), to,
+                AstRewriteHelper.applyRewrite(in, to))));
     }
 
     /**
@@ -253,23 +256,6 @@ public final class MisplacedParams {
         CompilationUnit target = BotParser.syntax(to);
         if (leaving == null || method(target, home.holder(), found.method()) == null) return Optional.empty();
         return Optional.of(new Moved(without(from, source, leaving), null));
-    }
-
-    /**
-     * {@code text}, a member copied from column {@code column}, its lines after the first moved left by that column:
-     * the placeholder indents each line after the first to the target's member column, so the copy lands as written.
-     */
-    private static String dedented(String text, int column) {
-        if (column <= 0) return text;
-        String[] lines = text.split("\n", -1);
-        StringBuilder out = new StringBuilder(lines[0]);
-        for (int i = 1; i < lines.length; i++) {
-            String line = lines[i];
-            int cut = 0;
-            while (cut < column && cut < line.length() && (line.charAt(cut) == ' ' || line.charAt(cut) == '\t')) cut++;
-            out.append('\n').append(line.substring(cut));
-        }
-        return out.toString();
     }
 
     /** {@code from} without {@code moving} and the imports only it named; null when nothing would be left. */
