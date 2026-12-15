@@ -26,6 +26,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A bind moves a plugin's parameter that the plugin now declares as a value of the bot out of `params/` into its
+  holder class, `static`, its body kept and its `@Param.Shown` dropped, or removes the group's copy when the holder
+  has it already (`MisplacedParams`). The SDK's eleven tuning values (confidence, delays, patience…), values since
+  2026-12-03, had stayed in bots' `params/…/Settings.java`: the Parameters window still offered them, a value kept
+  on this PC overrode the bot's in runs, and the map's tools read the bot's, so a run and a tool disagreed on a
+  screen.
 - A plugin's parameter no longer says it is declared by `com_github_botmakerdev` (the folder's mangled groupId): it
   says only that its value is yours to change, under the plugin's name the window already shows.
 

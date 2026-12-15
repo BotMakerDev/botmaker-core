@@ -153,6 +153,91 @@ class MisplacedParamsTest {
         assertEquals(Set.of(old), moves.deleted());
     }
 
+    static final ManagedValue<String> GREETING = ManagedValue.method(TestValue.Id.GREETING).in(TestValue.Holder.SDK)
+            .holds(String.class, null).because("Mine.");
+
+    /** A params/ group holding {@code greeting} as a parameter, from before the plugin made it a value. */
+    private static String leftoverGroup(ProjectConfig config) {
+        return """
+                package %s.params.%s;
+
+                import %s;
+                import %s;
+
+                @Param
+                public class Settings {
+                    @TestValue(TestValue.Id.GREETING)
+                    @Param.Shown(description = "Hello")
+                    public String greeting() {
+                        return "hi there";
+                    }
+
+                    public int other() {
+                        return 1;
+                    }
+                }
+                """.formatted(config.mainPackage(), segment(), TestValue.class.getCanonicalName(),
+                Param.class.getCanonicalName());
+    }
+
+    private static String holder(ProjectConfig config, String members) {
+        return """
+                package %s.plugins.%s;
+
+                import %s;
+
+                public final class Sdk {
+                %s}
+                """.formatted(config.mainPackage(), segment(), TestValue.class.getCanonicalName(), members);
+    }
+
+    private static Path holderFile(ProjectConfig config) {
+        return config.mainPackageDir().resolve("plugins").resolve(segment().replace('.', '/')).resolve("Sdk.java")
+                .toAbsolutePath().normalize();
+    }
+
+    /** A parameter its plugin now declares as a method value goes to the holder class, static, its value kept. */
+    @Test
+    void aParamThatIsAValueNowMovesToTheHolderClass(@TempDir Path dir) {
+        ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
+        Path group = params(config, segment(), "Settings");
+        Path sdk = holderFile(config);
+
+        MisplacedParams.Moves moves = MisplacedParams.plan(config,
+                index(config, Map.of(group, leftoverGroup(config), sdk, holder(config, ""))),
+                Map.of(TEST, List.of(GREETING)));
+
+        String held = moves.rewrites().get(sdk);
+        assertTrue(held != null && held.contains("public static String greeting()")
+                && held.contains("return \"hi there\";") && held.contains("@TestValue(TestValue.Id.GREETING)")
+                && !held.contains("Shown"), moves.left() + "\n" + held);
+        String left = moves.rewrites().get(group);
+        assertTrue(left != null && !left.contains("greeting") && left.contains("other()"), left);
+        assertEquals(1, moves.moved().size(), moves.moved().toString());
+    }
+
+    /** The holder has the value already: the group's leftover copy goes, the holder's stays as it is. */
+    @Test
+    void aLeftoverCopyGoesWhenTheHolderHasTheValue(@TempDir Path dir) {
+        ProjectConfig config = ProjectConfig.forDirectory(dir.resolve("bot"));
+        Path group = params(config, segment(), "Settings");
+        Path sdk = holderFile(config);
+        String members = """
+                    @TestValue(TestValue.Id.GREETING)
+                    public static String greeting() {
+                        return "hello";
+                    }
+                """;
+
+        MisplacedParams.Moves moves = MisplacedParams.plan(config,
+                index(config, Map.of(group, leftoverGroup(config), sdk, holder(config, members))),
+                Map.of(TEST, List.of(GREETING)));
+
+        assertFalse(moves.rewrites().containsKey(sdk), moves.rewrites().toString());
+        String left = moves.rewrites().get(group);
+        assertTrue(left != null && !left.contains("greeting"), moves.left() + "\n" + left);
+    }
+
     private static BotIndex index(ProjectConfig config, Map<Path, String> sources) {
         return BotIndex.over(sources, List.of(locationOf(Param.class), locationOf(TestValue.class)),
                 config.sourceRoot());
