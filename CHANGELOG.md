@@ -5,13 +5,17 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.5.2] — 2026-12-15
 
 ### Fixed
 
 - Linking a published bot as a call works: no Maven repository serves a bot's `.bmk`, so a release no copy on this
   PC holds is now downloaded as the signed catalog lists it, from the author's GitHub release, checked against its
   pinned sha256, and kept in `~/.m2` where a compile finds it (`calls.CatalogReleases`).
+
+### Changed
+
+- Built against botmaker-cli 0.16.2 (was 0.16.1).
 
 ## [0.5.1] — 2026-12-14
 
