@@ -992,8 +992,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     }
 
     @Override
-    public void record(boolean on) {
-        asked(id -> new Request.Record(id, on));
+    public void record(boolean on, CoreEvent.Recording.Look look) {
+        asked(id -> new Request.Record(id, on, look));
     }
 
     @Override

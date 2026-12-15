@@ -6,6 +6,7 @@ package com.botmaker.core.runview;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.plugin.api.run.RunWatcher;
 
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,8 +20,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Records an open project's run as a video of what its views show, nothing drawn over it (spec
- * {@code 2026-12-15-record-a-run-design.md}). Its switch is for one run: on before it, the run is recorded from its
+ * Records an open project's run as a video of what its views show (spec {@code 2026-12-15-record-a-run-design.md}),
+ * boxed, each picture painted by the run's views with what the run found and did, or plain. Its switch is for one run: on before it, the run is recorded from its
  * start; on during it, from there; off again once the video is saved. The video stays on this PC.
  *
  * <p>The pictures are {@link RunCapture}'s and come unevenly, so a thread of the recording's own writes the newest one
@@ -33,33 +34,48 @@ public final class RunRecorder {
 
     private static final DateTimeFormatter NAME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss");
 
+    /** Draws over one picture of the run what it found and did lately: the run's views ({@link RunViews#paint}). */
+    @FunctionalInterface
+    public interface Painter {
+        /** Draws with {@code on} on a picture {@code width}×{@code height} pixels. */
+        void paint(Graphics2D on, int width, int height);
+    }
+
     private final RunCapture capture;
     private final Supplier<RunRoutes> routes;
+    private final Painter painter;
     private final Path folder;
     private final Consumer<CoreEvent.Recording> told;
 
     private boolean going;
     private boolean armed;
+    /** What the next video shows. */
+    private CoreEvent.Recording.Look look = CoreEvent.Recording.Look.BOXED;
     private Tape tape;
     /** The last video's file, which a tape may still be finishing. */
     private Path lastFile;
     private CoreEvent.Recording last = new CoreEvent.Recording(CoreEvent.Recording.State.OFF, "", "");
 
     /**
-     * Records with {@code capture}, over the run's {@code routes} asked once for each video, into {@code folder};
-     * {@code told} hears each change of the switch.
+     * Records with {@code capture}, over the run's {@code routes} asked once for each video, each picture of a boxed
+     * video painted by {@code painter}, into {@code folder}; {@code told} hears each change of the switch.
      */
-    public RunRecorder(RunCapture capture, Supplier<RunRoutes> routes, Path folder,
+    public RunRecorder(RunCapture capture, Supplier<RunRoutes> routes, Painter painter, Path folder,
                        Consumer<CoreEvent.Recording> told) {
         this.capture = Objects.requireNonNull(capture, "capture");
         this.routes = Objects.requireNonNull(routes, "routes");
+        this.painter = Objects.requireNonNull(painter, "painter");
         this.folder = Objects.requireNonNull(folder, "folder");
         this.told = Objects.requireNonNull(told, "told");
     }
 
-    /** Turns the switch; refused, saying why, when nothing here can write a video. */
-    public synchronized Optional<String> record(boolean on) {
+    /**
+     * Turns the switch, the video to come showing what {@code look} says (a video already going keeps its own);
+     * refused, saying why, when nothing here can write a video.
+     */
+    public synchronized Optional<String> record(boolean on, CoreEvent.Recording.Look look) {
         if (on && unavailable().isPresent()) return unavailable();
+        if (on && look != null) this.look = look;
         if (on && tape == null) {
             armed = true;
             if (going) {
@@ -124,7 +140,7 @@ public final class RunRecorder {
 
     private void start() {
         armed = false;
-        Tape starting = new Tape(nextFile());
+        Tape starting = new Tape(nextFile(), look == CoreEvent.Recording.Look.BOXED);
         try {
             starting.start();
             tape = starting;
@@ -170,14 +186,19 @@ public final class RunRecorder {
     private final class Tape implements RunWatcher, Runnable {
 
         private final Path file;
+        private final boolean boxed;
         private final Thread thread;
         private volatile BufferedImage newest;
         private volatile String noPicture = "";
         private volatile boolean stopped;
         private AutoCloseable watch = () -> { };
 
-        Tape(Path file) {
+        /** Whether a paint failed in this tape already, so the warning is written once. */
+        private boolean paintFailed;
+
+        Tape(Path file, boolean boxed) {
             this.file = file;
+            this.boxed = boxed;
             this.thread = Thread.ofPlatform().daemon().name("run-recording").unstarted(this);
         }
 
@@ -209,8 +230,9 @@ public final class RunRecorder {
                 if (saved.isEmpty()) {
                     why = "Nothing was recorded: " + (noPicture.isEmpty() ? "the run showed no picture." : noPicture);
                 }
-            } catch (IOException | RuntimeException e) {
-                why = "The run was not recorded: " + e.getMessage();
+            } catch (IOException | RuntimeException | Error e) {
+                // An Error too (a view's paint out of memory): the switch must still turn off and say why.
+                why = "The run was not recorded: " + e;
                 deletePart();
             } catch (InterruptedException e) {
                 why = "The run was not recorded: it was interrupted.";
@@ -231,23 +253,42 @@ public final class RunRecorder {
             }
             BufferedImage shown = newest;
             try (VideoFile video = VideoFile.start(file, shown)) {
-                byte[] pixels = video.pixels(shown);
+                byte[] pixels = video.pixels(painted(shown));
                 long start = System.nanoTime();
                 long written = 0;
                 while (!stopped) {
-                    BufferedImage now = newest;
-                    if (now != shown) {
-                        shown = now;
-                        pixels = video.pixels(shown);
-                    }
                     // As many as the clock is ahead: a slow encoder repeats a picture, and the video keeps the time.
                     long due = (System.nanoTime() - start) * VideoFile.FPS / 1_000_000_000L + 1;
+                    BufferedImage now = newest;
+                    // A boxed picture is painted again when due, its marks fading while the picture stands.
+                    if (now != shown || boxed && written < due) {
+                        shown = now;
+                        pixels = video.pixels(painted(shown));
+                    }
                     for (; written < due && !stopped; written++) video.write(pixels);
                     Thread.sleep(1000 / VideoFile.FPS / 2);
                 }
                 if (written == 0) video.write(pixels);
             }
             return file.toString();
+        }
+
+        /** {@code picture} as the video shows it: a copy the run's views painted on when boxed, else itself. */
+        private BufferedImage painted(BufferedImage picture) {
+            if (!boxed) return picture;
+            BufferedImage copy = new BufferedImage(picture.getWidth(), picture.getHeight(), BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = copy.createGraphics();
+            try {
+                g.drawImage(picture, 0, 0, null);
+                painter.paint(g, copy.getWidth(), copy.getHeight());
+            } catch (RuntimeException e) {
+                // A view that fails to paint leaves the picture as captured: the video goes on, said once.
+                if (!paintFailed) System.err.println("Warning: a recorded picture was not painted: " + e);
+                paintFailed = true;
+            } finally {
+                g.dispose();
+            }
+            return copy;
         }
 
         private void deletePart() {

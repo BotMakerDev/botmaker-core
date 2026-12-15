@@ -150,6 +150,13 @@ public sealed interface CoreEvent {
         /** {@code ARMED}: the next run is recorded; {@code GOING}: the run is being recorded. */
         public enum State { OFF, ARMED, GOING }
 
+        /**
+         * What a video shows (2026-12-15, the user's call: a choice on ● Record): {@code BOXED} each picture painted
+         * by the run's views with what the run found and did, as the plugin's own windows draw it; {@code PLAIN} the
+         * game's screen alone.
+         */
+        public enum Look { BOXED, PLAIN }
+
         /** As a tool says it; empty when nothing is or was recorded. */
         public String words() {
             String now = switch (state) {

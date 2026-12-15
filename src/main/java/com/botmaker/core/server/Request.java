@@ -6,6 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
 import com.botmaker.core.edit.HistoryStep;
+import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.PluginWrite;
 import com.botmaker.core.run.claims.SeveralAsk;
@@ -205,9 +206,13 @@ public sealed interface Request {
 
     /**
      * Turns the recording of a run as a video {@code on} or off (2026-12-15): the run that goes, else the next one, and
-     * that one only. How it stands and the video saved are told as {@code CoreEvent.Recording}.
+     * that one only, its pictures as {@code look} says (boxed when not given). How it stands and the video saved are
+     * told as {@code CoreEvent.Recording}.
      */
-    record Record(long id, boolean on) implements Control {
+    record Record(long id, boolean on, CoreEvent.Recording.Look look) implements Control {
+        public Record {
+            look = look == null ? CoreEvent.Recording.Look.BOXED : look;
+        }
     }
 
     /** The user's answer {@code value} to the running bot's question {@code asked}. */

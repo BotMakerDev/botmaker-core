@@ -328,7 +328,7 @@ public final class OpenProject implements AutoCloseable {
         this.companions = RunEntries.Companions.bound(services);
         this.views = RunViews.bound(services, owner, () -> { });
         this.recorder = new RunRecorder(RunCapture.of(), () -> RunRoutes.of(config.resourcesRoot(), views),
-                AppPaths.recordings(config.projectPath().getFileName().toString()), this::tell);
+                views::paint, AppPaths.recordings(config.projectPath().getFileName().toString()), this::tell);
         // The runs this core starts beside the bot are shown with this project's services, on its thread.
         SideViews.ofThisCore().serve(plugins, services, owner);
         this.values =HostPluginValues.writing(config, state, services, new PluginEdits());
@@ -861,7 +861,7 @@ public final class OpenProject implements AutoCloseable {
         switch (request) {
             case Request.Stop stop -> execution.stopRunningProgram();
             case Request.Record recording -> {
-                Optional<String> refused = recorder.record(recording.on());
+                Optional<String> refused = recorder.record(recording.on(), recording.look());
                 if (refused.isPresent()) return new EditResult.Refused(refused.get());
             }
             case Request.Answer answer -> {
@@ -1501,7 +1501,11 @@ public final class OpenProject implements AutoCloseable {
                 }
                 notices.told(status);
             }
-            case CoreEvent.RunFrame frame -> runs.telemetry(frame.runId(), frame.lone(), frame.payload());
+            case CoreEvent.RunFrame frame -> {
+                runs.telemetry(frame.runId(), frame.lone(), frame.payload());
+                // The bot's own run's views hear it too: they paint what it found on a video with its boxes.
+                if (frame.lone() && frame.payload() != null) views.telemetry(frame.payload().clone());
+            }
             case CoreEvent.RunTraced traced -> runs.trace(traced.traceLine());
             default -> {
             }

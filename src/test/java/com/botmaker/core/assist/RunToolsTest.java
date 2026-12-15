@@ -53,7 +53,7 @@ class RunToolsTest {
     }
 
     private static RunTools.Run recorded(Integer runs) {
-        return new RunTools.Run(null, null, runs, null, null, null, null, true);
+        return new RunTools.Run(null, null, runs, null, null, null, null, CoreEvent.Recording.Look.PLAIN);
     }
 
     /** A bot whose several runs are dealt {@code started}, its live runs in a registry of the test's own. */
@@ -162,7 +162,8 @@ class RunToolsTest {
             }
 
             @Override
-            public void record(boolean on) {
+            public void record(boolean on, CoreEvent.Recording.Look look) {
+                assertEquals(CoreEvent.Recording.Look.PLAIN, look);
                 order.add(on);
             }
 

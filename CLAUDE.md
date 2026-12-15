@@ -25,7 +25,7 @@ per user.
   status of a run, by run id, 2026-11-29; kept in the run registry's entry, pictures as files beside it, and shown as
   one desktop notice per waiting run by `server.WaitNotices`), `Recording` (a run recorded as a video by
   `runview.RunRecorder` from `RunCapture`'s frames through `ffmpeg`, kept in `AppPaths.recordings`, never published,
-  2026-12-15), `Status`, `LibrariesResolved`, `Refusal`, and
+  2026-12-15; `BOXED` paints each picture by the run's views, `RunView.paint`, `PLAIN` the screen alone), `Status`, `LibrariesResolved`, `Refusal`, and
   `ToolCallStarted`/`ToolCallStep`/`ToolCallProgress`/`ToolCallEnded`, every MCP call and its device steps (shared's
   `DeviceSteps`, bound around each call) `ServedTools` serves (`server.ToolCallLog`, on its own thread, its
   last 500 told first), only to a channel that sent `Request.WatchCalls` (2026-11-11).

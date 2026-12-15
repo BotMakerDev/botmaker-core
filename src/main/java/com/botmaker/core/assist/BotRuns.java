@@ -59,11 +59,12 @@ public interface BotRuns {
     }
 
     /**
-     * Turns the recording of the run as a video on or off: the run that goes, else the next one only.
+     * Turns the recording of the run as a video on or off: the run that goes, else the next one only, its pictures as
+     * {@code look} says.
      *
      * @throws IllegalArgumentException with why it cannot record
      */
-    default void record(boolean on) {
+    default void record(boolean on, CoreEvent.Recording.Look look) {
         throw new IllegalArgumentException("Recording a run is not served here.");
     }
 

@@ -12,6 +12,7 @@ import com.botmaker.plugin.api.run.ViewTarget;
 import com.botmaker.plugin.api.run.ViewedRun;
 import com.botmaker.shared.Diag;
 
+import java.awt.Graphics2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -180,6 +181,23 @@ public final class RunViews {
         for (RunView view : views()) {
             safe(() -> {
                 view.telemetry(frame);
+                return Optional.empty();
+            });
+        }
+    }
+
+    /**
+     * Has every view of the going run paint what it found and did on a picture {@code width}×{@code height} of it.
+     * Only the views built already: a recording's thread builds none.
+     */
+    public void paint(Graphics2D on, int width, int height) {
+        List<RunView> views;
+        synchronized (this) {
+            views = current;
+        }
+        for (RunView view : views) {
+            safe(() -> {
+                view.paint(on, width, height);
                 return Optional.empty();
             });
         }
