@@ -211,6 +211,8 @@ class MisplacedParamsTest {
         assertTrue(held != null && held.contains("public static String greeting()")
                 && held.contains("return \"hi there\";") && held.contains("@TestValue(TestValue.Id.GREETING)")
                 && !held.contains("Shown"), moves.left() + "\n" + held);
+        // Laid out as written: the method at the member column, its body one level in.
+        assertTrue(held.contains("\n    public static String greeting() {\n        return \"hi there\";\n    }"), held);
         String left = moves.rewrites().get(group);
         assertTrue(left != null && !left.contains("greeting") && left.contains("other()"), left);
         assertEquals(1, moves.moved().size(), moves.moved().toString());
