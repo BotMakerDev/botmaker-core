@@ -29,6 +29,7 @@ import java.util.OptionalInt;
         @JsonSubTypes.Type(value = CoreEvent.RunState.class, name = "runState"),
         @JsonSubTypes.Type(value = CoreEvent.RunOutput.class, name = "runOutput"),
         @JsonSubTypes.Type(value = CoreEvent.RunLogged.class, name = "runLogged"),
+        @JsonSubTypes.Type(value = CoreEvent.Recording.class, name = "recording"),
         @JsonSubTypes.Type(value = CoreEvent.RunTraced.class, name = "runTraced"),
         @JsonSubTypes.Type(value = CoreEvent.RunFrame.class, name = "runFrame"),
         @JsonSubTypes.Type(value = CoreEvent.RunProcess.class, name = "runProcess"),
@@ -132,6 +133,32 @@ public sealed interface CoreEvent {
     record RunLogged(String folder) implements CoreEvent {
         public RunLogged {
             folder = folder == null ? "" : folder;
+        }
+    }
+
+    /**
+     * The recording of a run as a video turned {@code state}, or ended (2026-12-15): {@code file} is the absolute path
+     * of a video just saved, {@code why} why a recording made none; both empty for a change of the switch alone.
+     */
+    record Recording(State state, String file, String why) implements CoreEvent {
+        public Recording {
+            if (state == null) throw new IllegalArgumentException("a recording has a state");
+            file = file == null ? "" : file;
+            why = why == null ? "" : why;
+        }
+
+        /** {@code ARMED}: the next run is recorded; {@code GOING}: the run is being recorded. */
+        public enum State { OFF, ARMED, GOING }
+
+        /** As a tool says it; empty when nothing is or was recorded. */
+        public String words() {
+            String now = switch (state) {
+                case GOING -> "The run is being recorded as a video.";
+                case ARMED -> "The next run is recorded as a video.";
+                case OFF -> "";
+            };
+            String before = !why.isEmpty() ? why : file.isEmpty() ? "" : "The last video: " + file;
+            return (now + " " + before).strip();
         }
     }
 

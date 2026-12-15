@@ -67,6 +67,7 @@ class RequestJsonTest {
                         Set.of("ore"))),
                 new Request.Debug(15, true, Map.of("com/mybot/MyBot.java", Set.of("0.1.2"))),
                 new Request.Stop(16),
+                new Request.Record(17, true),
                 new Request.Answer(17, 3, "Iron"),
                 new Request.Debugging(18, Request.Debugging.Step.CONTINUE),
                 new Request.Close(7, false),

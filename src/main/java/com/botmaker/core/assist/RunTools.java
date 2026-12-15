@@ -60,7 +60,10 @@ final class RunTools {
                List<String> pins,
                @Describe(value = "with entry: its parameters as JSON, listed by a bad entry's "
                        + "refusal ({\"minutes\": 5})", optional = true)
-               String args) {
+               String args,
+               @Describe(value = "true: save a video of what this run shows, on this PC only; run_state says where. "
+                       + "Not with runs", optional = true)
+               Boolean record) {
 
         /** What a start of {@code runs} several runs asks; the runs checked by the caller. */
         SeveralAsk several() {
@@ -172,7 +175,8 @@ final class RunTools {
         }
         // The run log hears only open bots' runs.
         boolean logged = !runs.notOpen();
-        String state = logged ? log.state() : "None of this bot's runs goes.";
+        String state = logged ? (log.state() + " " + runs.recording().words()).strip()
+                : "None of this bot's runs goes.";
         List<RunRegistry.LiveRun> going = runs.projectDir().map(dir -> SeveralRuns.of(runs.registry(), dir))
                 .orElse(List.of());
         if (going.isEmpty()) return state;
@@ -248,6 +252,22 @@ final class RunTools {
 
     /** The bot's main, or the declared run {@code entry} names — refused, listing the declared ones, when none is. */
     static String run(BotRuns driver, RunLog log, Run call) {
+        if (!Boolean.TRUE.equals(call.record())) return start(driver, log, call);
+        if (call.runs() != null) throw new IllegalArgumentException("Several runs are not recorded: record goes with one.");
+        if (driver.notOpen()) throw new IllegalArgumentException("Only an open bot's run is recorded: open_project first.");
+        // Turned on while another run goes, it would record that one.
+        if (log.busy()) throw new IllegalArgumentException("Something runs already: " + log.state());
+        driver.record(true);
+        try {
+            String answer = start(driver, log, call);
+            return (answer + "\n" + driver.recording().words()).strip();
+        } catch (RuntimeException refused) {
+            driver.record(false);
+            throw refused;
+        }
+    }
+
+    private static String start(BotRuns driver, RunLog log, Run call) {
         if (call.runs() != null) {
             if (call.runs() < 1 || call.runs() > SeveralRuns.MOST) {
                 throw new IllegalArgumentException("runs is 1 to " + SeveralRuns.MOST + ".");

@@ -265,6 +265,11 @@ public final class CoreClient implements AutoCloseable {
         return ask(new Request.Stop(ids.incrementAndGet()), ANSWER_TIMEOUT);
     }
 
+    /** Turns the recording of the run that goes, else of the next one; see {@link Request.Record}. */
+    public EditResult record(boolean on) throws IOException {
+        return ask(new Request.Record(ids.incrementAndGet(), on), ANSWER_TIMEOUT);
+    }
+
     /** The user's answer to the running bot's question {@code asked}. */
     public EditResult answer(long asked, String value) throws IOException {
         return ask(new Request.Answer(ids.incrementAndGet(), asked, value), ANSWER_TIMEOUT);

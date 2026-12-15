@@ -58,6 +58,20 @@ public interface BotRuns {
         return RunRegistry.ofThisPc();
     }
 
+    /**
+     * Turns the recording of the run as a video on or off: the run that goes, else the next one only.
+     *
+     * @throws IllegalArgumentException with why it cannot record
+     */
+    default void record(boolean on) {
+        throw new IllegalArgumentException("Recording a run is not served here.");
+    }
+
+    /** How the recording stands, with the last video saved. */
+    default CoreEvent.Recording recording() {
+        return new CoreEvent.Recording(CoreEvent.Recording.State.OFF, "", "");
+    }
+
     /** Stops the run, the try or the debug session. */
     String stop();
 }

@@ -991,6 +991,17 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         return "Stopping. run_state says when it has.";
     }
 
+    @Override
+    public void record(boolean on) {
+        asked(id -> new Request.Record(id, on));
+    }
+
+    @Override
+    public CoreEvent.Recording recording() {
+        OpenProject project = homeBot().isPresent() ? null : called();
+        return project == null ? CoreHome.Host.super.recording() : project.recording();
+    }
+
     private String started(String what, LongFunction<Request> request) {
         log.requested(what);
         try {

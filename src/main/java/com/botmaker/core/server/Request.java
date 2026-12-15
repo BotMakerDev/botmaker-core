@@ -49,6 +49,7 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.Try.class, name = "try"),
         @JsonSubTypes.Type(value = Request.Debug.class, name = "debug"),
         @JsonSubTypes.Type(value = Request.Stop.class, name = "stop"),
+        @JsonSubTypes.Type(value = Request.Record.class, name = "record"),
         @JsonSubTypes.Type(value = Request.Answer.class, name = "answer"),
         @JsonSubTypes.Type(value = Request.Debugging.class, name = "debugging"),
         @JsonSubTypes.Type(value = Request.Close.class, name = "close"),
@@ -200,6 +201,13 @@ public sealed interface Request {
 
     /** Stops the bot's run. */
     record Stop(long id) implements Control {
+    }
+
+    /**
+     * Turns the recording of a run as a video {@code on} or off (2026-12-15): the run that goes, else the next one, and
+     * that one only. How it stands and the video saved are told as {@code CoreEvent.Recording}.
+     */
+    record Record(long id, boolean on) implements Control {
     }
 
     /** The user's answer {@code value} to the running bot's question {@code asked}. */

@@ -11,6 +11,7 @@ import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.calls.LinkedLibraries;
 import com.botmaker.core.assist.AssistTurn;
 import com.botmaker.core.assist.LiveBot;
+import com.botmaker.core.config.AppPaths;
 import com.botmaker.core.edit.CoreEditor;
 import com.botmaker.core.edit.EditWorkspace;
 import com.botmaker.core.edit.TypeCatalog;
@@ -61,6 +62,9 @@ import com.botmaker.core.project.params.SharedGroups;
 import com.botmaker.core.run.RunCheck;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.run.values.BotValuesFit;
+import com.botmaker.core.runview.RunCapture;
+import com.botmaker.core.runview.RunRecorder;
+import com.botmaker.core.runview.RunRoutes;
 import com.botmaker.core.runview.RunViews;
 import com.botmaker.core.pilot.SideViews;
 import com.botmaker.core.run.RunEntries;
@@ -260,6 +264,8 @@ public final class OpenProject implements AutoCloseable {
     private final RunEntries.Companions companions;
     /** What the Remote Pilot shows: the plugins' views, one set per run and one while none goes. */
     private final RunViews views;
+    /** Records a run as a video of what {@link #views} show. */
+    private final RunRecorder recorder;
     /** Each live run that waits on its user, shown on this computer's desktop; taken back when it waits no more or ends. */
     private final WaitNotices notices = new WaitNotices(WaitNotices.Desk.of(DesktopNotice.ofThisDesktop()),
             () -> RunRegistry.ofThisPc().live(), RunRegistry.ofThisPc().folder()).polling();
@@ -321,6 +327,8 @@ public final class OpenProject implements AutoCloseable {
         HostServices services = HostServices.forProject(config);
         this.companions = RunEntries.Companions.bound(services);
         this.views = RunViews.bound(services, owner, () -> { });
+        this.recorder = new RunRecorder(RunCapture.of(), () -> RunRoutes.of(config.resourcesRoot(), views),
+                AppPaths.recordings(config.projectPath().getFileName().toString()), this::tell);
         // The runs this core starts beside the bot are shown with this project's services, on its thread.
         SideViews.ofThisCore().serve(plugins, services, owner);
         this.values =HostPluginValues.writing(config, state, services, new PluginEdits());
@@ -507,6 +515,11 @@ public final class OpenProject implements AutoCloseable {
         if (pid.isEmpty()) return null;
         return RunRegistry.ofThisPc().live().stream().filter(run -> run.pid() == pid.getAsLong())
                 .map(run -> new ViewedRun(run.runId(), run.bot())).findFirst().orElse(null);
+    }
+
+    /** How the recording of a run stands, with the last video saved. */
+    CoreEvent.Recording recording() {
+        return recorder.last();
     }
 
     List<String> companionsGoing() {
@@ -847,6 +860,10 @@ public final class OpenProject implements AutoCloseable {
     private EditResult steer(Request.Control request) {
         switch (request) {
             case Request.Stop stop -> execution.stopRunningProgram();
+            case Request.Record recording -> {
+                Optional<String> refused = recorder.record(recording.on());
+                if (refused.isPresent()) return new EditResult.Refused(refused.get());
+            }
             case Request.Answer answer -> {
                 // Once, whichever client answers first: the bar, the Runs window, a plugin's view or a phone.
                 synchronized (openAsks) {
@@ -1449,10 +1466,12 @@ public final class OpenProject implements AutoCloseable {
                 runs.ran(true);
                 companions.started();
                 views.started(this::viewedRun);
+                recorder.started();
             }
             case CoreEvent.RunState run when run.phase() == CoreEvent.RunState.Phase.ENDED -> {
                 runs.ran(false);
                 companions.ended();
+                recorder.ended();
                 views.ended();
                 // A run that ends takes its statuses back from every client, not just the desktop.
                 for (Map.Entry<String, Set<String>> told : Map.copyOf(toldStatuses).entrySet()) {
@@ -1555,6 +1574,7 @@ public final class OpenProject implements AutoCloseable {
         }
         control.shutdown();
         companions.ended();
+        recorder.close();
         views.close();
         notices.close();
         SideViews.ofThisCore().serve(plugins, null, null);

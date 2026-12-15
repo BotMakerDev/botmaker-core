@@ -79,6 +79,17 @@ public final class AppPaths {
         return userDir(XDG_DESKTOP, home).orElse(home.resolve("Desktop"));
     }
 
+    /**
+     * Where the recordings of {@code bot}'s runs go (2026-12-15): {@code BotMaker/<bot>} in the XDG videos folder, else
+     * in {@code ~/Videos}. Never the project's folder: a video shows what the user's own accounts show, and a file
+     * there is swept into the bot's next version.
+     */
+    public static Path recordings(String bot) {
+        Path home = entriesHome();
+        return userDir(XDG_VIDEOS, home).orElse(home.resolve("Videos")).resolve("BotMaker").resolve(bot);
+    }
+
+    static final String XDG_VIDEOS = "XDG_VIDEOS_DIR";
     static final String XDG_DOWNLOAD = "XDG_DOWNLOAD_DIR";
     static final String XDG_DESKTOP = "XDG_DESKTOP_DIR";
 

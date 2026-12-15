@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -48,7 +49,11 @@ class RunToolsTest {
             List.of(), List.of("Create 1 instance"), true);
 
     private static RunTools.Run runs(Integer runs) {
-        return new RunTools.Run(null, null, runs, null, null, null, null);
+        return new RunTools.Run(null, null, runs, null, null, null, null, null);
+    }
+
+    private static RunTools.Run recorded(Integer runs) {
+        return new RunTools.Run(null, null, runs, null, null, null, null, true);
     }
 
     /** A bot whose several runs are dealt {@code started}, its live runs in a registry of the test's own. */
@@ -116,28 +121,80 @@ class RunToolsTest {
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(), runs(0)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(), runs(SeveralRuns.MOST + 1)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run("Explore map", null, 2, null, null, null, null)));
+                new RunTools.Run("Explore map", null, 2, null, null, null, null, null)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, null, 2, null, null, null, "{\"minutes\": 1}")));
+                new RunTools.Run(null, null, 2, null, null, null, "{\"minutes\": 1}", null)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, 30, 2, null, null, null, null)));
+                new RunTools.Run(null, 30, 2, null, null, null, null, null)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, null, 2, null, null, List.of("5:Sdk#instance=x"), null)));
+                new RunTools.Run(null, null, 2, null, null, List.of("5:Sdk#instance=x"), null, null)));
         // A dry run and all or none are a start of several runs' only; one run's pin names run 1 at most.
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, null, null, true, null, null, null)));
+                new RunTools.Run(null, null, null, true, null, null, null, null)));
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, null, null, null, null, List.of("2:Sdk#instance=x"), null)));
+                new RunTools.Run(null, null, null, null, null, List.of("2:Sdk#instance=x"), null, null)));
         // The bot's main takes no arguments.
         assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(),
-                new RunTools.Run(null, null, null, null, null, null, "{\"minutes\": 1}")));
+                new RunTools.Run(null, null, null, null, null, null, "{\"minutes\": 1}", null)));
         assertEquals(null, bot.asked);
+    }
+
+    @Test
+    void aRecordedRunIsTurnedOnBeforeItStartsAndOffAgainWhenItIsRefused() {
+        List<Object> order = new ArrayList<>();
+        boolean[] refusing = {false};
+        BotRuns bot = new BotRuns() {
+            @Override
+            public Optional<Path> projectDir() {
+                return Optional.empty();
+            }
+
+            @Override
+            public String runBot(List<String> pins) {
+                order.add("run");
+                if (refusing[0]) throw new IllegalArgumentException("It does not compile.");
+                return "Started the bot.";
+            }
+
+            @Override
+            public String runEntry(RunEntries.Declared entry, String arguments, List<String> pins) {
+                throw new AssertionError("no entry is run");
+            }
+
+            @Override
+            public void record(boolean on) {
+                order.add(on);
+            }
+
+            @Override
+            public CoreEvent.Recording recording() {
+                return new CoreEvent.Recording(CoreEvent.Recording.State.ARMED, "", "");
+            }
+
+            @Override
+            public String stop() {
+                throw new AssertionError("nothing is stopped");
+            }
+        };
+        String answer = RunTools.run(bot, idleLog(), recorded(null));
+        assertEquals(List.of(true, "run"), order);
+        assertTrue(answer.endsWith("The next run is recorded as a video."), answer);
+
+        order.clear();
+        refusing[0] = true;
+        assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(), recorded(null)));
+        assertEquals(List.of(true, "run", false), order);
+
+        order.clear();
+        assertThrows(IllegalArgumentException.class, () -> RunTools.run(bot, idleLog(), recorded(2)));
+        assertEquals(List.of(), order);
     }
 
     @Test
     void oneRunTakesPinsToo() {
         Fake bot = new Fake();
-        RunTools.run(bot, idleLog(), new RunTools.Run(null, null, null, null, null, List.of("Sdk#instance=x"), null));
+        RunTools.run(bot, idleLog(), new RunTools.Run(null, null, null, null, null, List.of("Sdk#instance=x"), null,
+                null));
         assertEquals(List.of("Sdk#instance=x"), bot.pinned);
         assertEquals(null, bot.asked);
     }
@@ -145,13 +202,13 @@ class RunToolsTest {
     @Test
     void aDryRunListsWhatCouldRunWithNoRunIdAndPinsAndAllOrNoneReachTheStart() {
         Fake bot = new Fake();
-        String answer = RunTools.run(bot, idleLog(), new RunTools.Run(null, null, 2, true, null, null, null));
+        String answer = RunTools.run(bot, idleLog(), new RunTools.Run(null, null, 2, true, null, null, null, null));
         assertEquals(SeveralAsk.How.COUNT, bot.asked.how());
         assertTrue(answer.startsWith("1 of 2 can run: 1 instance missing.\n- run 1: Sdk#instance = "), answer);
         assertTrue(!answer.contains("read_trace"), "nothing started to read: " + answer);
 
         RunTools.run(bot, idleLog(), new RunTools.Run(null, null, 2, null, true,
-                List.of("2:Sdk#instance=Instance.named(\"ld-2\")"), null));
+                List.of("2:Sdk#instance=Instance.named(\"ld-2\")"), null, null));
         assertEquals(new SeveralAsk(2, SeveralAsk.How.ALL_OR_NONE,
                 Map.of(1, Map.of("Sdk#instance", List.of("Instance.named(\"ld-2\")")))), bot.asked);
     }

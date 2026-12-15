@@ -17,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- A run can be recorded as a video (`Request.Record`, `CoreEvent.Recording`, `runview.RunRecorder`): what its views
+  show, nothing drawn over it, 12 pictures a second through the `ffmpeg` on the `PATH`, into
+  `~/Videos/BotMaker/<bot>/` (the XDG videos folder) and never published. Turned on before a run it records that run
+  from its start; during one, from there; it is off again once the video is saved. `run_bot {record: true}` records the
+  run it starts, and `run_state` says whether one is recorded and where the last video is.
 - A plugin lists the open bot's live runs and watches any one (`Runs.going`, `onGoing`, `watch`, served by
   `HostRuns`): the runs of this PC's run registry, oldest first, rechecked once a second while anyone listens; a watch
   hears its own run's telemetry only, and, in a client with a screen, pictures of what the run's views show
