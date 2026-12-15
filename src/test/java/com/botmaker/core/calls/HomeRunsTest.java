@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -72,11 +73,17 @@ class HomeRunsTest {
         await(() -> SeveralRuns.of(runs.registry(), bot).stream()
                 .allMatch(run -> run.pid() != ProcessHandle.current().pid())
                 && SeveralRuns.of(runs.registry(), bot).size() == 2, "both held by their own processes");
+        await(() -> SeveralRuns.of(runs.registry(), other).size() == 1, "the other bot's run held");
+        List<ProcessHandle> processes = new ArrayList<>();
+        for (Path each : List.of(bot, other))
+            SeveralRuns.of(runs.registry(), each).forEach(run -> ProcessHandle.of(run.pid()).ifPresent(processes::add));
 
         assertEquals(2, runs.stopAll(bot));
         await(() -> SeveralRuns.of(runs.registry(), bot).isEmpty(), "both ended");
         assertEquals(1, SeveralRuns.of(runs.registry(), other).size(), "the other bot's run goes on");
         assertEquals(1, runs.stopAll(other));
+        // A stopped JVM may still be writing into root's live/: left to race, JUnit's delete of root failed (CI, 2026-12-15).
+        for (ProcessHandle process : processes) process.onExit().get(30, TimeUnit.SECONDS);
     }
 
     @Test

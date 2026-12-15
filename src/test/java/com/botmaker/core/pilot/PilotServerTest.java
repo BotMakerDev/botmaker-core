@@ -231,6 +231,8 @@ class PilotServerTest {
         // Its commands are refused, and so are its gestures: nothing of it is driven.
         ws.sendText("{\"cmd\":\"interact\",\"on\":true}", true).get(5, TimeUnit.SECONDS);
         ws.sendText("{\"cmd\":\"start\"}", true).get(5, TimeUnit.SECONDS);
+        // One notice each: the second, left unread, could land after the clear below (CI, 2026-12-15).
+        assertContains("cannot be controlled", next(heard, "notice"));
         assertContains("cannot be controlled", next(heard, "notice"));
         assertEquals(1, runs.started.getCount());
         assertEquals(List.of(), server.connected().stream().filter(PilotServer.Connected::interact).toList());
