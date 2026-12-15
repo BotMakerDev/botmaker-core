@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A plugin's parameter no longer says it is declared by `com_github_botmakerdev` (the folder's mangled groupId): it
+  says only that its value is yours to change, under the plugin's name the window already shows.
 - Linking a published bot as a call works: no Maven repository serves a bot's `.bmk`, so a release no copy on this
   PC holds is now downloaded as the signed catalog lists it, from the author's GitHub release, checked against its
   pinned sha256, and kept in `~/.m2` where a compile finds it (`calls.CatalogReleases`).

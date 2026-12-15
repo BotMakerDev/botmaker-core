@@ -108,8 +108,10 @@ public final class JavaParameterSource {
                 Annotation group = groupShaped ? BotAnnotation.PARAM.on(type) : null;
                 if (group == null) return true;
                 Map<String, Object> shared = BotAnnotation.PARAM.members(group);
-                String owner = pluginFolder(file).map(folder -> "A parameter of the " + folder + " plugin, in its"
-                        + " folder of params/: only its value is yours to change.").orElse("");
+                // Not the folder's name: it is the groupId's mangled first segment (com_github_botmakerdev), and the
+                // window heads the card with the plugin's name already.
+                String owner = pluginFolder(file).map(folder -> "A plugin's parameter, in its folder of params/:"
+                        + " only its value is yours to change.").orElse("");
                 for (MethodDeclaration method : type.getMethods()) {
                     if (!ParamDeclarations.isParameter(method)) continue;
                     // A plugin's own parameter carries its mark, which names its declaration (2026-11-04).
