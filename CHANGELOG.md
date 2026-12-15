@@ -15,6 +15,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A run's capture leaves the pilot: `RunViews`, `TargetCapture` and the routes (`PilotRoute`, `PilotRoutes`, now
   `RunRoute`, `RunRoutes`) move to `com.botmaker.core.runview`, for whatever else shows a run. No behaviour changes.
 
+### Added
+
+- A plugin lists the open bot's live runs and watches any one (`Runs.going`, `onGoing`, `watch`, served by
+  `HostRuns`): the runs of this PC's run registry, oldest first, rechecked once a second while anyone listens; a watch
+  hears its own run's telemetry only, and, in a client with a screen, pictures of what the run's views show
+  (`runview.RunCapture`: one grab thread per watched run, `run-capture-<runId>`, at most 12 a second, gone with its
+  last watcher). Each watched run's views hear its telemetry (`RunView.telemetry`), so a run of several that picked
+  its own device can say which.
+
 ### Fixed
 
 - A plugin's parameter no longer says it is declared by `com_github_botmakerdev` (the folder's mangled groupId): it

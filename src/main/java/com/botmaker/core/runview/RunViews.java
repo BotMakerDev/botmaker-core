@@ -175,6 +175,16 @@ public final class RunViews {
         return Optional.empty();
     }
 
+    /** Gives every view one telemetry frame of the run, so a view that learns its target from the run hears it. */
+    public void telemetry(byte[] frame) {
+        for (RunView view : views()) {
+            safe(() -> {
+                view.telemetry(frame);
+                return Optional.empty();
+            });
+        }
+    }
+
     /** What is shown: a target, or the reason there is none (both empty when no plugin gave a view). */
     public record Shown(Optional<ViewTarget> target, Optional<String> reason) {}
 

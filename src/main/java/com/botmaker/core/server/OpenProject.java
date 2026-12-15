@@ -67,6 +67,7 @@ import com.botmaker.core.run.RunEntries;
 import com.botmaker.core.run.RunTelemetry;
 import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
+import com.botmaker.core.run.claims.SeveralRuns;
 import com.botmaker.core.run.claims.SeveralAsk;
 import com.botmaker.core.run.debug.DebugSnapshot;
 import com.botmaker.core.run.debug.DebugView;
@@ -330,6 +331,9 @@ public final class OpenProject implements AutoCloseable {
             DevReloads.install(new PluginReloads());
             return HostRuns.install(new PluginRuns(), execution::runningBotPid, new RunProperties());
         });
+        // The core shows no window, so a watch of a run here hears its telemetry only (2026-12-15).
+        String bot = SeveralRuns.bot(config.projectPath());
+        if (runs != null) runs.serveGoing(() -> HostRuns.going(RunRegistry.ofThisPc().live(), bot), null, null);
     }
 
     /**
@@ -1478,7 +1482,7 @@ public final class OpenProject implements AutoCloseable {
                 }
                 notices.told(status);
             }
-            case CoreEvent.RunFrame frame when frame.lone() -> runs.telemetry(frame.payload());
+            case CoreEvent.RunFrame frame -> runs.telemetry(frame.runId(), frame.lone(), frame.payload());
             case CoreEvent.RunTraced traced -> runs.trace(traced.traceLine());
             default -> {
             }

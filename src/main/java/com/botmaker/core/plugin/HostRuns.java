@@ -7,18 +7,30 @@ import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.core.run.claims.Canonical;
+import com.botmaker.core.run.claims.RunRegistry.LiveRun;
+import com.botmaker.core.runview.RunCapture;
+import com.botmaker.core.runview.RunRoutes;
+import com.botmaker.core.runview.RunViews;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.plugin.api.run.Pin;
 import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.RunProperty;
+import com.botmaker.plugin.api.run.RunWatcher;
+import com.botmaker.plugin.api.run.ViewedRun;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -84,6 +96,22 @@ public final class HostRuns implements Runs {
     private final List<Consumer<Boolean>> stateListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<byte[]>> telemetryListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<TraceLine>> traceListeners = new CopyOnWriteArrayList<>();
+    private final List<Runnable> goingListeners = new CopyOnWriteArrayList<>();
+
+    /** The open bot's live runs, oldest first ({@link #serveGoing}); none until a client serves them. */
+    private volatile Supplier<List<ViewedRun>> going = List::of;
+    /** A run's views, built for a watch; null where no picture is taken. */
+    private volatile Function<ViewedRun, RunViews> viewsOf;
+    /** The pictures of the watched runs; null on a host with no screen. */
+    private volatile RunCapture capture;
+    /** The watched runs, by id. Guarded by {@code this}. */
+    private final Map<String, Watched> watched = new HashMap<>();
+    /** The thread that reads {@link #going} once a second while anyone listens or watches. Guarded by {@code this}. */
+    private Thread poller;
+    private static final long POLL_MILLIS = 1000;
+
+    /** One watched run: its watchers and, when pictures are taken, its views. */
+    private record Watched(List<RunWatcher> watchers, RunViews views) {}
 
     private volatile boolean running;
     private volatile boolean paused;
@@ -116,6 +144,8 @@ public final class HostRuns implements Runs {
             return null;
         }
         HostRuns runs = new HostRuns(requests, pid, settings, declared);
+        HostRuns before = PluginHost.current().runs;
+        if (before != null) before.endWatches();
         PluginHost.current().runs = runs;
         return runs;
     }
@@ -140,6 +170,8 @@ public final class HostRuns implements Runs {
 
     /** No project: a plugin asking now gets {@link Runs#NONE}. */
     public static synchronized void clear() {
+        HostRuns before = PluginHost.current().runs;
+        if (before != null) before.endWatches();
         PluginHost.current().runs = null;
     }
 
@@ -330,6 +362,204 @@ public final class HostRuns implements Runs {
         if (listener == null) return () -> { };
         traceListeners.add(listener);
         return () -> traceListeners.remove(listener);
+    }
+
+    /**
+     * Serves {@link #going()} and {@link #watch}: {@code going} lists the open bot's live runs, oldest first
+     * ({@link #going(List, String)} over the run registry); {@code viewsOf} builds a watched run's views and
+     * {@code capture} takes its pictures, both null on a host with no screen, whose watches get telemetry only.
+     */
+    public void serveGoing(Supplier<List<ViewedRun>> going, Function<ViewedRun, RunViews> viewsOf,
+                           RunCapture capture) {
+        this.going = going == null ? List::of : going;
+        this.viewsOf = viewsOf;
+        this.capture = viewsOf == null ? null : capture;
+    }
+
+    /** {@code bot}'s runs of {@code live} (the registry's, {@code bot} its project folder), oldest first. */
+    public static List<ViewedRun> going(List<LiveRun> live, String bot) {
+        String name = Path.of(bot).getFileName() == null ? bot : Path.of(bot).getFileName().toString();
+        return live.stream().filter(run -> run.bot().equals(bot))
+                .sorted(Comparator.comparingLong(LiveRun::startedMillis).thenComparing(LiveRun::runId))
+                .map(run -> new ViewedRun(run.runId(), name))
+                .toList();
+    }
+
+    @Override
+    public List<ViewedRun> going() {
+        return read().orElse(List.of());
+    }
+
+    /** The going runs, or empty when the registry could not be read just now (a file half written). */
+    private Optional<List<ViewedRun>> read() {
+        try {
+            return Optional.of(List.copyOf(going.get()));
+        } catch (RuntimeException unreadable) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public AutoCloseable onGoing(Runnable changed) {
+        if (changed == null) return () -> { };
+        goingListeners.add(changed);
+        polling();
+        return () -> goingListeners.remove(changed);
+    }
+
+    /**
+     * Hands {@code watcher} the telemetry of run {@code runId} and, on a host with a screen, the pictures of what its
+     * views show, until the handle closes or the run ends. A run that is not going is told ended at once.
+     */
+    @Override
+    public AutoCloseable watch(String runId, RunWatcher watcher) {
+        if (runId == null || watcher == null) return () -> { };
+        Optional<ViewedRun> run = going().stream().filter(one -> one.id().equals(runId)).findFirst();
+        if (run.isEmpty()) {
+            deliver(watcher::ended);
+            return () -> { };
+        }
+        RunCapture pictures = capture;
+        Function<ViewedRun, RunViews> views = viewsOf;
+        Watched one;
+        synchronized (this) {
+            one = watched.get(runId);
+        }
+        if (one == null) {
+            // Built outside the lock: building starts the plugins' views, which may call back into this channel.
+            Watched fresh = new Watched(new CopyOnWriteArrayList<>(),
+                    pictures == null || views == null ? null : views.apply(run.get()));
+            synchronized (this) {
+                one = watched.putIfAbsent(runId, fresh);
+                if (one == null) one = fresh;
+            }
+            if (one != fresh && fresh.views() != null) fresh.views().close();
+        }
+        synchronized (this) {
+            one.watchers().add(watcher);
+        }
+        Watched mine = one;
+        AutoCloseable picture = pictures == null || mine.views() == null ? () -> { }
+                : pictures.watch(runId, () -> RunRoutes.sideOf(mine.views()), watcher);
+        boolean endedMeanwhile;
+        synchronized (this) {
+            endedMeanwhile = watched.get(runId) != mine;
+        }
+        if (endedMeanwhile) {
+            // The run ended between the two: its end told nobody this picture, so it is told here.
+            closeQuietly(picture);
+            mine.watchers().remove(watcher);
+            deliver(watcher::ended);
+            return () -> { };
+        }
+        polling();
+        return () -> {
+            closeQuietly(picture);
+            synchronized (this) {
+                mine.watchers().remove(watcher);
+                if (!mine.watchers().isEmpty() || !watched.remove(runId, mine)) return;
+            }
+            if (mine.views() != null) mine.views().close();
+        };
+    }
+
+    /**
+     * One telemetry frame of run {@code runId}: the lone run's reach {@link #onTelemetry} as before ({@code lone}),
+     * and every run's reach its watchers and its views.
+     */
+    public void telemetry(String runId, boolean lone, byte[] frame) {
+        if (frame == null) return;
+        if (lone) telemetry(frame);
+        Watched one;
+        synchronized (this) {
+            one = runId == null ? null : watched.get(runId);
+        }
+        if (one == null) return;
+        if (one.views() != null) one.views().telemetry(frame.clone());
+        for (RunWatcher watcher : one.watchers()) {
+            deliver(() -> watcher.telemetry(frame.clone()));
+        }
+    }
+
+    /** Starts the poller unless it goes. */
+    private synchronized void polling() {
+        if (poller != null) return;
+        poller = Thread.ofPlatform().daemon().name("host-runs-going").start(this::poll);
+    }
+
+    /** Reads the going runs once a second, telling a change and ending the watches of runs that ended. */
+    private void poll() {
+        try {
+            List<ViewedRun> last = going();
+            while (true) {
+                synchronized (this) {
+                    // Cleared in the same breath as the check, so a listener added right after starts a new poller.
+                    if (goingListeners.isEmpty() && watched.isEmpty()) {
+                        poller = null;
+                        return;
+                    }
+                }
+                Thread.sleep(POLL_MILLIS);
+                // A read that failed changes nothing: a half-written registry file must not end every watch.
+                Optional<List<ViewedRun>> read = read();
+                if (read.isEmpty()) continue;
+                List<ViewedRun> now = read.get();
+                if (!now.equals(last)) goingListeners.forEach(HostRuns::deliver);
+                last = now;
+                Set<String> ids = new HashSet<>();
+                now.forEach(run -> ids.add(run.id()));
+                List<String> ended;
+                synchronized (this) {
+                    ended = watched.keySet().stream().filter(id -> !ids.contains(id)).toList();
+                }
+                ended.forEach(this::ended);
+            }
+        } catch (InterruptedException stopped) {
+            // This channel went.
+        } catch (RuntimeException | Error e) {
+            System.err.println("Warning: the live runs' poll stopped: " + e);
+        } finally {
+            synchronized (this) {
+                if (poller == Thread.currentThread()) poller = null;
+            }
+        }
+    }
+
+    /** Run {@code runId} ended: its watchers are told and its views closed. */
+    private void ended(String runId) {
+        Watched one;
+        synchronized (this) {
+            one = watched.remove(runId);
+        }
+        if (one == null) return;
+        RunCapture pictures = capture;
+        // The capture tells the watchers it took pictures for; the rest are told here.
+        if (pictures != null && one.views() != null) deliver(() -> pictures.ended(runId));
+        else one.watchers().forEach(watcher -> deliver(watcher::ended));
+        if (one.views() != null) deliver(one.views()::close);
+    }
+
+    /** This channel goes: every watch ends. */
+    private void endWatches() {
+        List<String> ids;
+        synchronized (this) {
+            ids = List.copyOf(watched.keySet());
+        }
+        ids.forEach(this::ended);
+        goingListeners.clear();
+        RunCapture pictures = capture;
+        if (pictures != null) pictures.close();
+        synchronized (this) {
+            if (poller != null) poller.interrupt();
+        }
+    }
+
+    private static void closeQuietly(AutoCloseable handle) {
+        try {
+            handle.close();
+        } catch (Exception e) {
+            System.err.println("Warning: a run's capture did not close: " + e);
+        }
     }
 
     /** The bot started ({@code true}) or ended. */
