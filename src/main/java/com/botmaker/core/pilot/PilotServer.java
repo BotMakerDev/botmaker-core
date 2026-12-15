@@ -3,6 +3,10 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.RunRoutes;
+import com.botmaker.core.runview.RunRoute;
+import com.botmaker.core.runview.TargetCapture;
+import com.botmaker.core.runview.RunViews;
 import com.botmaker.core.pilot.PilotMessages.RunState;
 import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.TraceLine;
@@ -100,7 +104,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * because someone brushed the screen, and a leaked URL must not become a remote desktop.
  *
  * <p>It is meant to be reachable remotely over a tunnel, so the WS handshake is token-gated. Which surface is shown
- * comes from {@link PilotRoutes}, its pixels from {@link TargetCapture}, its text messages from
+ * comes from {@link RunRoutes}, its pixels from {@link TargetCapture}, its text messages from
  * {@link PilotMessages}.
  */
 public final class PilotServer implements AutoCloseable {
@@ -245,18 +249,18 @@ public final class PilotServer implements AutoCloseable {
     /** Builds the stage of a run this core started beside the open bot, from the views that run has. */
     private final BiFunction<String, RunViews, PilotStage> sideStage;
 
-    PilotServer(Runs runs, RunViews views, PilotRoutes routes, TargetCapture capture, PilotControlService control,
+    PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
                 PairingStore pairing) {
         this(runs, views, routes, capture, control, pairing, PilotRuns.NONE);
     }
 
-    PilotServer(Runs runs, RunViews views, PilotRoutes routes, TargetCapture capture, PilotControlService control,
+    PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
                 PairingStore pairing, PilotRuns listing) {
         this(runs, views, routes, capture, control, pairing, listing, (run, shown) -> PilotStage.side(run, shown,
                 FRAME_FPS));
     }
 
-    PilotServer(Runs runs, RunViews views, PilotRoutes routes, TargetCapture capture, PilotControlService control,
+    PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
                 PairingStore pairing, PilotRuns listing, BiFunction<String, RunViews, PilotStage> sideStage) {
         this.listing = listing == null ? PilotRuns.NONE : listing;
         this.runs = runs == null ? Runs.NONE : runs;
@@ -273,7 +277,7 @@ public final class PilotServer implements AutoCloseable {
      */
     public static PilotServer forProject(Runs runs, RunViews views, Path resourcesRoot, PilotRuns listing,
                                          PairingStore pairing) {
-        return new PilotServer(runs, views, PilotRoutes.of(resourcesRoot, views), TargetCapture.of(resourcesRoot),
+        return new PilotServer(runs, views, RunRoutes.of(resourcesRoot, views), TargetCapture.of(resourcesRoot),
                 new PilotControlService(runs), pairing, listing);
     }
 
@@ -1137,20 +1141,20 @@ public final class PilotServer implements AutoCloseable {
      * <em>why</em> instead of leaving it staring at a canvas that simply stopped updating.
      *
      * <p>The reason is derived from the route, because that is what determines the answer: a session route with
-     * nothing on its {@code :N} root is the Wayland-only case ({@code PilotRoutes} rung 1 and
+     * nothing on its {@code :N} root is the Wayland-only case ({@code RunRoutes} rung 1 and
      * {@link DesktopSession#x11Capturable()}); an emulator route is a device that stopped answering ADB. Said once,
      * and again only when the sentence changes during the same outage.
      */
-    private void reportEmpty(PilotStage stage, PilotRoute route) {
+    private void reportEmpty(PilotStage stage, RunRoute route) {
         if (++stage.emptyFrames < EMPTY_FRAMES_BEFORE_SAYING_SO) return;
         String why = switch (route) {
-            case PilotRoute.Missing(String missing) -> missing;
-            case PilotRoute.Session ignored ->
+            case RunRoute.Missing(String missing) -> missing;
+            case RunRoute.Session ignored ->
                     "The background session is not showing any pixels on its X display. A Wayland-only app "
                             + "(such as Waydroid) renders where an X11 grab cannot see it.";
-            case PilotRoute.Emulator ignored ->
+            case RunRoute.Emulator ignored ->
                     "The emulator stopped answering over ADB — check that the instance is still running.";
-            case PilotRoute.Screen(var shown) -> TargetCapture.whyNothing(shown);
+            case RunRoute.Screen(var shown) -> TargetCapture.whyNothing(shown);
         };
         if (why.equals(stage.emptyReason)) return;
         stage.emptyReason = why;
@@ -1168,10 +1172,10 @@ public final class PilotServer implements AutoCloseable {
      * until a frame arrives. The same session or emulator that merely missed a grab keeps it, since its rect is its
      * own.
      */
-    private void forgetSurface(PilotStage stage, PilotRoute asked) {
+    private void forgetSurface(PilotStage stage, RunRoute asked) {
         PilotStage.Pushed last = stage.pushed;
         if (last.bounds() == null) return;
-        if (!(last.route() instanceof PilotRoute.Screen) && last.route().equals(asked)) return;
+        if (!(last.route() instanceof RunRoute.Screen) && last.route().equals(asked)) return;
         stage.pushed = last.withoutFrame();
         stage.input.releaseHeld();
     }
@@ -1185,12 +1189,12 @@ public final class PilotServer implements AutoCloseable {
      * anywhere would have shown. One line per change costs nothing on a stable session and names the surface
      * the next report is about.
      */
-    private void logSurface(PilotStage stage, PilotRoute route, int sx, int sy, int sw, int sh) {
+    private void logSurface(PilotStage stage, RunRoute route, int sx, int sy, int sw, int sh) {
         String line = switch (route) {
-            case PilotRoute.Session ignored -> "session";
-            case PilotRoute.Emulator ignored -> "emulator";
-            case PilotRoute.Screen ignored -> "screen";
-            case PilotRoute.Missing ignored -> "nothing";
+            case RunRoute.Session ignored -> "session";
+            case RunRoute.Emulator ignored -> "emulator";
+            case RunRoute.Screen ignored -> "screen";
+            case RunRoute.Missing ignored -> "nothing";
         } + " " + sw + "x" + sh + "+" + sx + "+" + sy;
         if (line.equals(stage.loggedSurface)) return;
         stage.loggedSurface = line;
@@ -1221,13 +1225,13 @@ public final class PilotServer implements AutoCloseable {
      * client — in which case this tick has no JPEG to grab at all, which is the saving that makes the video
      * path worth having on the computer's side as well as the phone's.
      *
-     * <p>Video is only ever offered on a {@link PilotRoute.Session}: it grabs an X display directly, so the
+     * <p>Video is only ever offered on a {@link RunRoute.Session}: it grabs an X display directly, so the
      * emulator route (pixels that arrive over ADB, never on a display) and the {@code :0} route (the user's own
      * screen, which this must not hand a GPU encoder) have nothing for it to read. Both keep the JPEG path,
      * which is what they had.
      */
-    private boolean followVideo(PilotStage stage, PilotRoute asked) {
-        DesktopSession wanted = asked instanceof PilotRoute.Session(DesktopSession s) && anyClientWantsVideo(stage)
+    private boolean followVideo(PilotStage stage, RunRoute asked) {
+        DesktopSession wanted = asked instanceof RunRoute.Session(DesktopSession s) && anyClientWantsVideo(stage)
                 ? s : null;
         boolean live = stage.video.follow(wanted, packet -> onVideoPacket(stage, packet));
         if (live != stage.videoAnnounced) {
@@ -1446,7 +1450,7 @@ public final class PilotServer implements AutoCloseable {
             stage.pushed = stage.pushed.withoutFrame(); // the next phone was shown nothing yet, so it may touch nothing yet
             return;
         }
-        PilotRoute asked = stage.routes.current();
+        RunRoute asked = stage.routes.current();
         if (followVideo(stage, asked)) return;   // every client is on video; there is no JPEG left to grab one for
         TargetCapture.Resolved resolved = stage.capture.resolve(asked);
         // Already-encoded on the session route: the agent that holds :N produced these bytes, so nothing here
@@ -1470,7 +1474,7 @@ public final class PilotServer implements AutoCloseable {
         // reports, never the one we asked for: those differed whenever a grab failed, and the client was then
         // told it was touching a surface it had not been shown. A route change also changes whether input is
         // background-safe, which the client renders as a warning, so tell it rather than leaving a stale one up.
-        PilotRoute route = resolved.route();
+        RunRoute route = resolved.route();
         boolean routeChanged = !stage.pushed.route().getClass().equals(route.getClass());
         stage.pushed = new PilotStage.Pushed(route, cap.window(),
                 new PilotInputService.Bounds(cap.sx(), cap.sy(), cap.sw(), cap.sh()));

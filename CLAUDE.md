@@ -177,10 +177,12 @@ per user.
   `Reply.Pilot` or `POST /pilot` (bearer only; `botmaker core pilot` reads the cli side by field name of `PilotState`;
   never an MCP tool, so no assistant reads the link; a public way is never a fallback):
   `PilotServer` serves the phone's page and WebSocket (Jetty's own websocket jar, one stack with the rest of the core),
-  `RunViews` holds what the plugins show (a set per run, one while idle) and asks it on the project's thread, never
-  from the frame loop (a view reads the project's values), `PilotRoutes` turns that into a `PilotRoute`
-  and `TargetCapture`, `PilotVideo` and `PilotInputService` work on it. A missing window or emulator is a
-  `PilotRoute.Missing` with its reason, never the desktop: the pilot may be on a public link. The wire is the phone
+  `runview.RunViews` holds what the plugins show (a set per run, one while idle) and asks it on the project's thread,
+  never from the frame loop (a view reads the project's values), `runview.RunRoutes` turns that into a
+  `runview.RunRoute` and `runview.TargetCapture`, `PilotVideo` and `PilotInputService` work on it. `runview` is the
+  run's capture, shared by the pilot and whatever else shows a run (2026-12-15, plan `2026-12-15-explore-live-runs.md`);
+  it imports nothing of the pilot. A missing window or emulator is a `RunRoute.Missing` with its reason, never the
+  desktop: the pilot may be on a public link. The wire is the phone
   app's (`pilot-wire/wire-golden.json`, byte-identical in botmaker-pilot); a `telemetry.` message is the view's, and
   the SDK keeps its own corpus of those. Each run's cards and open ask go out as `status` (`PilotStatuses`, from the
   registry's statuses and the project's open asks; the first picture inline, 512 KiB at most), and a phone's

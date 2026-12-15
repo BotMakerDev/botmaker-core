@@ -3,6 +3,12 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.PilotFakes;
+import com.botmaker.core.runview.RunViewsTest;
+import com.botmaker.core.runview.RunRoutes;
+import com.botmaker.core.runview.RunRoute;
+import com.botmaker.core.runview.TargetCapture;
+import com.botmaker.core.runview.RunViews;
 import com.botmaker.plugin.api.Runs;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.api.TraceLine;
@@ -84,7 +90,7 @@ class PilotServerTest {
     private PilotServer.Endpoint start(PilotRuns listing) {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
-        server = new PilotServer(runs, views, new PilotRoutes(() -> null, views::shown, serial -> null),
+        server = new PilotServer(runs, views, new RunRoutes(() -> null, views::shown, serial -> null),
                 new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing);
         return server.start("127.0.0.1");
     }
@@ -327,7 +333,7 @@ class PilotServerTest {
             }
         };
         TargetCapture picture = new TargetCapture(null) {
-            @Override Resolved resolve(PilotRoute route) {
+            @Override public Resolved resolve(RunRoute route) {
                 grabs.incrementAndGet();
                 return new Resolved(route, new Capture(new java.awt.image.BufferedImage(320, 200,
                         java.awt.image.BufferedImage.TYPE_INT_RGB), 0, 0, 320, 200));
@@ -335,9 +341,9 @@ class PilotServerTest {
         };
         List<StudioPlugin> idleBound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> idleBound, null, Runnable::run, () -> { });
-        server = new PilotServer(runs, views, new PilotRoutes(() -> null, views::shown, serial -> null),
+        server = new PilotServer(runs, views, new RunRoutes(() -> null, views::shown, serial -> null),
                 new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing,
-                (run, shown) -> new PilotStage(run, shown, PilotRoutes.sideOf(shown), picture,
+                (run, shown) -> new PilotStage(run, shown, RunRoutes.sideOf(shown), picture,
                         new PilotVideo(160, 24)));
         return server.start("127.0.0.1");
     }

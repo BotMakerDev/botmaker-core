@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.plugin.api.run.ViewTarget;
 import com.botmaker.session.DesktopSession;
@@ -25,7 +25,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 
 /**
- * Grabs one non-intrusive frame of a {@link PilotRoute}, plus the JPEG encoding used to ship it. Split out from
+ * Grabs one non-intrusive frame of a {@link RunRoute}, plus the JPEG encoding used to ship it. Split out from
  * the server so the capture/scale/encode path is testable on its own.
  *
  * <p>A nested session's {@code :N} screen or an emulator's framebuffer <em>is</em> the surface; on the real
@@ -34,7 +34,7 @@ import java.util.function.LongSupplier;
  * Window targets use shared JNA {@code captureWindow} (no focus, prompt-free on X11/XWayland); screen targets
  * fall back to AWT {@link Robot} (limited on Wayland).
  */
-class TargetCapture {   // not final: a test stands in for the grab
+public class TargetCapture {   // not final: a test stands in for the grab
 
     /**
      * A captured frame plus the absolute surface origin/size its pixel (0,0) maps to.
@@ -47,8 +47,8 @@ class TargetCapture {   // not final: a test stands in for the grab
      * <p>{@code window} is set when the frame is one window on {@code :0}, so a gesture can be kept off whatever
      * covers it; {@code null} for every other surface.
      */
-    record Capture(BufferedImage img, int sx, int sy, int sw, int sh, GenericWindow window) {
-        Capture(BufferedImage img, int sx, int sy, int sw, int sh) {
+    public record Capture(BufferedImage img, int sx, int sy, int sw, int sh, GenericWindow window) {
+        public Capture(BufferedImage img, int sx, int sy, int sw, int sh) {
             this(img, sx, sy, sw, sh, null);
         }
     }
@@ -57,10 +57,10 @@ class TargetCapture {   // not final: a test stands in for the grab
      * A frame together with <b>the route it was actually taken on</b> — the two halves of one fact, returned as
      * one value so they cannot disagree: a tap is clamped to these bounds and replayed on this route.
      */
-    record Resolved(PilotRoute route, Capture cap, byte[] jpeg) {
+    public record Resolved(RunRoute route, Capture cap, byte[] jpeg) {
 
         /** A frame that is still pixels here; the encode happens when someone asks for {@link #bytes()}. */
-        Resolved(PilotRoute route, Capture cap) {
+        public Resolved(RunRoute route, Capture cap) {
             this(route, cap, null);
         }
 
@@ -68,7 +68,7 @@ class TargetCapture {   // not final: a test stands in for the grab
          * The frame as JPEG bytes, encoding it now if it wasn't encoded at the source. {@code null} means the
          * encode failed, which the caller treats exactly like a missed grab.
          */
-        byte[] bytes() {
+        public byte[] bytes() {
             return jpeg != null ? jpeg : Preview.jpeg(cap.img(), Preview.MAX_EDGE, Preview.QUALITY);
         }
     }
@@ -79,7 +79,7 @@ class TargetCapture {   // not final: a test stands in for the grab
     /** The open window of an id a view gave ({@link ViewTarget.Window#id}), or {@code null} when it is not open. */
     private final Function<String, GenericWindow> windowOfId;
 
-    TargetCapture(LongSupplier sessionHostWindow) {
+    public TargetCapture(LongSupplier sessionHostWindow) {
         this(sessionHostWindow, TargetCapture::openWindow);
     }
 
@@ -89,7 +89,7 @@ class TargetCapture {   // not final: a test stands in for the grab
     }
 
     /** The production wiring: the host window comes from the project's one {@link BackgroundLauncher}. */
-    static TargetCapture of(Path resourcesRoot) {
+    public static TargetCapture of(Path resourcesRoot) {
         return new TargetCapture(BackgroundLauncher.forProject(resourcesRoot)::hostWindowId);
     }
 
@@ -98,24 +98,24 @@ class TargetCapture {   // not final: a test stands in for the grab
      * from — see {@link Resolved}. {@code null} means "no frame this tick"; the client shows its last one and
      * the pilot's published bounds are left untouched.
      *
-     * <p><b>A route never falls back to the desktop.</b> A {@link PilotRoute.Session} or
-     * {@link PilotRoute.Emulator} exists precisely because the bot is not on the user's desktop, so a failed grab
+     * <p><b>A route never falls back to the desktop.</b> A {@link RunRoute.Session} or
+     * {@link RunRoute.Emulator} exists precisely because the bot is not on the user's desktop, so a failed grab
      * there resolves to nothing rather than to {@code :0}: a pilot is reachable over a public Funnel URL, and
      * "the emulator hiccuped" is not consent to stream a desktop.
      */
-    Resolved resolve(PilotRoute route) {
+    public Resolved resolve(RunRoute route) {
         return switch (route) {
-            case PilotRoute.Session(DesktopSession s) -> {
+            case RunRoute.Session(DesktopSession s) -> {
                 Resolved encoded = encodedSession(route, s);
                 yield encoded != null ? encoded : wrap(route, captureSession(s));
             }
-            case PilotRoute.Emulator(EmulatorSurface surface) -> wrap(route, captureEmulator(surface));
-            case PilotRoute.Screen(ViewTarget shown) -> wrap(route, captureScreen(shown));
-            case PilotRoute.Missing ignored -> null;
+            case RunRoute.Emulator(EmulatorSurface surface) -> wrap(route, captureEmulator(surface));
+            case RunRoute.Screen(ViewTarget shown) -> wrap(route, captureScreen(shown));
+            case RunRoute.Missing ignored -> null;
         };
     }
 
-    private static Resolved wrap(PilotRoute route, Capture cap) {
+    private static Resolved wrap(RunRoute route, Capture cap) {
         return cap == null ? null : new Resolved(route, cap);
     }
 
@@ -130,7 +130,7 @@ class TargetCapture {   // not final: a test stands in for the grab
     }
 
     /** The sentence the phone is told while a screen route has no frame. */
-    static String whyNothing(ViewTarget shown) {
+    public static String whyNothing(ViewTarget shown) {
         if (shown instanceof ViewTarget.Window window) {
             String name = window.title().isBlank() ? "of the game" : "“" + window.title() + "”";
             return "The window " + name + " is not open on the computer.";
@@ -145,7 +145,7 @@ class TargetCapture {   // not final: a test stands in for the grab
      *
      * <p>{@code null} means "no fast path", and the caller falls back to {@link #captureSession}.
      */
-    private Resolved encodedSession(PilotRoute route, DesktopSession s) {
+    private Resolved encodedSession(RunRoute route, DesktopSession s) {
         try {
             PreviewFrame frame = s.previewFrame(Preview.MAX_EDGE, Preview.QUALITY);
             if (frame == null || frame.jpeg() == null || frame.jpeg().length == 0) return null;
@@ -159,7 +159,7 @@ class TargetCapture {   // not final: a test stands in for the grab
 
     /**
      * Grab the nested session's <b>screen</b> — the whole {@code :N} root, tagged with
-     * {@link DesktopSession#screen()}, the same space {@link PilotInputService} drives. The screen rather than the
+     * {@link DesktopSession#screen()}, the same space the pilot's {@code PilotInputService} drives. The screen rather than the
      * attached window, because a launcher chain has no window for seconds at a time. A compositing backend
      * leaves the root black, so a blank screen falls back to the attached window.
      */
@@ -192,7 +192,7 @@ class TargetCapture {   // not final: a test stands in for the grab
 
     /**
      * Grab the emulator's screen over ADB, tagged with its <em>own framebuffer</em> rect — origin {@code (0,0)},
-     * because an emulator's pixels are not on any host screen. That rect is what {@link PilotInputService}
+     * because an emulator's pixels are not on any host screen. That rect is what the pilot's {@code PilotInputService}
      * clamps a gesture to and what {@code input tap} expects.
      */
     private Capture captureEmulator(EmulatorSurface surface) {
@@ -210,7 +210,7 @@ class TargetCapture {   // not final: a test stands in for the grab
      * <p>gamescope renames its output window after the app it hosts, so with a game running on {@code :N} the
      * window a view names on {@code :0} can be gamescope itself. Streaming it looks right and is a trap: the frame
      * is tagged with a host rect, so Interact escalates the {@code :0} controller to real device input and fires
-     * clicks <em>into the container</em>. The session route already wins over this one ({@link PilotRoutes});
+     * clicks <em>into the container</em>. The session route already wins over this one ({@link RunRoutes});
      * refusing the window here makes the bad path unreachable rather than merely outranked.
      */
     private Capture captureWindowTarget(GenericWindow win) {

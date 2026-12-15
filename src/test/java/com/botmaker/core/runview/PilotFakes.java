@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.shared.capture.GenericWindow;
 import com.botmaker.shared.capture.NativeController;
@@ -24,23 +24,23 @@ import java.util.Set;
  * calls made to it, and a {@link DesktopSession} that hands back a fixed controller / attached window / frame.
  * Everything the pilot doesn't exercise is a harmless stub.
  */
-final class PilotFakes {
+public final class PilotFakes {
 
     private PilotFakes() {}
 
     /** Records mouse gestures and capture calls; the rest of {@link NativeController} is stubbed. */
-    static final class RecordingController implements NativeController {
-        final List<String> calls = new ArrayList<>();
-        BufferedImage windowFrame;
-        boolean background;
-        boolean reliableCalled;
+    public static final class RecordingController implements NativeController {
+        public final List<String> calls = new ArrayList<>();
+        public BufferedImage windowFrame;
+        public boolean background;
+        public boolean reliableCalled;
         /** Non-null makes the cursor-restoring paths actually restore — the difference a session tap must not make. */
-        java.awt.Point cursor;
+        public java.awt.Point cursor;
         /** What a {@code :0} window search sees, for the title-matched desktop target path. */
-        final List<GenericWindow> windows = new ArrayList<>();
+        public final List<GenericWindow> windows = new ArrayList<>();
 
         /** What has focus on this display, for the pilot's keyboard guard. */
-        GenericWindow foreground;
+        public GenericWindow foreground;
 
         @Override public GenericWindow getForegroundWindow() { return foreground; }
         @Override public List<GenericWindow> getChildWindows(GenericWindow parent) { return List.of(); }
@@ -62,20 +62,20 @@ final class PilotFakes {
     }
 
     /** A session that just wraps a controller, an attached window and a frame — no real display behind it. */
-    static final class FakeSession implements DesktopSession {
+    public static final class FakeSession implements DesktopSession {
         private final NativeController controller;
         private final GenericWindow attached;
         private final BufferedImage frame;
         private final Set<Capability> caps;
 
         /** The {@code :N} root frame, when this session has one distinct from its window frame. */
-        BufferedImage screenFrame;
+        public BufferedImage screenFrame;
 
         /** The session screen, when it is not simply the attached window's rect. */
-        Rectangle screenRect;
+        public Rectangle screenRect;
 
         /** Whether this session's pixels are on X11 — false stands in for gamescope hosting a Wayland-only client. */
-        boolean x11Capturable = true;
+        public boolean x11Capturable = true;
 
         /**
          * A pre-encoded preview, standing in for a display agent that encoded a frame itself — carrying the
@@ -84,7 +84,7 @@ final class PilotFakes {
          * assume otherwise. {@code null} — the default, and what the real {@code DesktopSession} answers unless
          * it is nested — means the caller must fall back to grabbing and encoding pixels here.
          */
-        PreviewFrame previewFrame;
+        public PreviewFrame previewFrame;
 
         /**
          * The surface a stream opened now would encode, and what {@link #videoSurface()} reports — {@code null}
@@ -92,12 +92,12 @@ final class PilotFakes {
          * a display that has yet to show anything. Set it to a rect other than {@link #screenRect} for the
          * gamescope case, where the drawable with pixels is a client window.
          */
-        Rectangle videoSurface;
+        public Rectangle videoSurface;
 
         /** How many streams this session has been asked for — a decline must not become a per-tick retry. */
-        int videoOpens;
+        public int videoOpens;
 
-        FakeSession(NativeController controller, GenericWindow attached, BufferedImage frame, Set<Capability> caps) {
+        public FakeSession(NativeController controller, GenericWindow attached, BufferedImage frame, Set<Capability> caps) {
             this.controller = controller;
             this.attached = attached;
             this.frame = frame;
@@ -139,11 +139,11 @@ final class PilotFakes {
      * A {@link VideoStream} that is alive from the moment it opens and reports a fixed surface — the encoder's
      * asynchronous start is {@code FfmpegVideoStream}'s business and not what {@link PilotVideo} is asked here.
      */
-    static final class FakeStream implements VideoStream {
+    public static final class FakeStream implements VideoStream {
         private final Rectangle surface;
-        boolean closed;
+        public boolean closed;
 
-        FakeStream(Rectangle surface) {
+        public FakeStream(Rectangle surface) {
             this.surface = surface;
         }
 
@@ -158,12 +158,12 @@ final class PilotFakes {
      * emulator counterpart of {@link RecordingController}, so the emulator route can be tested with no ADB,
      * no emulator and no network.
      */
-    static final class RecordingSurface implements EmulatorSurface {
-        final List<String> calls = new ArrayList<>();
-        BufferedImage frame;
-        boolean closed;
+    public static final class RecordingSurface implements EmulatorSurface {
+        public final List<String> calls = new ArrayList<>();
+        public BufferedImage frame;
+        public boolean closed;
 
-        RecordingSurface(BufferedImage frame) {
+        public RecordingSurface(BufferedImage frame) {
             this.frame = frame;
         }
 

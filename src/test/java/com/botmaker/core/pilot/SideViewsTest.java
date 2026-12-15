@@ -3,6 +3,7 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.RunViewsTest;
 import com.botmaker.plugin.api.StudioPlugin;
 import com.botmaker.plugin.api.StudioServices;
 import com.botmaker.plugin.api.run.RunView;

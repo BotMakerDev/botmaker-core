@@ -3,6 +3,11 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.PilotFakes;
+import com.botmaker.core.runview.RunViewsTest;
+import com.botmaker.core.runview.RunRoutes;
+import com.botmaker.core.runview.TargetCapture;
+import com.botmaker.core.runview.RunViews;
 import com.botmaker.core.pilot.transport.PilotTransport;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.plugin.api.Runs;
@@ -110,7 +115,7 @@ class PilotTest {
         for (TransportKind kind : TransportKind.offered()) ways.put(kind, new Loopback(kind, usable.contains(kind)));
         pilot = new Pilot(preferences, new Pilot.Outside(ways::get,
                 served -> new PilotServer(served.runs(), served.views(),
-                        new PilotRoutes(() -> null, served.views()::shown, serial -> null),
+                        new RunRoutes(() -> null, served.views()::shown, serial -> null),
                         new TargetCapture(null), new PilotControlService(served.runs()), preferences),
                 List::of, () -> { }));
         return pilot;

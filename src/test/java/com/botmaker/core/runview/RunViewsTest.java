@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.plugin.api.DeclaredPlugin;
 import com.botmaker.plugin.api.RunViewHolder;
@@ -25,13 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class RunViewsTest {
+public class RunViewsTest {
 
     private static final Optional<ViewTarget> GAME = Optional.of(new ViewTarget.Window("7", "Game"));
 
     /** A plugin that shows a window, or says the window is closed, and draws every frame as its text. */
     public static final class Shows implements RunViewHolder {
-        static volatile boolean open = true;
+        public static volatile boolean open = true;
         static volatile Runnable changed;
 
         @Override
@@ -167,7 +167,7 @@ class RunViewsTest {
 
     /** A holder that gives the view a test set. */
     public static final class Recording implements RunViewHolder {
-        static volatile RunView view;
+        public static volatile RunView view;
 
         @Override
         public RunView view() {

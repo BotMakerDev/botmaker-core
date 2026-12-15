@@ -61,7 +61,7 @@ import com.botmaker.core.project.params.SharedGroups;
 import com.botmaker.core.run.RunCheck;
 import com.botmaker.core.run.variant.Variants;
 import com.botmaker.core.run.values.BotValuesFit;
-import com.botmaker.core.pilot.RunViews;
+import com.botmaker.core.runview.RunViews;
 import com.botmaker.core.pilot.SideViews;
 import com.botmaker.core.run.RunEntries;
 import com.botmaker.core.run.RunTelemetry;

@@ -3,6 +3,8 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.PilotFakes;
+import com.botmaker.core.runview.RunRoute;
 import com.botmaker.session.Capability;
 import com.botmaker.shared.capture.GenericWindow;
 import com.botmaker.shared.capture.NativeControllerFactory;
@@ -32,8 +34,8 @@ class PilotKeysTest {
         NativeControllerFactory.setForTesting(null);
     }
 
-    private static PilotRoute session(PilotFakes.RecordingController nc) {
-        return new PilotRoute.Session(
+    private static RunRoute session(PilotFakes.RecordingController nc) {
+        return new RunRoute.Session(
                 new PilotFakes.FakeSession(nc, null, null, EnumSet.of(Capability.BACKGROUND_CLICK)));
     }
 
@@ -57,17 +59,17 @@ class PilotKeysTest {
     void onTheHostAKeyGoesOnlyToTheStreamedWindow() {
         PilotFakes.RecordingController game = host(new Rectangle(100, 50, 800, 600));
         assertEquals(PilotInputService.Typed.SENT,
-                new PilotInputService().type(PilotRoute.DESKTOP, TEXT, "", "gg", null, FRAME));
+                new PilotInputService().type(RunRoute.DESKTOP, TEXT, "", "gg", null, FRAME));
         assertEquals(List.of("type gg"), game.calls);
 
         PilotFakes.RecordingController terminal = host(new Rectangle(0, 0, 1920, 1080));
         assertEquals(PilotInputService.Typed.NOT_FOCUSED,
-                new PilotInputService().type(PilotRoute.DESKTOP, KEY, "ENTER", "", null, FRAME));
+                new PilotInputService().type(RunRoute.DESKTOP, KEY, "ENTER", "", null, FRAME));
         assertTrue(terminal.calls.isEmpty(), "nothing is typed into a window the phone was not shown");
 
         PilotFakes.RecordingController nothing = host(null);
         assertEquals(PilotInputService.Typed.NOT_FOCUSED,
-                new PilotInputService().type(PilotRoute.DESKTOP, KEY, "ENTER", "", null, FRAME));
+                new PilotInputService().type(RunRoute.DESKTOP, KEY, "ENTER", "", null, FRAME));
         assertTrue(nothing.calls.isEmpty());
     }
 
@@ -78,12 +80,12 @@ class PilotKeysTest {
         GenericWindow game = new GenericWindow(2L, "game", new Rectangle(100, 50, 800, 600));
 
         assertEquals(PilotInputService.Typed.NOT_FOCUSED,
-                new PilotInputService().type(PilotRoute.DESKTOP, TEXT, "", "gg", game, FRAME));
+                new PilotInputService().type(RunRoute.DESKTOP, TEXT, "", "gg", game, FRAME));
         assertTrue(nc.calls.isEmpty(), nc.calls.toString());
 
         nc.foreground = game;
         assertEquals(PilotInputService.Typed.SENT,
-                new PilotInputService().type(PilotRoute.DESKTOP, TEXT, "", "gg", game, FRAME));
+                new PilotInputService().type(RunRoute.DESKTOP, TEXT, "", "gg", game, FRAME));
     }
 
     @Test
@@ -96,7 +98,7 @@ class PilotKeysTest {
     @Test
     void anEmulatorGetsAndroidKeyCodesAndText() {
         PilotFakes.RecordingSurface surface = new PilotFakes.RecordingSurface(null);
-        PilotRoute route = new PilotRoute.Emulator(surface);
+        RunRoute route = new RunRoute.Emulator(surface);
         PilotInputService input = new PilotInputService();
 
         assertEquals(PilotInputService.Typed.SENT, input.type(route, KEY, "BACKSPACE", "", null, FRAME));

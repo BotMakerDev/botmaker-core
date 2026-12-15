@@ -5,8 +5,8 @@ package com.botmaker.core.pilot;
 
 import com.botmaker.session.Capability;
 import com.botmaker.shared.capture.GenericWindow;
-import com.botmaker.core.pilot.PilotFakes.FakeSession;
-import com.botmaker.core.pilot.PilotFakes.RecordingController;
+import com.botmaker.core.runview.PilotFakes.FakeSession;
+import com.botmaker.core.runview.PilotFakes.RecordingController;
 import org.junit.jupiter.api.Test;
 
 import java.awt.Rectangle;

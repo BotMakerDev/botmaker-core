@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.plugin.api.StudioPlugin;

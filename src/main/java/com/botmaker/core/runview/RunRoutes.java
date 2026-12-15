@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.plugin.api.run.ViewTarget;
 import com.botmaker.session.DesktopSession;
@@ -18,7 +18,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * Decides the pilot's {@link PilotRoute} and owns the emulator connection that route needs.
+ * Decides the pilot's {@link RunRoute} and owns the emulator connection that route needs.
  *
  * <p>In order:
  * <ol>
@@ -38,7 +38,7 @@ import java.util.function.Supplier;
  * skipped</b>: rung 3 hands it back ahead of the user's screen, because streaming that screen to a
  * possibly-public URL and replaying taps on it is a worse answer than a black frame.
  *
- * <p>An emulator that can't be resolved or reached is {@link PilotRoute.Missing}: nothing is streamed and the
+ * <p>An emulator that can't be resolved or reached is {@link RunRoute.Missing}: nothing is streamed and the
  * phone is told why. The user's screen never stands in for it, since the pilot may be reachable over a public
  * address.
  *
@@ -50,7 +50,7 @@ import java.util.function.Supplier;
  * is opened — so the ordering above can be tested without a project on disk or an emulator on the machine.
  * {@link #of} is the production wiring.
  */
-public final class PilotRoutes implements AutoCloseable {
+public final class RunRoutes implements AutoCloseable {
 
     private final Supplier<DesktopSession> session;
     private final Supplier<RunViews.Shown> shown;
@@ -68,12 +68,12 @@ public final class PilotRoutes implements AutoCloseable {
     private String missedFor;
     private long missedAt;
 
-    public PilotRoutes(Supplier<DesktopSession> session, Supplier<RunViews.Shown> shown,
+    public RunRoutes(Supplier<DesktopSession> session, Supplier<RunViews.Shown> shown,
                        Function<String, EmulatorSurface> open) {
         this(session, shown, open, System::currentTimeMillis);
     }
 
-    PilotRoutes(Supplier<DesktopSession> session, Supplier<RunViews.Shown> shown,
+    RunRoutes(Supplier<DesktopSession> session, Supplier<RunViews.Shown> shown,
                 Function<String, EmulatorSurface> open, LongSupplier clock) {
         this.session = session;
         this.shown = shown;
@@ -85,37 +85,37 @@ public final class PilotRoutes implements AutoCloseable {
      * The production wiring over a project: the session is the one {@link BackgroundLauncher} holds in this
      * process for {@code resourcesRoot}, and a surface is one ADB connection to the discovered emulator.
      */
-    static PilotRoutes of(Path resourcesRoot, RunViews views) {
-        return new PilotRoutes(BackgroundLauncher.forProject(resourcesRoot)::session, views::shown,
-                PilotRoutes::openAdbSurface);
+    public static RunRoutes of(Path resourcesRoot, RunViews views) {
+        return new RunRoutes(BackgroundLauncher.forProject(resourcesRoot)::session, views::shown,
+                RunRoutes::openAdbSurface);
     }
 
     /** The routes of a run started beside the open bot: what its views show, never a background session. */
-    static PilotRoutes sideOf(RunViews views) {
-        return new PilotRoutes(() -> null, views::shown, PilotRoutes::openAdbSurface);
+    public static RunRoutes sideOf(RunViews views) {
+        return new RunRoutes(() -> null, views::shown, RunRoutes::openAdbSurface);
     }
 
     /** The route to stream and drive right now. Cheap enough for a frame: two reads plus, at most, a scan. */
-    public synchronized PilotRoute current() {
+    public synchronized RunRoute current() {
         DesktopSession live = safeSession();
         if (live != null && safeX11Capturable(live)) {
             releaseSurface(); // a nested session outranks the emulator; don't hold ADB open behind it
-            return new PilotRoute.Session(live);
+            return new RunRoute.Session(live);
         }
         RunViews.Shown now = safeShown();
         ViewTarget target = now == null ? null : now.target().orElse(null);
         if (target instanceof ViewTarget.Emulator(String serial)) {
             EmulatorSurface opened = surfaceFor(serial);
-            if (opened != null) return new PilotRoute.Emulator(opened);
-            return live != null ? new PilotRoute.Session(live) : new PilotRoute.Missing(
+            if (opened != null) return new RunRoute.Emulator(opened);
+            return live != null ? new RunRoute.Session(live) : new RunRoute.Missing(
                     "The emulator “" + serial + "” is not running or cannot be reached.");
         }
         releaseSurface();
         // A live session outranks the user's screen even when nothing here can read its pixels. A session route
         // that yields nothing is handled downstream: no frame, and the phone is told why.
-        if (live != null) return new PilotRoute.Session(live);
-        if (target != null) return new PilotRoute.Screen(target);
-        return new PilotRoute.Missing(now == null ? NOTHING_SHOWN : now.reason().orElse(NOTHING_SHOWN));
+        if (live != null) return new RunRoute.Session(live);
+        if (target != null) return new RunRoute.Screen(target);
+        return new RunRoute.Missing(now == null ? NOTHING_SHOWN : now.reason().orElse(NOTHING_SHOWN));
     }
 
     private static final String NOTHING_SHOWN = "No plugin says what to show of this bot.";

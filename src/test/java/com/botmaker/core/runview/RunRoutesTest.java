@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.plugin.api.run.ViewTarget;
 import com.botmaker.session.Capability;
@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The order in which the pilot picks a surface, and the caching that keeps a per-frame question off a platform
  * scan. Every effect is injected, so none of this needs a project on disk or an emulator on the machine.
  */
-class PilotRoutesTest {
+class RunRoutesTest {
 
     /** Records every serial it was asked to open, so the caching can be asserted rather than assumed. */
     private static final class Opener implements Function<String, EmulatorSurface> {
@@ -48,8 +48,8 @@ class PilotRoutesTest {
         return new RunViews.Shown(Optional.of(target), Optional.empty());
     }
 
-    private static PilotRoutes routes(Supplier<DesktopSession> session, String[] serial, Opener opener) {
-        return new PilotRoutes(session, () -> showing(serial[0]), opener);
+    private static RunRoutes routes(Supplier<DesktopSession> session, String[] serial, Opener opener) {
+        return new RunRoutes(session, () -> showing(serial[0]), opener);
     }
 
     /** A holder standing in for the project's {@code BackgroundLauncher}: the pilot asks it on every read. */
@@ -69,8 +69,8 @@ class PilotRoutesTest {
                 EnumSet.of(Capability.BACKGROUND_CLICK));
     }
 
-    private static PilotFakes.RecordingSurface surfaceOf(PilotRoute route) {
-        return (PilotFakes.RecordingSurface) assertInstanceOf(PilotRoute.Emulator.class, route).surface();
+    private static PilotFakes.RecordingSurface surfaceOf(RunRoute route) {
+        return (PilotFakes.RecordingSurface) assertInstanceOf(RunRoute.Emulator.class, route).surface();
     }
 
     /** A holder that throws is no session — the rungs below it still decide, and the frame loop lives. */
@@ -81,14 +81,14 @@ class PilotRoutesTest {
             throw new IllegalStateException("launcher not ready");
         };
 
-        assertInstanceOf(PilotRoute.Emulator.class,
+        assertInstanceOf(RunRoute.Emulator.class,
                 routes(broken, new String[]{"127.0.0.1:5555"}, opener).current());
-        assertInstanceOf(PilotRoute.Screen.class, routes(broken, new String[]{null}, opener).current());
+        assertInstanceOf(RunRoute.Screen.class, routes(broken, new String[]{null}, opener).current());
     }
 
     @Test
     void aViewOfTheDesktopIsTheScreenRoute() {
-        PilotRoute.Screen screen = assertInstanceOf(PilotRoute.Screen.class,
+        RunRoute.Screen screen = assertInstanceOf(RunRoute.Screen.class,
                 routes(noSession(), new String[]{null}, new Opener()).current());
         assertEquals(ViewTarget.desktop(), screen.shown());
     }
@@ -97,30 +97,30 @@ class PilotRoutesTest {
     void anEmulatorTargetBecomesAnEmulatorRoute() {
         Opener opener = new Opener();
 
-        PilotRoute route = routes(noSession(), new String[]{"127.0.0.1:5555"}, opener).current();
+        RunRoute route = routes(noSession(), new String[]{"127.0.0.1:5555"}, opener).current();
 
-        assertInstanceOf(PilotRoute.Emulator.class, route);
+        assertInstanceOf(RunRoute.Emulator.class, route);
         assertEquals(List.of("127.0.0.1:5555"), opener.opened);
     }
 
     /** Nothing to show is nothing streamed: the view's reason goes to the phone, and never the user's screen. */
     @Test
     void noTargetIsMissingWithTheViewsReason() {
-        PilotRoutes routes = new PilotRoutes(noSession(),
+        RunRoutes routes = new RunRoutes(noSession(),
                 () -> new RunViews.Shown(Optional.empty(), Optional.of("The game window is closed.")),
                 new Opener());
 
-        PilotRoute.Missing missing = assertInstanceOf(PilotRoute.Missing.class, routes.current());
+        RunRoute.Missing missing = assertInstanceOf(RunRoute.Missing.class, routes.current());
         assertEquals("The game window is closed.", missing.reason());
     }
 
     @Test
     void aFailingLookupIsMissingRatherThanAThrow() {
-        PilotRoutes routes = new PilotRoutes(noSession(), () -> {
+        RunRoutes routes = new RunRoutes(noSession(), () -> {
             throw new IllegalStateException("plugins not bound yet");
         }, serial -> null);
 
-        PilotRoute.Missing missing = assertInstanceOf(PilotRoute.Missing.class, routes.current());
+        RunRoute.Missing missing = assertInstanceOf(RunRoute.Missing.class, routes.current());
         assertTrue(missing.reason().contains("No plugin"), missing.reason());
     }
 
@@ -132,12 +132,12 @@ class PilotRoutesTest {
     @Test
     void aLiveSessionOutranksAnEmulatorAndReleasesIt() {
         SessionHolder holder = new SessionHolder();
-        PilotRoutes routes = routes(holder.asked(), new String[]{"127.0.0.1:5555"}, new Opener());
+        RunRoutes routes = routes(holder.asked(), new String[]{"127.0.0.1:5555"}, new Opener());
         PilotFakes.RecordingSurface surface = surfaceOf(routes.current());
 
         holder.set(liveSession());
 
-        assertInstanceOf(PilotRoute.Session.class, routes.current());
+        assertInstanceOf(RunRoute.Session.class, routes.current());
         assertTrue(surface.closed, "the emulator connection must not stay open behind a session route");
     }
 
@@ -146,12 +146,12 @@ class PilotRoutesTest {
     void aSessionThatLeavesTheHolderFallsBackToTheView() {
         SessionHolder holder = new SessionHolder();
         holder.set(liveSession());
-        PilotRoutes routes = routes(holder.asked(), new String[]{null}, new Opener());
-        assertInstanceOf(PilotRoute.Session.class, routes.current());
+        RunRoutes routes = routes(holder.asked(), new String[]{null}, new Opener());
+        assertInstanceOf(RunRoute.Session.class, routes.current());
 
         holder.set(null);
 
-        assertInstanceOf(PilotRoute.Screen.class, routes.current());
+        assertInstanceOf(RunRoute.Screen.class, routes.current());
     }
 
     /**
@@ -167,9 +167,9 @@ class PilotRoutesTest {
         wayland.x11Capturable = false;
         holder.set(wayland);
 
-        PilotRoute route = routes(holder.asked(), new String[]{"127.0.0.1:5555"}, opener).current();
+        RunRoute route = routes(holder.asked(), new String[]{"127.0.0.1:5555"}, opener).current();
 
-        assertInstanceOf(PilotRoute.Emulator.class, route);
+        assertInstanceOf(RunRoute.Emulator.class, route);
         assertEquals(List.of("127.0.0.1:5555"), opener.opened);
     }
 
@@ -185,7 +185,7 @@ class PilotRoutesTest {
         wayland.x11Capturable = false;
         holder.set(wayland);
 
-        assertInstanceOf(PilotRoute.Session.class,
+        assertInstanceOf(RunRoute.Session.class,
                 routes(holder.asked(), new String[]{null}, new Opener()).current());
     }
 
@@ -196,7 +196,7 @@ class PilotRoutesTest {
         SessionHolder holder = new SessionHolder();
         holder.set(liveSession());
 
-        assertInstanceOf(PilotRoute.Session.class,
+        assertInstanceOf(RunRoute.Session.class,
                 routes(holder.asked(), new String[]{"127.0.0.1:5555"}, opener).current());
         assertEquals(List.of(), opener.opened, "the emulator must not even be opened behind a winning session");
     }
@@ -207,7 +207,7 @@ class PilotRoutesTest {
         Opener opener = new Opener();
         opener.unknown = "127.0.0.1:9999";
 
-        PilotRoute.Missing missing = assertInstanceOf(PilotRoute.Missing.class,
+        RunRoute.Missing missing = assertInstanceOf(RunRoute.Missing.class,
                 routes(noSession(), new String[]{"127.0.0.1:9999"}, opener).current());
         assertTrue(missing.reason().contains("127.0.0.1:9999"), missing.reason());
     }
@@ -218,10 +218,10 @@ class PilotRoutesTest {
         Opener opener = new Opener();
         opener.unknown = "127.0.0.1:9999";
         AtomicLong now = new AtomicLong(10_000);
-        PilotRoutes routes = new PilotRoutes(noSession(), () -> showing("127.0.0.1:9999"), opener, now::get);
+        RunRoutes routes = new RunRoutes(noSession(), () -> showing("127.0.0.1:9999"), opener, now::get);
 
         routes.current();
-        now.addAndGet(PilotRoutes.MISS_RETRY_MS - 1);
+        now.addAndGet(RunRoutes.MISS_RETRY_MS - 1);
         routes.current();
         assertEquals(1, opener.opened.size());
 
@@ -235,7 +235,7 @@ class PilotRoutesTest {
     void theSurfaceIsOpenedOncePerSerialAndReopenedWhenItChanges() {
         Opener opener = new Opener();
         String[] serial = {"127.0.0.1:5555"};
-        PilotRoutes routes = routes(noSession(), serial, opener);
+        RunRoutes routes = routes(noSession(), serial, opener);
 
         PilotFakes.RecordingSurface first = surfaceOf(routes.current());
         assertSame(first, surfaceOf(routes.current()));
@@ -249,7 +249,7 @@ class PilotRoutesTest {
 
     @Test
     void closingReleasesTheHeldConnection() {
-        PilotRoutes routes = routes(noSession(), new String[]{"127.0.0.1:5555"}, new Opener());
+        RunRoutes routes = routes(noSession(), new String[]{"127.0.0.1:5555"}, new Opener());
         PilotFakes.RecordingSurface surface = surfaceOf(routes.current());
 
         routes.close();

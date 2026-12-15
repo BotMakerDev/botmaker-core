@@ -3,6 +3,10 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.RunRoutes;
+import com.botmaker.core.runview.RunRoute;
+import com.botmaker.core.runview.TargetCapture;
+import com.botmaker.core.runview.RunViews;
 import com.botmaker.session.Preview;
 import com.botmaker.shared.capture.GenericWindow;
 
@@ -27,7 +31,7 @@ final class PilotStage implements AutoCloseable {
      * while no frame stands). A gesture belongs to the frame the user touched, not to whatever the route resolver
      * would answer by the time it arrives, so it reads all three at once.
      */
-    record Pushed(PilotRoute route, GenericWindow window, PilotInputService.Bounds bounds) {
+    record Pushed(RunRoute route, GenericWindow window, PilotInputService.Bounds bounds) {
 
         /** The same route with no frame to touch. */
         Pushed withoutFrame() {
@@ -38,12 +42,12 @@ final class PilotStage implements AutoCloseable {
     /** The run this stage serves, or {@code null} for the open project's. */
     final String run;
     final RunViews views;
-    final PilotRoutes routes;
+    final RunRoutes routes;
     final TargetCapture capture;
     final PilotVideo video;
     final PilotInputService input = new PilotInputService();
 
-    volatile Pushed pushed = new Pushed(PilotRoute.DESKTOP, null, null);
+    volatile Pushed pushed = new Pushed(RunRoute.DESKTOP, null, null);
     /** Whether clients have been told a stream is running, so start/stop are each announced exactly once. */
     boolean videoAnnounced;
     /** How many ticks in a row produced no frame. */
@@ -58,7 +62,7 @@ final class PilotStage implements AutoCloseable {
     /** The last surface logged, so a log line is printed on change instead of 24 times a second. */
     String loggedSurface;
 
-    PilotStage(String run, RunViews views, PilotRoutes routes, TargetCapture capture, PilotVideo video) {
+    PilotStage(String run, RunViews views, RunRoutes routes, TargetCapture capture, PilotVideo video) {
         this.run = run;
         this.views = views;
         this.routes = routes;
@@ -68,7 +72,7 @@ final class PilotStage implements AutoCloseable {
 
     /** The stage of a run this core started beside the open bot: no background session, so no rung 1. */
     static PilotStage side(String run, RunViews views, int fps) {
-        return new PilotStage(run, views, PilotRoutes.sideOf(views), new TargetCapture(() -> 0L),
+        return new PilotStage(run, views, RunRoutes.sideOf(views), new TargetCapture(() -> 0L),
                 new PilotVideo(Preview.MAX_EDGE, fps));
     }
 

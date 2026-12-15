@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LiQiyeDev
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-package com.botmaker.core.pilot;
+package com.botmaker.core.runview;
 
 import com.botmaker.plugin.api.run.ViewTarget;
 import com.botmaker.session.Capability;
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Route capture: the {@link PilotRoute} the frame loop resolved is the surface {@link TargetCapture} grabs —
+ * Route capture: the {@link RunRoute} the frame loop resolved is the surface {@link TargetCapture} grabs —
  * a nested session's {@code :N} screen, an emulator's framebuffer or what a view named — each tagged with the
  * rect that makes capture and Interact share one coordinate space, and each reported back beside its own frame
  * so the two can never disagree.
@@ -53,8 +53,8 @@ class TargetCaptureTest {
                 new PilotFakes.RecordingController(), null, null, EnumSet.noneOf(Capability.class));
     }
 
-    private static PilotRoute window(String id, String title) {
-        return new PilotRoute.Screen(ViewTarget.window(id, title));
+    private static RunRoute window(String id, String title) {
+        return new RunRoute.Screen(ViewTarget.window(id, title));
     }
 
     @Test
@@ -69,7 +69,7 @@ class TargetCaptureTest {
                 new PilotFakes.FakeSession(nc, win, windowFrame, EnumSet.of(Capability.BACKGROUND_CLICK));
         session.screenFrame = rootFrame;
         session.screenRect = new Rectangle(0, 0, 1280, 800);
-        PilotRoute route = new PilotRoute.Session(session);
+        RunRoute route = new RunRoute.Session(session);
 
         TargetCapture.Resolved resolved = CAPTURE.resolve(route);
 
@@ -96,7 +96,7 @@ class TargetCaptureTest {
         session.screenRect = new Rectangle(0, 0, 1280, 800);
         // No screenFrame at all: if this path decoded or re-grabbed, there would be nothing to resolve.
 
-        TargetCapture.Resolved resolved = CAPTURE.resolve(new PilotRoute.Session(session));
+        TargetCapture.Resolved resolved = CAPTURE.resolve(new RunRoute.Session(session));
 
         assertNotNull(resolved);
         assertSame(encoded, resolved.bytes(), "the agent's bytes go to the wire untouched");
@@ -117,7 +117,7 @@ class TargetCaptureTest {
         session.previewFrame = new PreviewFrame("jpeg".getBytes(StandardCharsets.UTF_8),
                 new Rectangle(307, 239, 1280, 661));
 
-        TargetCapture.Resolved resolved = CAPTURE.resolve(new PilotRoute.Session(session));
+        TargetCapture.Resolved resolved = CAPTURE.resolve(new RunRoute.Session(session));
 
         assertNotNull(resolved);
         assertEquals(307, resolved.cap().sx(), "the window's origin, not the screen's");
@@ -134,7 +134,7 @@ class TargetCaptureTest {
         session.screenFrame = painted(1280, 800);
         session.screenRect = new Rectangle(0, 0, 1280, 800);
 
-        TargetCapture.Resolved resolved = CAPTURE.resolve(new PilotRoute.Session(session));
+        TargetCapture.Resolved resolved = CAPTURE.resolve(new RunRoute.Session(session));
 
         assertNotNull(resolved);
         assertSame(session.screenFrame, resolved.cap().img(), "the slow path produced this frame");
@@ -151,7 +151,7 @@ class TargetCaptureTest {
         session.screenFrame = painted(1280, 800);
         session.screenRect = new Rectangle(0, 0, 1280, 800);
 
-        TargetCapture.Resolved resolved = CAPTURE.resolve(new PilotRoute.Session(session));
+        TargetCapture.Resolved resolved = CAPTURE.resolve(new RunRoute.Session(session));
 
         assertNotNull(resolved);
         assertSame(session.screenFrame, resolved.cap().img());
@@ -166,7 +166,7 @@ class TargetCaptureTest {
      */
     @Test
     void aSessionThatCannotBeGrabbedResolvesToNothingRatherThanTheDesktop() {
-        assertNull(CAPTURE.resolve(new PilotRoute.Session(bareSession())),
+        assertNull(CAPTURE.resolve(new RunRoute.Session(bareSession())),
                 "a failed session grab must never fall back to the user's desktop");
     }
 
@@ -181,7 +181,7 @@ class TargetCaptureTest {
         session.screenFrame = new BufferedImage(1280, 800, BufferedImage.TYPE_INT_RGB); // untouched = black
         session.screenRect = new Rectangle(0, 0, 1280, 800);
 
-        assertNull(CAPTURE.resolve(new PilotRoute.Session(session)));
+        assertNull(CAPTURE.resolve(new RunRoute.Session(session)));
     }
 
     /** One lit pixel is a frame. The blank check samples a coarse grid, so it must be a pixel the grid visits. */
@@ -193,13 +193,13 @@ class TargetCaptureTest {
         session.screenFrame = root;
         session.screenRect = new Rectangle(0, 0, 1280, 800);
 
-        assertNotNull(CAPTURE.resolve(new PilotRoute.Session(session)));
+        assertNotNull(CAPTURE.resolve(new RunRoute.Session(session)));
     }
 
     /** The same refusal for the emulator route — an unreachable emulator is not consent to stream {@code :0}. */
     @Test
     void anEmulatorThatCannotBeGrabbedResolvesToNothingRatherThanTheDesktop() {
-        assertNull(CAPTURE.resolve(new PilotRoute.Emulator(new PilotFakes.RecordingSurface(null))));
+        assertNull(CAPTURE.resolve(new RunRoute.Emulator(new PilotFakes.RecordingSurface(null))));
     }
 
     /**
@@ -218,7 +218,7 @@ class TargetCaptureTest {
 
     @Test
     void aMissingSurfaceHasNoFrame() {
-        assertNull(CAPTURE.resolve(new PilotRoute.Missing("gone")));
+        assertNull(CAPTURE.resolve(new RunRoute.Missing("gone")));
     }
 
     /** A view names a window by its native handle; with no session live it is an ordinary target. */
@@ -254,7 +254,7 @@ class TargetCaptureTest {
         BufferedImage frame = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB);
         PilotFakes.RecordingSurface surface = new PilotFakes.RecordingSurface(frame);
 
-        PilotRoute route = new PilotRoute.Emulator(surface);
+        RunRoute route = new RunRoute.Emulator(surface);
         TargetCapture.Resolved resolved = CAPTURE.resolve(route);
 
         assertNotNull(resolved);

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.runview.RunRoute;
 import com.botmaker.shared.Diag;
 import com.botmaker.shared.capture.GenericWindow;
 import com.botmaker.shared.capture.NativeController;
@@ -21,7 +22,7 @@ import java.util.function.LongSupplier;
  * Replays the pilot's manual "Interact" gestures onto whichever surface the bot is acting on.
  *
  * <p>The pilot streams that surface; with Interact armed, a tap/drag/scroll on the stream arrives here in the
- * coordinates of the frame the user touched, and is replayed on the {@link PilotRoute} that produced it — the
+ * coordinates of the frame the user touched, and is replayed on the {@link RunRoute} that produced it — the
  * same plumbing a running bot's {@code Mouse} calls use, so a hand gesture and a bot action reach the game by
  * exactly one path. Two of the three routes go through a {@link NativeController} (a real {@code :0} desktop
  * or a nested {@code :N} display); the third is an emulator, where there is no display and no pointer and the
@@ -143,7 +144,7 @@ public final class PilotInputService implements AutoCloseable {
      * route" would leave the button down on the surface that actually has it the moment the route changes
      * mid-drag, which is the same wedge by a longer path.
      */
-    private PilotRoute heldRoute;
+    private RunRoute heldRoute;
 
     /** Where on the surface the current drag started — the emulator route's swipe needs both ends at once. */
     private java.awt.Point touchOrigin;
@@ -174,8 +175,8 @@ public final class PilotInputService implements AutoCloseable {
         this.clock = clock;
     }
 
-    /** {@link #apply(Object, PilotRoute, Kind, int, int, int, int, Bounds)} for a single client. */
-    boolean apply(PilotRoute route, Kind kind, int x, int y, int button, int amount, Bounds bounds) {
+    /** {@link #apply(Object, RunRoute, Kind, int, int, int, int, Bounds)} for a single client. */
+    boolean apply(RunRoute route, Kind kind, int x, int y, int button, int amount, Bounds bounds) {
         return apply(this, route, kind, x, y, button, amount, bounds);
     }
 
@@ -196,7 +197,7 @@ public final class PilotInputService implements AutoCloseable {
      *
      * @return true if the gesture was dispatched, false if it was rejected (out of bounds, no controller)
      */
-    public boolean apply(Object client, PilotRoute route, Kind kind, int x, int y, int button, int amount,
+    public boolean apply(Object client, RunRoute route, Kind kind, int x, int y, int button, int amount,
                          Bounds bounds) {
         if (bounds == null || kind == Kind.KEY || kind == Kind.TEXT) return false;
         Runnable onDevice;
@@ -204,7 +205,7 @@ public final class PilotInputService implements AutoCloseable {
             // A route that changed under a drag ends that drag on the surface that owns the button, now, before
             // anything is dispatched to the new one.
             if (heldButton != 0 && !routeOrDesktop(route).sameSurface(heldRoute)) releaseHeld();
-            if (route instanceof PilotRoute.Missing) return false;
+            if (route instanceof RunRoute.Missing) return false;
             if (kind == Kind.DOWN) cancelled.remove(client);
             if ((kind == Kind.MOVE || kind == Kind.UP) && cancelled.contains(client)) {
                 if (kind == Kind.UP) cancelled.remove(client);
@@ -224,7 +225,7 @@ public final class PilotInputService implements AutoCloseable {
             if (kind == Kind.UP && heldButton != 0) btn = heldButton; // release what was pressed
             int steps = Math.max(-MAX_SCROLL, Math.min(amount, MAX_SCROLL));
             if (heldButton != 0) heldSeenAt = clock.getAsLong();
-            if (!(route instanceof PilotRoute.Emulator(EmulatorSurface surface))) {
+            if (!(route instanceof RunRoute.Emulator(EmulatorSurface surface))) {
                 return applyToDisplay(client, route, kind, x, y, btn, steps);
             }
             // No pointer to strand here, but the same clamp has to apply or the swipe's end is thrown away —
@@ -242,7 +243,7 @@ public final class PilotInputService implements AutoCloseable {
         }
     }
 
-    private void hold(Object client, PilotRoute route, int button) {
+    private void hold(Object client, RunRoute route, int button) {
         heldButton = button;
         heldRoute = route;
         heldBy = client;
@@ -255,7 +256,7 @@ public final class PilotInputService implements AutoCloseable {
         heldBy = null;
     }
 
-    private boolean applyToDisplay(Object client, PilotRoute route, Kind kind, int x, int y, int btn, int amount) {
+    private boolean applyToDisplay(Object client, RunRoute route, Kind kind, int x, int y, int btn, int amount) {
         NativeController nc = controller(route);
         if (nc == null) return false;
 
@@ -301,8 +302,8 @@ public final class PilotInputService implements AutoCloseable {
      * ({@link #focusedIsFrame}); otherwise it is refused and the phone is told to tap the window first. (The
      * maintainer's call.)
      */
-    public Typed type(PilotRoute route, Kind kind, String keyName, String text, GenericWindow window, Bounds bounds) {
-        if (bounds == null || route instanceof PilotRoute.Missing) return Typed.FAILED;
+    public Typed type(RunRoute route, Kind kind, String keyName, String text, GenericWindow window, Bounds bounds) {
+        if (bounds == null || route instanceof RunRoute.Missing) return Typed.FAILED;
         String typed = kind == Kind.TEXT ? printable(text) : "";
         if (kind == Kind.TEXT && typed.isEmpty()) return Typed.SENT;
         PilotKey key = null;
@@ -313,7 +314,7 @@ public final class PilotInputService implements AutoCloseable {
             return Typed.UNKNOWN_KEY;
         }
         try {
-            if (route instanceof PilotRoute.Emulator(EmulatorSurface surface)) {
+            if (route instanceof RunRoute.Emulator(EmulatorSurface surface)) {
                 if (key == null) {
                     surface.text(typed);
                     return Typed.SENT;
@@ -331,7 +332,7 @@ public final class PilotInputService implements AutoCloseable {
         }
     }
 
-    private synchronized Typed typeOnDisplay(PilotRoute route, PilotKey key, String typed, GenericWindow window,
+    private synchronized Typed typeOnDisplay(RunRoute route, PilotKey key, String typed, GenericWindow window,
                                              Bounds bounds) {
         NativeController nc = controller(route);
         if (nc == null) return Typed.FAILED;
@@ -372,9 +373,9 @@ public final class PilotInputService implements AutoCloseable {
         return out.toString();
     }
 
-    /** {@code route}, never null — {@link PilotRoute#DESKTOP} is what a missing route means everywhere here. */
-    private static PilotRoute routeOrDesktop(PilotRoute route) {
-        return route == null ? PilotRoute.DESKTOP : route;
+    /** {@code route}, never null — {@link RunRoute#DESKTOP} is what a missing route means everywhere here. */
+    private static RunRoute routeOrDesktop(RunRoute route) {
+        return route == null ? RunRoute.DESKTOP : route;
     }
 
     /**
@@ -383,13 +384,13 @@ public final class PilotInputService implements AutoCloseable {
      * {@code UP}: the client disconnecting, the server closing, a route change, a failed dispatch.
      */
     public synchronized void releaseHeld() {
-        PilotRoute route = heldRoute;
+        RunRoute route = heldRoute;
         int btn = heldButton;
         java.awt.Point origin = dragOrigin;
         forgetHeld();
         dragOrigin = null;
         touchOrigin = null;
-        if (btn == 0 || route == null || route instanceof PilotRoute.Emulator) return;
+        if (btn == 0 || route == null || route instanceof RunRoute.Emulator) return;
         try {
             NativeController nc = controller(route);
             if (nc == null) return;
@@ -425,8 +426,8 @@ public final class PilotInputService implements AutoCloseable {
      * @return false when it could not be brought forward, and the gesture must then not be sent. True on any
      *         other route, and for a frame that is not one window ({@code window} is null)
      */
-    public boolean bringForward(PilotRoute route, GenericWindow window, Bounds bounds) {
-        if (window == null || bounds == null || !(routeOrDesktop(route) instanceof PilotRoute.Screen)) return true;
+    public boolean bringForward(RunRoute route, GenericWindow window, Bounds bounds) {
+        if (window == null || bounds == null || !(routeOrDesktop(route) instanceof RunRoute.Screen)) return true;
         NativeController nc;
         synchronized (this) {
             nc = controller(route);
@@ -504,8 +505,8 @@ public final class PilotInputService implements AutoCloseable {
      * here as a private {@code sessionOwnsPointer()}; it moved to shared once it turned out the SDK's own click
      * path had never implemented it and was throwing every in-session click away.
      */
-    private static DesktopSession sessionOf(PilotRoute route) {
-        return route instanceof PilotRoute.Session(DesktopSession s) ? s : null;
+    private static DesktopSession sessionOf(RunRoute route) {
+        return route instanceof RunRoute.Session(DesktopSession s) ? s : null;
     }
 
     /**
@@ -515,9 +516,9 @@ public final class PilotInputService implements AutoCloseable {
      * touch in the first place. Only the {@code :0} path can fail this, once it has escalated to device input
      * (see {@link NativeController}).
      */
-    public synchronized boolean supportsBackgroundInput(PilotRoute route) {
+    public synchronized boolean supportsBackgroundInput(RunRoute route) {
         // Nothing is driven on a missing surface, so the user's cursor is not at stake.
-        if (route instanceof PilotRoute.Emulator || route instanceof PilotRoute.Missing) return true;
+        if (route instanceof RunRoute.Emulator || route instanceof RunRoute.Missing) return true;
         DesktopSession s = sessionOf(route);
         if (s != null) return s.has(Capability.BACKGROUND_CLICK);
         // Asking must not resolve the controller: that switches :0 to real device input, process-wide, for a
@@ -533,7 +534,7 @@ public final class PilotInputService implements AutoCloseable {
      * once, lazily, so the core's startup, emulator routes and bot-only sessions never pay for it — and never lose
      * the cursor-safe default unless Interact was actually used on {@code :0}.
      */
-    private NativeController controller(PilotRoute route) {
+    private NativeController controller(RunRoute route) {
         DesktopSession s = sessionOf(route);
         if (s != null) return s.controller();
         if (host == null) {
