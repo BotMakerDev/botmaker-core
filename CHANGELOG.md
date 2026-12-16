@@ -17,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- An upgrade never does twice, or loses, what a use's part does (2026-12-16): a part holding a call, a `new`, an
+  assignment, `++` or `--` that a rule's body puts in more than once, leaves out, puts under a condition, a loop or a
+  lambda, or puts before a part the bot evaluates first, is left as written and its function marked, with why. A lambda, a method reference, a value's factory (a static method answering its own type),
+  a record's constructor, wither or accessor count as doing nothing, so `Node.of(x).after(List.of(…))` still drops its
+  parents. A rule whose last parameter is varargs takes a call's trailing arguments as written, none included.
 - An upgrade rewrites the uses of a plugin's deprecated element by the element's own body when no `@Migrate` rule
   names it (2026-12-16): `holding(x) { return members(x); }` is its own rule. The bot author's rule wins, then the
   plugin's, then `@Migrate.Dropped`.

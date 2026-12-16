@@ -219,15 +219,37 @@ class MigrateEngineTest {
         Map<String, String> old = new LinkedHashMap<>(Map.of("Screen", SCREEN_OLD, "Run", RUN_OLD, "Finder",
                 FINDER_OLD, "Rect", RECT_OLD, "State", STATE_OLD, "Area", AREA_OLD, "Calc", CALC_OLD,
                 "Mark", MARK_OLD, "Input", INPUT_OLD));
-        old.putAll(Map.of("Note", NOTE_OLD, "Twin", TWIN_OLD, "Util", UTIL.formatted("lib")));
+        old.putAll(Map.of("Note", NOTE_OLD, "Twin", TWIN_OLD, "Util", UTIL.formatted("lib"), "Pick", PICK_OLD));
         oldJar = jar("old", old);
         Map<String, String> now = new LinkedHashMap<>(Map.of("Screen", SCREEN_NEW, "Run", RUN_NEW, "Finder",
                 FINDER_NEW, "Rect", RECT_NEW, "State", STATE_NEW, "Calc", CALC_NEW, "Tag", TAG_NEW, "Input",
                 INPUT_NEW, "Typed", TYPED_NEW));
         now.putAll(Map.of("moved/Note", NOTE_MOVED, "a/Twin", "package a; public @interface Twin {}",
-                "b/Twin", "package b; public @interface Twin {}", "moved/Util", UTIL.formatted("moved")));
+                "b/Twin", "package b; public @interface Twin {}", "moved/Util", UTIL.formatted("moved"), "Pick",
+                PICK_NEW));
         newJar = jar("new", now);
     }
+
+    private static final String PICK_OLD = """
+            package lib;
+            public final class Pick {
+                public static int sum(int... values) { return 0; }
+                public static int add(int first, int... rest) { return 0; }
+                public static int twice(int value) { return 0; }
+                public static int once(int value) { return 0; }
+                public static void log(String text) {}
+                public static int maybe(boolean flag, int value) { return 0; }
+                public static int later(int value) { return 0; }
+                public static int swap(int a, int b) { return 0; }
+            }
+            """;
+    private static final String PICK_NEW = """
+            package lib;
+            public final class Pick {
+                public static int total(int... values) { return 0; }
+                public static int plus(int first, int... rest) { return 0; }
+            }
+            """;
 
     private static final String NOTE_OLD = """
             package lib;
@@ -1216,6 +1238,203 @@ class MigrateEngineTest {
         Files.setLastModifiedTime(jar, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 5000));
         assertTrue(BotIndex.over(sources, List.of(jar.toString()), root).errors().get(file).stream()
                 .anyMatch(problem -> problem.message().contains("marker")));
+    }
+
+    /**
+     * A part that does something is put in exactly once (2026-12-16): one the body would repeat or drop is left as
+     * written, with why. A lambda only names code, and a value's factory or a record only builds a value.
+     */
+    @Test
+    void aPartThatDoesSomethingIsNeverRepeatedOrLost() throws IOException {
+        String bot = """
+                package bot;
+
+                import lib.Pick;
+                import lib.Run;
+
+                public class Bot {
+                    static int n;
+
+                    record Point(int x, int y) {}
+
+                    static int next() {
+                        return ++n;
+                    }
+
+                    static int plain(int x) {
+                        return Pick.twice(x);
+                    }
+
+                    static int twiceCalled() {
+                        return Pick.twice(next());
+                    }
+
+                    static int dropped() {
+                        return Pick.once(next());
+                    }
+
+                    static int bumped() {
+                        return Pick.once(n++);
+                    }
+
+                    static int factory() {
+                        return Pick.once(Integer.valueOf(3)) + Pick.once(new Point(1, 2).x());
+                    }
+
+                    static Run lambda(Runnable r) {
+                        return Run.of().home(r).popups(() -> next());
+                    }
+
+                    static void logged() {
+                        Pick.log(String.valueOf(next()));
+                        Pick.log("x");
+                    }
+
+                    static int conditional(boolean flag) {
+                        return Pick.maybe(flag, next()) + Pick.maybe(flag, 2);
+                    }
+
+                    static int deferred() {
+                        return Pick.later(next());
+                    }
+
+                    static int swapped(int x) {
+                        return Pick.swap(next(), n++) + Pick.swap(x, next());
+                    }
+                }
+                """;
+        String rules = """
+                package bot;
+
+                import com.botmaker.plugin.api.meta.Migrate;
+                import lib.Pick;
+                import lib.Run;
+
+                public class Migrations {
+                    @Migrate(Pick.class)
+                    static int twice(int value) {
+                        return value + value;
+                    }
+
+                    @Migrate(Pick.class)
+                    static int once(int value) {
+                        return 1;
+                    }
+
+                    @Migrate(Pick.class)
+                    static void log(String text) {
+                    }
+
+                    @Migrate(Run.class)
+                    static Run popups(@Migrate.Self Run self, Runnable popups) {
+                        return self;
+                    }
+
+                    @Migrate(Pick.class)
+                    static int maybe(boolean flag, int value) {
+                        return flag ? value : 0;
+                    }
+
+                    @Migrate(Pick.class)
+                    static int later(int value) {
+                        return ((java.util.function.IntSupplier) () -> value).getAsInt();
+                    }
+
+                    @Migrate(Pick.class)
+                    static int swap(int a, int b) {
+                        return b - a;
+                    }
+                }
+                """;
+        Bot fixture = bot(bot, rules);
+        Rewrite.Result result = Migration.of(fixture.now(), fixture.old()).plan(false);
+        Refactor.Planned plan = assertInstanceOf(Refactor.Planned.class, result.outcome(),
+                () -> result.outcome() + " left " + result.left());
+        String text = plan.rewrites().get(fixture.botFile());
+        assertTrue(text.contains("return x + x;"), text);
+        assertTrue(text.contains("return Pick.twice(next());"), text);
+        assertTrue(text.contains("return Pick.once(next());"), text);
+        assertTrue(text.contains("return Pick.once(n++);"), text);
+        assertTrue(text.contains("return 1 + 1;"), text);
+        assertTrue(text.contains("return Run.of().home(r);"), text);
+        assertTrue(text.contains("Pick.log(String.valueOf(next()));"), text);
+        assertTrue(!text.contains("Pick.log(\"x\");"), text);
+        assertTrue(text.contains("return Pick.maybe(flag, next()) + (flag ? 2 : 0);"), text);
+        assertTrue(text.contains("return Pick.later(next());"), text);
+        assertTrue(text.contains("return Pick.swap(next(), n++) + (next() - x);"), text);
+        List<String> why = result.left().stream().map(Rewrite.Left::why).toList();
+        assertEquals(7, why.size(), why.toString());
+        assertTrue(why.contains("Migrations.maybe puts its parameter value where it may not run, or run again, and"
+                + " next() does something"), why.toString());
+        assertTrue(why.contains("Migrations.later puts its parameter value where it may not run, or run again, and"
+                + " next() does something"), why.toString());
+        assertTrue(why.contains("Migrations.swap puts its parameter b before a, and n++ does something, which would"
+                + " be done out of order"), why.toString());
+        assertTrue(why.contains("Migrations.twice puts its parameter value in 2 times, and next() does something,"
+                + " which would be done 2 times"), why.toString());
+        assertTrue(why.contains("Migrations.once leaves out its parameter value, and next() does something, which"
+                + " would be lost"), why.toString());
+        assertTrue(why.contains("Migrations.once leaves out its parameter value, and n++ does something, which"
+                + " would be lost"), why.toString());
+        assertTrue(why.contains("Migrations.log deletes the call, and String.valueOf(next()) does something,"
+                + " which would be lost"), why.toString());
+    }
+
+    /** A varargs element's trailing arguments, none, several or an array, go where the rule's array stands. */
+    @Test
+    void aVarargsCallPassesItsTrailingArgumentsAsWritten() throws IOException {
+        String bot = """
+                package bot;
+
+                import lib.Pick;
+
+                public class Bot {
+                    static int none() {
+                        return Pick.sum();
+                    }
+
+                    static int several() {
+                        return Pick.sum(1, 2, 3);
+                    }
+
+                    static int array(int[] values) {
+                        return Pick.sum(values);
+                    }
+
+                    static int after(int x) {
+                        return Pick.add(x, 2, /* three */ 3) + Pick.add(x);
+                    }
+                }
+                """;
+        String rules = """
+                package bot;
+
+                import com.botmaker.plugin.api.meta.Migrate;
+                import lib.Pick;
+
+                public class Migrations {
+                    @Migrate(Pick.class)
+                    static int sum(int... values) {
+                        return Pick.total(values);
+                    }
+
+                    @Migrate(Pick.class)
+                    static int add(int first, int... rest) {
+                        return Pick.plus(first, rest);
+                    }
+                }
+                """;
+        Bot fixture = bot(bot, rules);
+        Rewrite.Result result = Migration.of(fixture.now(), fixture.old()).plan(false);
+        Refactor.Planned plan = assertInstanceOf(Refactor.Planned.class, result.outcome(),
+                () -> result.outcome() + " left " + result.left());
+        assertTrue(result.left().isEmpty(), () -> "left " + result.left());
+        String text = plan.rewrites().get(fixture.botFile());
+        assertTrue(text.contains("return Pick.total();"), text);
+        assertTrue(text.contains("return Pick.total(1, 2, 3);"), text);
+        assertTrue(text.contains("return Pick.total(values);"), text);
+        assertTrue(text.contains("return Pick.plus(x, 2, /* three */ 3) + Pick.plus(x);"), text);
+        assertEquals(List.of(), fixture.now().with(plan.rewrites()).errors().get(fixture.botFile()), text);
     }
 
     // --- the bot ------------------------------------------------------------------------------------------------

@@ -25,6 +25,7 @@ import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldAccess;
+import org.eclipse.jdt.core.dom.IMethodBinding;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
@@ -55,6 +56,10 @@ import java.util.Set;
  * <p><b>Each use in place.</b> A call, a {@code new}, a field read and a type name take the rule's body with the
  * site's own parts put in ({@link Template}); a use inside another's parts is rewritten inside it, so a chain
  * {@code a.marker(x).marker(y)} comes out whole. A rule that returns nothing replaces the statement its call is.
+ * A varargs element's trailing arguments go in, as written, where the rule's last parameter stands.
+ *
+ * <p><b>Nothing done twice or lost</b> (2026-12-16). A part that does something ({@link Effects}) is left as written
+ * when the body puts it in more than once, or not at all.
  *
  * <p><b>Checked, then left.</b> The plan is parsed as the whole bot against the new jars; a use whose rewrite
  * adds an error is left as written, and so is one no rule can stand at (a method reference, an assignment).
@@ -290,6 +295,8 @@ public final class Rewrite {
         int end = start + node.getLength();
         String name = rule.qualified();
         Map<String, Template.Part> parts = new LinkedHashMap<>();
+        // Each parameter's expressions as the site wrote them, to say whether putting them in does something.
+        Map<String, List<Expression>> given = new LinkedHashMap<>();
         List<?> arguments = List.of();
         switch (site.shape()) {
             case TYPE_NAME -> {
@@ -325,6 +332,7 @@ public final class Rewrite {
                     };
                     parts.put(rule.params().getFirst(), receiver == null ? Template.Part.THIS
                             : part(receiver, source, inner));
+                    if (receiver != null) given.put(rule.params().getFirst(), List.of(receiver));
                 }
             }
             case CREATION -> {
@@ -348,6 +356,7 @@ public final class Rewrite {
                     Expression receiver = call.getExpression();
                     parts.put(rule.params().getFirst(), receiver == null ? Template.Part.THIS
                             : part(receiver, source, inner));
+                    if (receiver != null) given.put(rule.params().getFirst(), List.of(receiver));
                 }
                 arguments = call.arguments();
                 if (rule.statement()) {
@@ -359,6 +368,16 @@ public final class Rewrite {
                     start = statement.getStartPosition();
                     end = start + statement.getLength();
                     if (rule.body().isEmpty()) {
+                        List<Expression> dropped = new ArrayList<>();
+                        if (call.getExpression() != null) dropped.add(call.getExpression());
+                        for (Object each : arguments) dropped.add((Expression) each);
+                        for (Expression part : dropped) {
+                            if (Effects.acts(part)) {
+                                return left(site, rule, node, name + " deletes the call, and " + source.substring(
+                                        part.getStartPosition(), part.getStartPosition() + part.getLength())
+                                        + " does something, which would be lost", methodStart);
+                            }
+                        }
                         // Nothing in its place: the call goes, and a statement that must be one stays an empty block.
                         String text = statement.getParent() instanceof Block ? "" : "{}";
                         return new Candidate(site, rule, start, end, text, null, methodStart);
@@ -371,17 +390,37 @@ public final class Rewrite {
             return left(site, rule, node, "it uses the type in a way only its name changes for", methodStart);
         }
         List<String> names = rule.parts();
-        if (site.shape() != Uses.Shape.READ && arguments.size() != names.size()) {
+        // A varargs element given other than one argument for its array: the rule's array takes them as written.
+        boolean spread = varargs(node) && !names.isEmpty() && rule.partTypes().getLast().endsWith("[]")
+                && arguments.size() >= names.size() - 1 && arguments.size() != names.size();
+        if (site.shape() != Uses.Shape.READ && arguments.size() != names.size() && !spread) {
             return left(site, rule, node, "it passes " + arguments.size() + " parts, and " + name + " takes "
                     + names.size(), methodStart);
         }
-        for (int i = 0; i < arguments.size(); i++) {
-            parts.put(names.get(i), part((Expression) arguments.get(i), source, inner));
+        int fixed = spread ? names.size() - 1 : arguments.size();
+        for (int i = 0; i < fixed; i++) {
+            Expression argument = (Expression) arguments.get(i);
+            parts.put(names.get(i), part(argument, source, inner));
+            given.put(names.get(i), List.of(argument));
+        }
+        if (spread) {
+            List<Expression> trailing = new ArrayList<>();
+            for (Object each : arguments.subList(fixed, arguments.size())) trailing.add((Expression) each);
+            String text = "";
+            if (!trailing.isEmpty()) {
+                int from = trailing.getFirst().getStartPosition();
+                int to = trailing.getLast().getStartPosition() + trailing.getLast().getLength();
+                text = part(from, to, null, source, inner).text();
+            }
+            parts.put(names.getLast(), new Template.Part(text, null));
+            given.put(names.getLast(), trailing);
         }
         if (body.isEmpty()) {
             return left(site, rule, node, name + "'s body is not one Java " + (rule.statement() ? "statement"
                     : "expression"), methodStart);
         }
+        String acting = acting(name, body.get(), given, source);
+        if (acting != null) return left(site, rule, node, acting, methodStart);
         Optional<Template.Filled> filled;
         try {
             filled = Template.filled(body.get(), parts);
@@ -401,6 +440,52 @@ public final class Rewrite {
             shape = null;
         }
         return new Candidate(site, rule, start, end, text, null, methodStart, shape);
+    }
+
+    /** Whether {@code node} calls or creates through a varargs method or constructor of the old jars. */
+    private static boolean varargs(ASTNode node) {
+        IMethodBinding target = switch (node) {
+            case MethodInvocation call -> call.resolveMethodBinding();
+            case ClassInstanceCreation creation -> creation.resolveConstructorBinding();
+            default -> null;
+        };
+        return target != null && target.getMethodDeclaration().isVarargs();
+    }
+
+    /**
+     * Why {@code body} cannot take {@code given}, in the site's order: a part that does something which the body would
+     * put in other than once, where it might not run or run again, or before a part the site evaluates first
+     * (2026-12-16); {@code null} when none does.
+     */
+    private static String acting(String rule, Template.Body body, Map<String, List<Expression>> given,
+                                 String source) {
+        Optional<Map<String, Template.Placed>> placed = Template.placed(body, given.keySet());
+        if (placed.isEmpty()) return null;
+        String before = null;
+        int last = -1;
+        for (Map.Entry<String, List<Expression>> each : given.entrySet()) {
+            Expression part = each.getValue().stream().filter(Effects::acts).findFirst().orElse(null);
+            if (part == null) continue;
+            String text = source.substring(part.getStartPosition(), part.getStartPosition() + part.getLength());
+            Template.Placed at = placed.get().get(each.getKey());
+            int times = at.times();
+            if (times != 1) {
+                return rule + (times == 0 ? " leaves out its parameter " : " puts its parameter ") + each.getKey()
+                        + (times == 0 ? "" : " in " + times + " times") + ", and " + text
+                        + " does something, which would be " + (times == 0 ? "lost" : "done " + times + " times");
+            }
+            if (!at.always()) {
+                return rule + " puts its parameter " + each.getKey() + " where it may not run, or run again, and "
+                        + text + " does something";
+            }
+            if (at.first() < last) {
+                return rule + " puts its parameter " + each.getKey() + " before " + before + ", and " + text
+                        + " does something, which would be done out of order";
+            }
+            last = at.first();
+            before = each.getKey();
+        }
+        return null;
     }
 
     private static Candidate left(Sites.Site site, Rule rule, ASTNode node, String why, int methodStart) {
@@ -438,7 +523,11 @@ public final class Rewrite {
      */
     private static Template.Part part(Expression node, String source, List<Candidate> inner) {
         int from = node.getStartPosition();
-        int to = from + node.getLength();
+        return part(from, from + node.getLength(), node, source, inner);
+    }
+
+    /** The text from {@code from} to {@code to} as a part, binding as {@code node}; {@code null} for several. */
+    private static Template.Part part(int from, int to, Expression node, String source, List<Candidate> inner) {
         List<Candidate> inside = new ArrayList<>();
         for (Candidate each : inner) {
             if (each.ok() && each.start() >= from && each.end() <= to) inside.add(each);

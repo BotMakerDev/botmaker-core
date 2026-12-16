@@ -10,13 +10,23 @@ import com.botmaker.java.parse.JavaLevel;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
+import org.eclipse.jdt.core.dom.AnonymousClassDeclaration;
 import org.eclipse.jdt.core.dom.Block;
 import org.eclipse.jdt.core.dom.BreakStatement;
+import org.eclipse.jdt.core.dom.CatchClause;
+import org.eclipse.jdt.core.dom.ClassInstanceCreation;
+import org.eclipse.jdt.core.dom.ConditionalExpression;
 import org.eclipse.jdt.core.dom.ContinueStatement;
+import org.eclipse.jdt.core.dom.DoStatement;
+import org.eclipse.jdt.core.dom.EnhancedForStatement;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.ExpressionMethodReference;
 import org.eclipse.jdt.core.dom.FieldAccess;
+import org.eclipse.jdt.core.dom.ForStatement;
+import org.eclipse.jdt.core.dom.IfStatement;
+import org.eclipse.jdt.core.dom.InfixExpression;
 import org.eclipse.jdt.core.dom.LabeledStatement;
+import org.eclipse.jdt.core.dom.LambdaExpression;
 import org.eclipse.jdt.core.dom.MemberValuePair;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.MethodInvocation;
@@ -31,11 +41,16 @@ import org.eclipse.jdt.core.dom.StructuralPropertyDescriptor;
 import org.eclipse.jdt.core.dom.SuperFieldAccess;
 import org.eclipse.jdt.core.dom.SuperMethodInvocation;
 import org.eclipse.jdt.core.dom.SuperMethodReference;
+import org.eclipse.jdt.core.dom.SwitchExpression;
+import org.eclipse.jdt.core.dom.SwitchStatement;
+import org.eclipse.jdt.core.dom.TryStatement;
 import org.eclipse.jdt.core.dom.TypeMethodReference;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
+import org.eclipse.jdt.core.dom.WhileStatement;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -116,6 +131,12 @@ public final class Template {
         Expression shape = root instanceof Expression expression ? expression : null;
         for (SimpleName use : uses) {
             Part part = parts.get(use.getIdentifier());
+            if (part.text().isEmpty()) {
+                // A varargs parameter given nothing: its use goes, which only the last argument of a call can.
+                if (!lastArgument(use)) return Optional.empty();
+                rewrite.remove(use, null);
+                continue;
+            }
             Expression put = (Expression) rewrite.createStringPlaceholder(part.text(), ASTNode.SIMPLE_NAME);
             if (use == root) shape = part.shape();
             if (Precedence.needsParentheses(part.shape(), use)) {
@@ -165,6 +186,67 @@ public final class Template {
             return Optional.empty();
         }
         return Optional.of(result);
+    }
+
+    /**
+     * Where a body puts one parameter in.
+     *
+     * @param times  how many uses it has
+     * @param always whether each use is evaluated exactly once when the body is: none under a condition, a loop, a
+     *               lambda or a class of its own
+     * @param first  the offset of its first use, or -1
+     */
+    record Placed(int times, boolean always, int first) {}
+
+    /** Where {@code body} puts in each of {@code parameters}; empty when it declares one of them. */
+    static Optional<Map<String, Placed>> placed(Body body, Set<String> parameters) {
+        List<SimpleName> uses = uses(body.root(), parameters);
+        if (uses == null) return Optional.empty();
+        Map<String, Placed> placed = new HashMap<>();
+        for (String parameter : parameters) placed.put(parameter, new Placed(0, true, -1));
+        for (SimpleName use : uses) {
+            placed.computeIfPresent(use.getIdentifier(), (name, was) -> new Placed(was.times() + 1,
+                    was.always() && always(use, body.root()),
+                    was.first() < 0 ? use.getStartPosition() : Math.min(was.first(), use.getStartPosition())));
+        }
+        return Optional.of(placed);
+    }
+
+    /** Whether {@code node}, under {@code root}, is evaluated exactly once whenever {@code root} is. */
+    private static boolean always(ASTNode node, ASTNode root) {
+        for (ASTNode at = node; at != root && at != null; at = at.getParent()) {
+            StructuralPropertyDescriptor in = at.getLocationInParent();
+            ASTNode parent = at.getParent();
+            if (parent instanceof LambdaExpression || parent instanceof AnonymousClassDeclaration
+                    || parent instanceof ForStatement || parent instanceof EnhancedForStatement
+                    && in == EnhancedForStatement.BODY_PROPERTY || parent instanceof WhileStatement
+                    || parent instanceof DoStatement || parent instanceof SwitchStatement
+                    && in != SwitchStatement.EXPRESSION_PROPERTY || parent instanceof SwitchExpression
+                    && in != SwitchExpression.EXPRESSION_PROPERTY || parent instanceof CatchClause
+                    || in == TryStatement.FINALLY_PROPERTY || in == IfStatement.THEN_STATEMENT_PROPERTY
+                    || in == IfStatement.ELSE_STATEMENT_PROPERTY
+                    || in == ConditionalExpression.THEN_EXPRESSION_PROPERTY
+                    || in == ConditionalExpression.ELSE_EXPRESSION_PROPERTY) {
+                return false;
+            }
+            if (parent instanceof InfixExpression infix && in != InfixExpression.LEFT_OPERAND_PROPERTY
+                    && (infix.getOperator() == InfixExpression.Operator.CONDITIONAL_AND
+                    || infix.getOperator() == InfixExpression.Operator.CONDITIONAL_OR)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether {@code use} is the last argument of a call or a {@code new}. */
+    private static boolean lastArgument(SimpleName use) {
+        StructuralPropertyDescriptor at = use.getLocationInParent();
+        if (at != MethodInvocation.ARGUMENTS_PROPERTY && at != ClassInstanceCreation.ARGUMENTS_PROPERTY
+                && at != SuperMethodInvocation.ARGUMENTS_PROPERTY) {
+            return false;
+        }
+        List<?> arguments = (List<?>) use.getParent().getStructuralProperty(at);
+        return arguments.getLast() == use;
     }
 
     /** {@code node} replaced by {@code value} in its parent. */
