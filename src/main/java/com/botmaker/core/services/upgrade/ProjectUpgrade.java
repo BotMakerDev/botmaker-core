@@ -206,7 +206,8 @@ public final class ProjectUpgrade {
                     PluginUpgradeService.Repaired code = moving.getFirst().upgrades().repairCode(versions);
                     left.addAll(code.leftAsWritten());
 
-                    List<String> repaired = new ArrayList<>(stripped);
+                    List<String> repaired = new ArrayList<>(code.carried());
+                    repaired.addAll(stripped);
                     List<Path> deleted = new ArrayList<>();
                     int files = code.files() + stripped.size();
                     for (Row row : moving) {

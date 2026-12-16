@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Every use of an element a ready rule names, rewritten through the rule's body, as one plan over the whole bot
@@ -137,10 +138,19 @@ public final class Rewrite {
      */
     static Result plan(BotIndex now, BotIndex old, Path probe, List<Rule> rules, boolean markable,
                        boolean seededToo, Map<OldElement, String> unruled) {
+        return plan(now, old, probe, rules, rule -> true, markable, seededToo, unruled);
+    }
+
+    /**
+     * The same, applying only the rules {@code which} keeps: one step of a walk over several releases ({@link Walk}).
+     * Every rule's file is still the bot's rule file, whose own bodies are never rewritten.
+     */
+    static Result plan(BotIndex now, BotIndex old, Path probe, List<Rule> rules, Predicate<Rule> which,
+                       boolean markable, boolean seededToo, Map<OldElement, String> unruled) {
         Map<String, Rule> byKey = new LinkedHashMap<>();
         Map<String, OldElement> elements = new LinkedHashMap<>();
         for (Rule rule : rules) {
-            if (!rule.applicable(seededToo)) continue;
+            if (!rule.applicable(seededToo) || !which.test(rule)) continue;
             byKey.put(rule.element().key(), rule);
             elements.put(rule.element().key(), rule.element());
         }

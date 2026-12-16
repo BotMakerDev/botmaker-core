@@ -8,8 +8,11 @@ import com.botmaker.plugin.host.LoadedPlugin;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.core.migrate.Broken;
 import com.botmaker.core.migrate.Migration;
+import com.botmaker.core.migrate.PluginRules;
 import com.botmaker.core.migrate.Retypes;
 import com.botmaker.core.migrate.Rewrite;
+import com.botmaker.core.migrate.Walk;
+import com.botmaker.shared.github.SemVer;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.core.parser.refactor.ReviewMarker;
 import com.botmaker.core.plugin.PluginHost;
@@ -341,15 +344,30 @@ public final class PluginUpgradeService {
 
     /** The bot between its classpath now and {@code target}; empty, with why in {@code problems}, when it fails. */
     private Optional<Migration> migration(Optional<List<String>> target, List<String> problems) {
+        return walk(target, Route.DIRECT, false, problems).map(Walk.Walked::last);
+    }
+
+    /**
+     * The bot walked from its classpath now through {@code route} to {@code target} ({@link Walk}), nothing
+     * written; empty, with why in {@code problems}, when it fails.
+     */
+    private Optional<Walk.Walked> walk(Optional<List<String>> target, Route route, boolean markable,
+                                       List<String> problems) {
         if (target.isEmpty()) {
             problems.add("The classpath " + name() + " would leave this bot with could not be resolved, so what it"
                     + " breaks was not checked.");
             return Optional.empty();
         }
         try {
-            BotIndex current = BotSources.index(config, state);
-            return Optional.of(Migration.of(current.against(target.get()), current.classpath()));
+            return Optional.of(Walk.over(BotSources.index(config, state), route.leaving(), route.steps(),
+                    target.get(), markable));
         } catch (RuntimeException e) {
+            if (!route.steps().isEmpty()) {
+                // A release between that cannot be walked costs its rules, never the move a direct upgrade makes.
+                problems.add("The releases between could not be walked, so only the move itself was repaired: " + e
+                        + ".");
+                return walk(target, Route.DIRECT, markable, problems);
+            }
             problems.add("This bot could not be checked against " + name() + "'s new classpath: " + e + ".");
             return Optional.empty();
         }
@@ -367,11 +385,16 @@ public final class PluginUpgradeService {
      * @param leftAsWritten what the repair could not do, each with its reason
      * @param deleted       the plugin's files a removal deleted, {@code "Sdk.java, Pictures.java"}, or blank
      */
-    public record Repaired(int files, int uses, List<String> leftAsWritten, String deleted) {
+    public record Repaired(int files, int uses, List<String> leftAsWritten, String deleted, List<String> carried) {
 
         public Repaired {
             leftAsWritten = List.copyOf(leftAsWritten);
             deleted = deleted == null ? "" : deleted;
+            carried = List.copyOf(carried);
+        }
+
+        Repaired(int files, int uses, List<String> leftAsWritten, String deleted) {
+            this(files, uses, leftAsWritten, deleted, List.of());
         }
 
         static final Repaired NOTHING = new Repaired(0, 0, List.of(), "");
@@ -383,9 +406,98 @@ public final class PluginUpgradeService {
      * method's new return type no longer fits retyped ({@link Retypes}). Writes buffers and
      * disk; no snapshot (the caller took it) and no pom write (the caller makes it, last). Never refuses: what it
      * cannot do is left as written and said back (2026-09-29).
+     *
+     * <p>An upgrade walks the releases between that ship a rule (2026-12-16, {@link Walk}): a bot that skips the
+     * release beside whose deprecated element the rule was shipped still meets it. {@link Repaired#carried} says
+     * what each carried over.
      */
     public Repaired repairCode(Map<String, String> versions) {
-        return repair(movedTo(versions), "the move to " + String.join(", ", versions.values()));
+        List<String> left = new ArrayList<>();
+        Route route;
+        try {
+            route = route(versions, left);
+        } catch (RuntimeException e) {
+            left.add("The releases between could not be read, so none was walked: " + e + ".");
+            route = Route.DIRECT;
+        }
+        return repair(movedTo(versions), route, left, "the move to " + String.join(", ", versions.values()));
+    }
+
+    /**
+     * The releases a move walks ({@link Walk}), and what the classpath it leaves is called: the first plugin that walks
+     * at the version it leaves.
+     */
+    private record Route(String leaving, List<Walk.Step> steps) {
+
+        static final Route DIRECT = new Route("", List.of());
+    }
+
+    /**
+     * The releases an upgrade to {@code versions} walks, oldest first ({@link Walk}): for each coordinate in turn,
+     * each released version between the one the pom pins and its target whose sources jar ships a rule, a deprecated
+     * element's own body being one; the coordinates before it at their targets, those after at the versions they
+     * leave. A downgrade walks nothing. What could not be listed, fetched or resolved is passed over and said in
+     * {@code left}.
+     */
+    private Route route(Map<String, String> versions, List<String> left) {
+        List<Walk.Step> steps = new ArrayList<>();
+        String leaving = "";
+        Map<String, String> held = new LinkedHashMap<>();
+        for (Map.Entry<String, String> move : versions.entrySet()) {
+            String[] parts = move.getKey().split(":", 2);
+            String to = move.getValue();
+            String from = parts.length < 2 ? "" : MavenService.readDependencyVersion(config.projectPath(), parts[0],
+                    parts[1]).orElse("");
+            if (parts.length == 2 && SemVer.isValid(ApiModel.strip(from)) && SemVer.isValid(ApiModel.strip(to))
+                    && ApiModel.compareVersions(ApiModel.strip(to), ApiModel.strip(from)) > 0) {
+                String name = nameOf(parts[1]);
+                List<String> released = released(parts[0], parts[1]);
+                if (released.isEmpty()) {
+                    left.add("The releases of " + name + " between " + from + " and " + to + " could not be listed,"
+                            + " so none was walked: a rule only a release between ships was not applied.");
+                }
+                String last = null;
+                for (String version : released) {
+                    String at = ApiModel.strip(version);
+                    if (at.equals(last) || SemVer.compare(at, ApiModel.strip(from)) <= 0
+                            || SemVer.compare(at, ApiModel.strip(to)) >= 0) {
+                        continue;
+                    }
+                    last = at;
+                    Optional<Path> jar = MavenService.resolveArtifact(config.projectPath(), parts[0], parts[1], "",
+                            version);
+                    if (jar.isEmpty()) {
+                        left.add(name + " " + version + " could not be fetched, so its rules were not applied.");
+                        continue;
+                    }
+                    if (!PluginRules.shared().ships(List.of(jar.get().toString()))) continue;
+                    Map<String, String> moved = new LinkedHashMap<>(held);
+                    moved.put(move.getKey(), version);
+                    Optional<List<String>> classpath = movedTo(moved);
+                    if (classpath.isEmpty()) {
+                        left.add("The classpath with " + name + " " + version + " could not be resolved, so its"
+                                + " rules were not applied.");
+                        continue;
+                    }
+                    if (steps.isEmpty()) leaving = name + " " + from;
+                    steps.add(new Walk.Step(name + " " + version, classpath.get()));
+                }
+            }
+            held.put(move.getKey(), to);
+        }
+        return new Route(leaving, steps);
+    }
+
+    /** Every version JitPack lists of {@code groupId:artifactId}, oldest first; empty when it cannot say. */
+    private List<String> released(String groupId, String artifactId) {
+        try {
+            return jitpack.fetchVersions(groupId, artifactId).join().stream()
+                    .filter(version -> SemVer.isValid(ApiModel.strip(version)))
+                    .sorted((a, b) -> SemVer.compare(ApiModel.strip(a), ApiModel.strip(b)))
+                    .toList();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
     }
 
     /** {@link JavaParameters#stripRemovedMembers} over this project: one sentence per file it changed. */
@@ -395,35 +507,53 @@ public final class PluginUpgradeService {
 
     /** The same for this plugin's departure, its {@code editorDependencies} going with it. */
     public Repaired repairRemoval(List<UserLibrary> editorDependencies) {
-        return repair(without(editorDependencies), "the removal of " + name());
+        return repair(without(editorDependencies), Route.DIRECT, new ArrayList<>(), "the removal of " + name());
     }
 
-    private Repaired repair(Optional<List<String>> target, String what) {
-        List<String> left = new ArrayList<>();
-        Optional<Migration> migration = migration(target, left);
-        if (migration.isEmpty()) return new Repaired(0, 0, left, "");
-        Map<Path, String> rewrites = new LinkedHashMap<>();
+    private Repaired repair(Optional<List<String>> target, Route route, List<String> left, String what) {
+        boolean markable = ReviewMarker.available(state);
+        Optional<Walk.Walked> walked = walk(target, route, markable, left);
+        if (walked.isEmpty()) return new Repaired(0, 0, left, "");
+        Optional<Migration> migration = walked.map(Walk.Walked::last);
+        Map<Path, String> rewrites = new LinkedHashMap<>(walked.get().rewrites());
         int uses = 0;
+        List<String> carried = new ArrayList<>();
+        // A use a step left that the last step leaves too is said once, by the last step.
+        Map<String, String> walkLeft = new LinkedHashMap<>();
+        for (Walk.Carried step : walked.get().carried()) {
+            uses += step.uses();
+            String by = step.own() ? "the bot's own rules" : step.release() + "'s rules";
+            if (step.uses() > 0) {
+                carried.add(Character.toUpperCase(by.charAt(0)) + by.substring(1) + " carried " + step.uses()
+                        + (step.uses() == 1 ? " use" : " uses") + " over.");
+            }
+            if (step.refused() != null) left.add(by + " were not applied: " + step.refused());
+            for (Rewrite.Left use : step.left()) {
+                walkLeft.putIfAbsent(where(use), use.site().file().getFileName() + ":" + use.site().line() + " "
+                        + use.site().element().display() + " was left as written by " + by + ": " + use.why() + ".");
+            }
+        }
         if (!migration.get().broken().isEmpty()) {
             // Spelled as the bot's sources are keyed, so an existing Migrations is found and never written over.
             Path file = config.mainPackageDir().resolve(Migration.CLASS + ".java").toAbsolutePath().normalize();
-            Migration.Finished finished = migration.get().finished(file, config.mainPackage(),
-                    ReviewMarker.available(state));
+            Migration.Finished finished = migration.get().finished(file, config.mainPackage(), markable);
             Rewrite.Result result = finished.result();
             for (Rewrite.Left use : result.left()) {
+                walkLeft.remove(where(use));
                 left.add(use.site().file().getFileName() + ":" + use.site().line() + " "
                         + use.site().element().display() + " was left as written for " + what + ": " + use.why()
                         + ".");
             }
             if (result.outcome() instanceof Refactor.Planned planned) {
                 rewrites.putAll(planned.rewrites());
-                uses = result.applied().size();
+                uses += result.applied().size();
             } else if (result.outcome() instanceof Refactor.Refused refused
                     && (!result.applied().isEmpty() || !result.left().isEmpty())) {
                 // Nothing to apply is no failure: every element was left, and each says why above.
                 left.add(refused.reason());
             }
         }
+        left.addAll(walkLeft.values());
         // A method that kept its name but returns another class breaks no element; its declarations follow it.
         try {
             BotIndex now = migration.get().now();
@@ -434,7 +564,7 @@ public final class PluginUpgradeService {
         }
         if (rewrites.isEmpty()) return new Repaired(0, 0, left, "");
         write(rewrites, Set.of());
-        return new Repaired(rewrites.size(), uses, left, "");
+        return new Repaired(rewrites.size(), uses, left, "", carried);
     }
 
     /**
@@ -685,6 +815,15 @@ public final class PluginUpgradeService {
 
     /** What this plugin is called in a sentence — its artifact id, except for the SDK, always "SDK". */
     private String name() {
-        return MavenService.SDK_ARTIFACT_ID.equals(artifact.artifactId()) ? "SDK" : artifact.artifactId();
+        return nameOf(artifact.artifactId());
+    }
+
+    /** Which use {@code use} is, whichever step left it: its file, line and element. */
+    private static String where(Rewrite.Left use) {
+        return use.site().file() + ":" + use.site().line() + ":" + use.site().element().key();
+    }
+
+    private static String nameOf(String artifactId) {
+        return MavenService.SDK_ARTIFACT_ID.equals(artifactId) ? "SDK" : artifactId;
     }
 }

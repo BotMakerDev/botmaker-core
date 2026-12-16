@@ -145,6 +145,23 @@ public final class Migration {
     }
 
     /**
+     * Every use a ready rule of the bot's own names, rewritten, checked to compile: a walk's first step
+     * ({@link Walk}), from the classpath the bot leaves straight to the one it reaches, which its author wrote them
+     * between.
+     */
+    Rewrite.Result own(boolean markable) {
+        return Rewrite.plan(now, old, probe, rules, rule -> !rule.shipped(), markable, false, Map.of());
+    }
+
+    /**
+     * Every use a ready rule of a plugin names, rewritten, checked to compile, marking nothing: one release's step of
+     * a walk ({@link Walk}). A use it leaves is said back; the last step marks it when its element is broken there.
+     */
+    Rewrite.Result carried() {
+        return Rewrite.plan(now, old, probe, rules, Rule::shipped, false, false, Map.of());
+    }
+
+    /**
      * What finishing anyway does.
      *
      * @param result   the rules applied, seeded ones too; its outcome also writes the seeds' file

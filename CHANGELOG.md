@@ -17,6 +17,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- A bot that skips releases meets each one's rules (2026-12-16, `migrate.Walk`): an upgrade walks the released
+  versions between the one it leaves and its target whose sources jar ships a rule, a deprecated element's own body
+  being one, oldest first and in memory, before the move it always made. The bot's own rules go first and win at every
+  step; default rules are seeded only at the end, for what is still broken against the jars the bot left. A release
+  that cannot be listed, fetched or resolved is passed over and said; the result says what each release carried over
+  (`PluginUpgradeService.Repaired.carried`). A downgrade walks nothing.
 - An upgrade never does twice, or loses, what a use's part does (2026-12-16): a part holding a call, a `new`, an
   assignment, `++` or `--` that a rule's body puts in more than once, leaves out, puts under a condition, a loop or a
   lambda, or puts before a part the bot evaluates first, is left as written and its function marked, with why. A lambda, a method reference, a value's factory (a static method answering its own type),
