@@ -391,7 +391,7 @@ public final class Rewrite {
         }
         if (filled.isEmpty()) {
             return left(site, rule, node, name + "'s body could not be filled in: it declares a name one of its"
-                    + " parameters has", methodStart);
+                    + " parameters has or this use reads", methodStart);
         }
         // The rewrite writes a part's line breaks as the body's text has them, and it has the machine's: the file's.
         String text = filled.get().text().replaceAll("\\R", source.contains("\r\n") ? "\r\n" : "\n");

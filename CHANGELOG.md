@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- An upgrade rewrites the uses of a plugin's deprecated element by the element's own body when no `@Migrate` rule
+  names it (2026-12-16): `holding(x) { return members(x); }` is its own rule. The bot author's rule wins, then the
+  plugin's, then `@Migrate.Dropped`.
 - A run can be recorded as a video (`Request.Record`, `CoreEvent.Recording`, `runview.RunRecorder`): what its views
   show, 12 pictures a second through the `ffmpeg` on the `PATH`, into `~/Videos/BotMaker/<bot>/` (the XDG videos
   folder) and never published. Its look (`CoreEvent.Recording.Look`) is `BOXED`, each picture painted by the run's views
@@ -33,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A migration rule whose body declares a name (a lambda's own `a`) leaves a use that reads the bot's `a` as it was and
+  says so (2026-12-16); it was put inside the lambda, where `a` is another.
+- A plugin source that only marks an element `@Migrate.Dropped` no longer hides that element from the upgrade.
 - A bind moves a plugin's parameter that the plugin now declares as a value of the bot out of `params/` into its
   holder class, `static`, its body kept and its `@Param.Shown` dropped, or removes the group's copy when the holder
   has it already (`MisplacedParams`). The SDK's eleven tuning values (confidence, delays, patience…), values since

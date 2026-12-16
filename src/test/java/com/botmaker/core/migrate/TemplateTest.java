@@ -8,9 +8,11 @@ import com.botmaker.java.parse.JavaLevel;
 import org.eclipse.jdt.core.dom.Expression;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A rule's body with its parameters filled: which names are parameters, and which only share the spelling. */
 class TemplateTest {
@@ -36,6 +38,18 @@ class TemplateTest {
         assertEquals("(a + b).x", filled("value.x", "value", "a + b"));
         assertEquals("(a + b).x", Template.substituted("value.x", Map.of("value", read("a + b")))
                 .orElseThrow().toString());
+    }
+
+    /** {@code a} at the use is the bot's own; inside the body's lambda it would be the lambda's. */
+    @Test
+    void aPartReadingANameTheBodyDeclaresIsNotPutInside() {
+        String body = "xs.filter(a -> a.same(m))";
+        assertEquals("xs.filter(a -> a.same(b.a()))", filled(body, "m", "b.a()"));
+        for (String part : List.of("a", "a.b", "f(a)")) {
+            assertTrue(Template.filled(Template.body(body, false).orElseThrow(),
+                    Map.of("m", Template.Part.of(read(part), part))).isEmpty(), part);
+            assertTrue(Template.substituted(body, Map.of("m", read(part))).isEmpty(), part);
+        }
     }
 
     @Test

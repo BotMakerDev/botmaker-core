@@ -310,14 +310,36 @@ final class Rules {
      * {@code rules}, each resolved to the element of {@code old} its signature names, or refused. A plugin's rule
      * for an element a rule of the bot names is dropped: the author's wins (2026-10-28). Two others that name the
      * same element are both refused.
+     *
+     * @param bodies the rules elements give by their own bodies ({@link PluginRules#bodies}, 2026-12-16): one stands
+     *               only when it resolves and no rule of {@code rules} names its element, a refused one included; a
+     *               rule refused before it found its element counts for every overload its name says, since its
+     *               author meant to write one of them
      */
-    static List<Rule> resolved(List<Rule> rules, BotIndex old, Path probe) {
-        List<Rule> each = resolvedEach(rules, old, probe);
+    static List<Rule> resolved(List<Rule> rules, List<Rule> bodies, BotIndex old, Path probe) {
+        List<Rule> all = new ArrayList<>(rules);
+        all.addAll(bodies);
+        List<Rule> each = resolvedEach(all, old, probe);
+        List<Rule> written = each.subList(0, rules.size());
         Set<String> authored = new LinkedHashSet<>();
-        for (Rule rule : each) if (!rule.shipped() && rule.element() != null) authored.add(rule.element().key());
-        return twinsRefused(each.stream()
+        for (Rule rule : written) if (!rule.shipped() && rule.element() != null) authored.add(rule.element().key());
+        List<Rule> out = new ArrayList<>(twinsRefused(written.stream()
                 .filter(rule -> !rule.shipped() || rule.element() == null || !authored.contains(rule.element().key()))
-                .toList());
+                .toList()));
+        Set<String> named = new LinkedHashSet<>();
+        for (Rule rule : out) if (rule.element() != null) named.add(rule.element().key());
+        List<Rule> unfound = written.stream().filter(rule -> rule.element() == null).toList();
+        for (Rule body : each.subList(rules.size(), each.size())) {
+            if (body.ready() && unfound.stream().noneMatch(rule -> means(rule, body))
+                    && named.add(body.element().key())) out.add(body);
+        }
+        return List.copyOf(out);
+    }
+
+    /** Whether {@code rule}, which found no element, says by its kind, owner and name that it meant {@code body}'s. */
+    private static boolean means(Rule rule, Rule body) {
+        return rule.kind() == body.kind() && OldElement.simple(rule.owner()).equals(OldElement.simple(body.owner()))
+                && (rule.kind() == Migrate.Kind.CONSTRUCTOR || rule.method().equals(body.method()));
     }
 
     private static List<Rule> resolvedEach(List<Rule> rules, BotIndex old, Path probe) {
@@ -386,7 +408,8 @@ final class Rules {
                     .orElseGet(() -> rule.refused("names " + ownerName + ", which is no type of a library"));
         }
         List<OldElement> matches = new ArrayList<>();
-        // Of each match, the type that declares it and whether it is deprecated: what a plugin's rule is held to.
+        // Of each match, the type that declares it and whether it is deprecated, itself or, a static member, with that
+        // type: what a plugin's rule is held to.
         Map<String, ITypeBinding> declaring = new LinkedHashMap<>();
         Set<String> deprecated = new LinkedHashSet<>();
         List<String> near = new ArrayList<>();
@@ -401,7 +424,7 @@ final class Rules {
                         if (element.instance() == rule.self()) {
                             matches.add(element);
                             declaring.putIfAbsent(element.key(), type);
-                            if (candidate.isDeprecated()) deprecated.add(element.key());
+                            if (marked(candidate, type)) deprecated.add(element.key());
                         } else near.add(element.display() + (element.instance() ? ", an instance field" : ", static"));
                     });
                 }
@@ -415,7 +438,7 @@ final class Rules {
                     if (element.instance() == rule.self() && sameParams(element.params(), rule.partTypes(), oldTypes)) {
                         matches.add(element);
                         declaring.putIfAbsent(element.key(), type);
-                        if (candidate.isDeprecated()) deprecated.add(element.key());
+                        if (marked(candidate, type)) deprecated.add(element.key());
                     } else {
                         near.add(element.display() + (element.instance() ? ", an instance method" : ""));
                     }
@@ -442,6 +465,11 @@ final class Rules {
                 + (near.isEmpty() ? "" : "; it has " + String.join(" / ", near.stream().distinct().toList())
                 + (near.stream().anyMatch(n -> n.endsWith("instance method") || n.endsWith("instance field"))
                         && !rule.self() ? " (an instance member's rule takes a first @Migrate.Self parameter)" : "")));
+    }
+
+    /** Whether {@code member} is deprecated, or a static one of a deprecated {@code type}, which goes with it. */
+    private static boolean marked(IBinding member, ITypeBinding type) {
+        return member.isDeprecated() || Modifier.isStatic(member.getModifiers()) && type.isDeprecated();
     }
 
     /**

@@ -3,6 +3,7 @@
 
 package com.botmaker.core.migrate;
 
+import com.botmaker.java.index.nav.OwnBody;
 import com.botmaker.plugin.api.meta.Migrate;
 
 import java.nio.file.Path;
@@ -10,8 +11,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * One {@code @Migrate} method in the bot, read and resolved: which old element it names, and the body each use
- * of that element becomes.
+ * One {@code @Migrate} method in the bot or a plugin, or a plugin's deprecated element whose own body is its rule,
+ * read and resolved: which old element it names, and the body each use of that element becomes.
  *
  * @param file          the file it is declared in
  * @param className     its class, as the bot writes it ({@code Migrations})
@@ -44,6 +45,16 @@ public record Rule(Path file, String className, String method, int start, Migrat
         types = List.copyOf(types);
         imports = Set.copyOf(imports);
         staticImports = Set.copyOf(staticImports);
+    }
+
+    /**
+     * The rule a plugin's deprecated element gives by its own body (2026-12-16): named by the element itself, and
+     * read in {@code file}, which no parse of the bot holds.
+     */
+    static Rule of(OwnBody body, Path file, PluginRules.Plugin plugin) {
+        return new Rule(file, OldElement.simple(body.owner()), body.name(), body.start(), body.kind(), body.owner(),
+                body.params(), body.types(), body.self(), body.body(), body.statement(), body.returns(),
+                body.imports(), Set.of(), false, null, body.problem(), plugin);
     }
 
     /** What a person reads it as: {@code Migrations.marker}. */

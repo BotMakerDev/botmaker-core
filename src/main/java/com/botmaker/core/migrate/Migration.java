@@ -36,7 +36,8 @@ import java.util.Set;
  * question of the author's migration is asked of (2026-10-16, {@code docs/refactor/25-compatibility.md} §12).
  *
  * <p><b>One engine.</b> The bot's {@code @Migrate} rules ({@link Rules}), and those a plugin ships beside a
- * deprecated element ({@link PluginRules}, 2026-10-28; the bot's win), name an old method, constructor, field or
+ * deprecated element ({@link PluginRules}, 2026-10-28; the bot's win), or that element's own body when neither names
+ * it (2026-12-16), name an old method, constructor, field or
  * type by their own signature; {@link #broken()} lists what the new jars break and what each rule covers;
  * {@link #plan} rewrites every use a ready rule names. The author decides what replaces what: with no rule,
  * nothing is rewritten. {@link #finished} is the last resort, an upgrade or a removal the author finishes anyway:
@@ -85,12 +86,16 @@ public final class Migration {
         Path root = now.parser().sourceRoot() == null ? null : now.parser().sourceRoot().toAbsolutePath().normalize();
         Path probe = Rules.probePath(root);
         PluginRules.Shipped shipped = shipping.of(oldClasspath, probe);
-        Map<Path, String> added = new LinkedHashMap<>(Rules.probe(declared, root));
+        List<Rule> bodies = shipping.bodies(oldClasspath, probe);
+        List<Rule> named = new ArrayList<>(declared);
+        named.addAll(bodies);
+        Map<Path, String> added = new LinkedHashMap<>(Rules.probe(named, root));
         added.putAll(shipped.sources());
         BotIndex old = now.against(oldClasspath, added);
         List<Rule> all = new ArrayList<>(declared);
         all.addAll(Rules.shipped(old, shipped.plugins()));
-        return new Migration(now, old, List.copyOf(oldClasspath), probe, Rules.resolved(all, old, probe), shipping);
+        return new Migration(now, old, List.copyOf(oldClasspath), probe, Rules.resolved(all, bodies, old, probe),
+                shipping);
     }
 
     /**

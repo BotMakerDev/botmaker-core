@@ -3,6 +3,7 @@
 
 package com.botmaker.core.migrate;
 
+import com.botmaker.java.index.nav.OwnBody;
 import com.botmaker.plugin.api.meta.Migrate;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.plugin.host.PluginPoms;
@@ -14,15 +15,18 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.regex.Pattern;
 
 /**
  * The {@code @Migrate} rules a plugin ships beside an element it marks {@code @Deprecated(forRemoval = true)}
@@ -35,6 +39,10 @@ import java.util.jar.JarFile;
  * parse under {@link Rules#PROBE_PACKAGE}'s folder, where nothing searches for uses or rewrites, and its rules are
  * read there as the bot's are read in its own parse. Since its element still compiles there, a plugin's rule names
  * its owner by class literal; one by {@link Migrate#name()} is refused, as the probe names only the bot's owners.
+ *
+ * <p>An element marked for removal whose own body says what replaces it needs no rule (2026-12-16, {@link OwnBody}):
+ * {@link #bodies} reads those off the same sources jar, in a parse of their own, since a source in the old parse
+ * would stand in for the jar's class and hide the very element.
  *
  * <p>What a jar holds is kept for the session, by its path, size and time; a plugin whose sources jar could not be
  * had is asked again after ten minutes.
@@ -69,12 +77,18 @@ public final class PluginRules {
     }
 
     /**
-     * What one jar holds: its plugin, or {@code null} for a library, and its rule files' text by entry name;
-     * {@code missedAt} the time its sources jar could not be had, else {@code 0}.
+     * What one jar holds: its plugin, or {@code null} for a library, its pom, and the text by entry name of
+     * its rule files and of those that may declare an element marked for removal; {@code missedAt} the time its
+     * sources jar could not be had, else {@code 0}.
      */
-    private record Held(Plugin plugin, Map<String, String> files, long missedAt) {
+    private record Held(Plugin plugin, PluginPoms.PluginPom pom, Map<String, String> files, Map<String, String> marked,
+                        long missedAt) {
 
-        static final Held NOTHING = new Held(null, Map.of(), 0);
+        static final Held NOTHING = new Held(null, null, Map.of(), Map.of(), 0);
+
+        boolean ships() {
+            return !files.isEmpty() || !marked.isEmpty();
+        }
 
         /** Whether a sources jar that could not be had is worth asking for again: offline or rate-limited then. */
         boolean stale(long now) {
@@ -85,16 +99,23 @@ public final class PluginRules {
     /** How long a plugin whose sources jar could not be had is taken to ship nothing. */
     private static final long RETRY_MILLIS = 10 * 60 * 1000;
 
-    /** What a rule file holds that another source does not: the annotation itself. */
-    private static final String MARK = "@" + Migrate.class.getSimpleName();
+    /**
+     * What a rule file holds that another source does not: the annotation itself, never {@code @Migrate.Dropped} alone,
+     * whose file declares the element and would stand in for the jar's class in the old parse.
+     */
+    private static final Pattern MARK = Pattern.compile("@" + Migrate.class.getSimpleName() + "\\s*\\(");
 
     /** One jar as it is on disk now: a changed jar is a new key. */
     private record Key(Path jar, long size, long modified) {}
+
+    /** One jar's own bodies, as read over the jars of {@code classpath}. */
+    private record Bodies(List<Key> classpath, List<OwnBody> read) {}
 
     private static final PluginRules SHARED = new PluginRules(PluginRules::sourcesJar);
 
     private final BiFunction<Path, PluginCoordinate, Optional<Path>> sourcesOf;
     private final Map<Key, Held> held = new ConcurrentHashMap<>();
+    private final Map<Key, Bodies> bodies = new ConcurrentHashMap<>();
 
     /** @param sourcesOf a plugin jar's sources jar, given the jar and its coordinate; empty when it has none */
     PluginRules(BiFunction<Path, PluginCoordinate, Optional<Path>> sourcesOf) {
@@ -115,7 +136,7 @@ public final class PluginRules {
             Key key = keyOf(Path.of(entry));
             if (key == null) continue;
             Held one = held.get(key);
-            if (one == null || !one.files().isEmpty()) return true;
+            if (one == null || one.ships()) return true;
         }
         return false;
     }
@@ -128,7 +149,7 @@ public final class PluginRules {
         boolean any = false;
         for (String entry : classpath) {
             Key key = keyOf(Path.of(entry));
-            if (key != null && !held(key).files().isEmpty()) any = true;
+            if (key != null && held(key).ships()) any = true;
         }
         return any;
     }
@@ -162,6 +183,29 @@ public final class PluginRules {
     }
 
     /**
+     * The rule each element marked for removal by a plugin on {@code classpath} gives by its own body, not yet resolved;
+     * one whose body cannot serve gives none. A rule written for the same element wins ({@link Rules#resolved}).
+     */
+    List<Rule> bodies(List<String> classpath, Path probe) {
+        List<Key> keys = classpath.stream().map(entry -> keyOf(Path.of(entry))).filter(Objects::nonNull).toList();
+        List<Rule> out = new ArrayList<>();
+        for (Key key : keys) {
+            Held one = held(key);
+            if (one.marked().isEmpty()) continue;
+            Bodies read = bodies.get(key);
+            // An entry with no key, a folder of classes, may have been rebuilt since: what was read over it is not kept.
+            if (read == null || keys.size() < classpath.size() || !read.classpath().equals(keys)) {
+                read = new Bodies(keys, OwnBody.read(one.marked(), classpath, one.pom()::nameable));
+                bodies.put(key, read);
+            }
+            for (OwnBody body : read.read()) {
+                if (body.serves()) out.add(Rule.of(body, probe.getParent().resolve(body.file()), one.plugin()));
+            }
+        }
+        return out;
+    }
+
+    /**
      * The name of the plugin on {@code classpath} whose jar declares {@code binaryName}, or {@code null}: who a
      * {@code @Migrate.Dropped} element is dropped by. Reads only what {@link #of} already read for that classpath.
      */
@@ -183,10 +227,12 @@ public final class PluginRules {
     private Held read(Key key, long now) {
         List<PluginPoms.PluginPom> poms = PluginPoms.read(key.jar());
         if (poms.size() != 1) return Held.NOTHING;
-        Plugin plugin = new Plugin(poms.getFirst().coordinate(), poms.getFirst().name(), key.jar());
+        PluginPoms.PluginPom pom = poms.getFirst();
+        Plugin plugin = new Plugin(pom.coordinate(), pom.name(), key.jar());
         Optional<Path> sources = sourcesOf.apply(key.jar(), plugin.coordinate());
-        if (sources.isEmpty()) return new Held(plugin, Map.of(), now);
+        if (sources.isEmpty()) return new Held(plugin, pom,Map.of(), Map.of(), now);
         Map<String, String> files = new LinkedHashMap<>();
+        Map<String, String> marked = new LinkedHashMap<>();
         try (JarFile jar = new JarFile(sources.get().toFile())) {
             for (JarEntry entry : Collections.list(jar.entries())) {
                 String name = entry.getName();
@@ -195,14 +241,15 @@ public final class PluginRules {
                 }
                 try (InputStream in = jar.getInputStream(entry)) {
                     String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                    if (text.contains(MARK)) files.put(name, text);
+                    if (MARK.matcher(text).find()) files.put(name, text);
+                    if (OwnBody.mayDeclare(text)) marked.put(name, text);
                 }
             }
         } catch (IOException e) {
             System.err.println("Could not read the rules in " + sources.get() + ": " + e.getMessage());
-            return new Held(plugin, Map.of(), now);
+            return new Held(plugin, pom,Map.of(), Map.of(), now);
         }
-        return new Held(plugin, files, 0);
+        return new Held(plugin, pom,files, marked, 0);
     }
 
     /** {@code jar} as it is on disk, or {@code null} for a class folder or a jar that is not there. */

@@ -275,7 +275,8 @@ class PluginRulesTest {
 
         Map<String, String> problems = new LinkedHashMap<>();
         for (Rule rule : migration.rules()) problems.put(rule.method(), rule.problem());
-        assertEquals(2, problems.size(), migration.rules().toString());
+        assertEquals(3, problems.size(), migration.rules().toString());
+        assertNull(problems.get("marker"), "no rule names marker, so its own body is its rule");
         assertTrue(problems.get("named").contains("does not mark @Deprecated"), problems.toString());
         assertTrue(problems.get("strip").contains("does not declare"), problems.toString());
     }
@@ -380,6 +381,126 @@ class PluginRulesTest {
         assertEquals(1, marker.sites().size());
         assertEquals(new Broken.Dropped("Fixture dropped", "a screen has one marker list now"), marker.dropped());
         assertEquals("dropped by Fixture dropped: a screen has one marker list now", marker.dropped().text());
+    }
+
+    private static final String AREA = """
+            package lib;
+            import com.botmaker.plugin.api.meta.Migrate;
+            import java.util.List;
+            public class Area {
+                private static int made;
+                public static final int WIDE = 4;
+                @Deprecated(forRemoval = true) public static final int BROAD = WIDE;
+                public Area(int wide, int tall) {}
+                @Deprecated(forRemoval = true) public Area(int side) { this(side, side); }
+                public Area members(List<String> members) { return this; }
+                public void clear() {}
+                @Deprecated(forRemoval = true)
+                public Area member(String member) { return members(List.of(member)); }
+                @Deprecated(forRemoval = true)
+                public void empty() { clear(); }
+                @Deprecated(forRemoval = true)
+                public int count() { return made; }
+                @Deprecated(forRemoval = true) @Migrate.Dropped("nothing counts areas")
+                public int total() { return 0; }
+            }
+            """;
+    private static final String WORDS = """
+            package lib;
+            @Deprecated(forRemoval = true)
+            public class Words {
+                public static Area of(int wide) { return new Area(wide, 1); }
+            }
+            """;
+    private static final String AREA_REMOVED = """
+            package lib;
+            import java.util.List;
+            public class Area {
+                public static final int WIDE = 4;
+                public Area(int wide, int tall) {}
+                public Area members(List<String> members) { return this; }
+                public void clear() {}
+            }
+            """;
+
+    /**
+     * Elements marked for removal with no rule, from the release that marks them to the one that deletes them: each use
+     * becomes what the element's own body says, and one whose body names what a bot cannot is left open (2026-12-16).
+     */
+    @Test
+    void anElementsOwnBodyIsItsRuleWhenNoneIsWritten() throws IOException {
+        Map<String, String> classes = Map.of("Area", AREA, "Words", WORDS);
+        Path jar = plugin("bodies", classes);
+        Path sources = sources("bodies", classes);
+        Path after = plugin("bodies-gone", Map.of("Area", AREA_REMOVED));
+        BotIndex now = bot("""
+                package bot;
+
+                import lib.Area;
+                import lib.Words;
+
+                public class Bot {
+                    static Area HOME = new Area(Area.BROAD + 1).member("a");
+
+                    static void run(String name) {
+                        HOME.member(name).empty();
+                        Area other = Words.of(3);
+                        int n = other.count();
+                        int all = other.total();
+                    }
+                }
+                """, NO_RULES, after);
+        Migration migration = Migration.of(now, List.of(jar.toString(), contract),
+                new PluginRules((at, coordinate) -> Optional.ofNullable(at.equals(jar) ? sources : null)));
+
+        Map<String, Broken.State> states = new LinkedHashMap<>();
+        for (Broken each : migration.broken()) states.put(each.element().display(), each.state());
+        assertEquals(Broken.State.NONE, states.get("Area#count()"), states.toString());
+        assertEquals(Broken.State.NONE, states.get("Area#total()"), states.toString());
+        for (String written : List.of("Area#BROAD", "new Area(int)", "Area#member(String)", "Area#empty()",
+                "Words#of(int)")) {
+            assertEquals(Broken.State.WRITTEN, states.get(written), states.toString());
+        }
+
+        Rewrite.Result result = migration.plan(false);
+        Refactor.Planned planned = assertInstanceOf(Refactor.Planned.class, result.outcome(),
+                () -> result.outcome() + " left " + result.left());
+        String bot = planned.rewrites().values().iterator().next();
+        assertTrue(bot.contains("HOME = new Area(Area.WIDE + 1, Area.WIDE + 1).members(List.of(\"a\"));"), bot);
+        assertTrue(bot.contains("HOME.members(List.of(name)).clear();"), bot);
+        assertTrue(bot.contains("Area other = new Area(3, 1);"), bot);
+        assertTrue(bot.contains("other.count()"), bot);
+        assertTrue(bot.contains("import java.util.List;"), bot);
+    }
+
+    /** {@code Screen.marker}'s own body answers the screen itself: a rule written for it wins, the bot's over all. */
+    @Test
+    void aWrittenRuleWinsOverTheElementsOwnBody() throws IOException {
+        Map<String, String> classes = Map.of("Screen", SCREEN_DEPRECATED, "Migrations", RULES);
+        Path jar = plugin("wins", classes);
+        Path sources = sources("wins", classes);
+        PluginRules shipping = new PluginRules((at, coordinate) -> Optional.of(sources));
+        for (String rules : List.of(NO_RULES, OWN_RULE)) {
+            Migration migration = Migration.of(bot(rules, jar), List.of(jar.toString(), contract), shipping);
+            List<Rule> marker = migration.rules().stream().filter(rule -> rule.method().equals("marker")).toList();
+            assertEquals(1, marker.size(), migration.rules().toString());
+            assertEquals(rules.equals(NO_RULES), marker.getFirst().shipped());
+            assertEquals(rules.equals(NO_RULES) ? "self.markers(List.of(marker))" : "self", marker.getFirst().body());
+        }
+    }
+
+    /** The author began a rule for {@code marker} and got it wrong: theirs is shown refused, not passed over. */
+    @Test
+    void aRefusedRuleKeepsTheElementsOwnBodyOut() throws IOException {
+        Map<String, String> classes = Map.of("Screen", SCREEN_DEPRECATED);
+        Path jar = plugin("refused", classes);
+        Path sources = sources("refused", classes);
+        String wrong = OWN_RULE.replace("String marker)", "int marker)");
+        Migration migration = Migration.of(bot(wrong, jar), List.of(jar.toString(), contract),
+                new PluginRules((at, coordinate) -> Optional.of(sources)));
+        assertEquals(1, migration.rules().size(), migration.rules().toString());
+        assertTrue(migration.rules().getFirst().problem().contains("matches no method marker"),
+                migration.rules().toString());
     }
 
     @Test

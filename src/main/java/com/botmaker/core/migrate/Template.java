@@ -36,6 +36,7 @@ import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,7 +52,8 @@ import java.util.Set;
  *
  * <p>A simple name spelled like a parameter is that parameter: only a member's, a type's, a label's or an annotation
  * member's own name and the right of a qualified name are left alone. A body that declares a name a parameter
- * has (a lambda's own {@code file}) is refused: which is which is not clear.
+ * has (a lambda's own {@code file}) is refused: which is which is not clear. So is a site whose part reads a name
+ * the body declares (2026-12-16): put inside the lambda, {@code a} would be the lambda's and not the bot's.
  */
 public final class Template {
 
@@ -91,7 +93,8 @@ public final class Template {
     }
 
     /**
-     * {@code body} with each parameter replaced by its part, or empty when it declares a parameter's name.
+     * {@code body} with each parameter replaced by its part, or empty when it declares a parameter's name or one a
+     * part reads.
      *
      * <p>A part goes in as a string placeholder of its own source: it is the user's code at the call site, copied
      * exactly as written, comments and spacing included. Rebuilt as a tree it would be printed again by JDT. The
@@ -103,6 +106,11 @@ public final class Template {
         ASTNode root = body.root();
         List<SimpleName> uses = uses(root, parts.keySet());
         if (uses == null) return Optional.empty();
+        Set<String> declared = declared(root);
+        if (!declared.isEmpty() && parts.values().stream()
+                .anyMatch(part -> reads(SourceParser.expression(JavaLevel.LATEST, part.text()), declared))) {
+            return Optional.empty();
+        }
         AST ast = root.getAST();
         ASTRewrite rewrite = ASTRewrite.create(ast);
         Expression shape = root instanceof Expression expression ? expression : null;
@@ -126,13 +134,15 @@ public final class Template {
     /**
      * The expression {@code body} with each parameter replaced by a copy of its part: for parts that are values the
      * host wrote, with no spelling of the bot's to keep. Empty when {@code body} is no expression, declares a
-     * parameter's name, or uses a parameter where only a name fits.
+     * parameter's name or one a part reads, or uses a parameter where only a name fits.
      */
     public static Optional<Expression> substituted(String body, Map<String, Expression> parts) {
         Expression root = SourceParser.expression(JavaLevel.LATEST, body);
         if (root == null) return Optional.empty();
         List<SimpleName> uses = uses(root, parts.keySet());
         if (uses == null) return Optional.empty();
+        Set<String> declared = declared(root);
+        if (parts.values().stream().anyMatch(part -> reads(part, declared))) return Optional.empty();
         AST ast = root.getAST();
         Expression result = root;
         try {
@@ -182,7 +192,7 @@ public final class Template {
             public boolean visit(SimpleName name) {
                 if (!parameters.contains(name.getIdentifier())) return false;
                 StructuralPropertyDescriptor at = name.getLocationInParent();
-                if (at == VariableDeclarationFragment.NAME_PROPERTY || at == SingleVariableDeclaration.NAME_PROPERTY) {
+                if (declares(at)) {
                     shadowed[0] = true;
                 } else if (!ownName(at)) {
                     uses.add(name);
@@ -191,6 +201,38 @@ public final class Template {
             }
         });
         return shadowed[0] ? null : uses;
+    }
+
+    /** The variables {@code root} declares: a lambda's parameters, a pattern's. */
+    private static Set<String> declared(ASTNode root) {
+        Set<String> declared = new HashSet<>();
+        root.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(SimpleName name) {
+                if (declares(name.getLocationInParent())) declared.add(name.getIdentifier());
+                return false;
+            }
+        });
+        return declared;
+    }
+
+    /** Whether {@code part} reads one of {@code names}; one that does not parse might. */
+    private static boolean reads(Expression part, Set<String> names) {
+        if (names.isEmpty()) return false;
+        if (part == null) return true;
+        boolean[] found = {false};
+        part.accept(new ASTVisitor() {
+            @Override
+            public boolean visit(SimpleName name) {
+                if (names.contains(name.getIdentifier()) && !ownName(name.getLocationInParent())) found[0] = true;
+                return false;
+            }
+        });
+        return found[0];
+    }
+
+    private static boolean declares(StructuralPropertyDescriptor at) {
+        return at == VariableDeclarationFragment.NAME_PROPERTY || at == SingleVariableDeclaration.NAME_PROPERTY;
     }
 
     /** Whether a simple name at {@code at} names a member, a type or a label rather than reads a variable. */
