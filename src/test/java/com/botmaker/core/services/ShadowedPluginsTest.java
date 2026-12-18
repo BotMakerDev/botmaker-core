@@ -41,6 +41,29 @@ class ShadowedPluginsTest {
     }
 
     @Test
+    void aPluginsFormerCoordinateLosesItsEntry() {
+        Map<String, List<String>> formerly = new LinkedHashMap<>();
+        formerly.put("g:botmaker-sdk", List.of());
+        formerly.put("g.botmaker-sdk:sdk-plugin", List.of("g:botmaker-sdk"));
+        formerly.put("g:basics", List.of());
+
+        List<MavenService.Shadowed> renamed = PluginShadows.renamed(formerly);
+        assertEquals(List.of(new MavenService.Shadowed("g:botmaker-sdk", "g.botmaker-sdk:sdk-plugin",
+                MavenService.Shadowed.Why.RENAMED)), renamed);
+        assertEquals("g:botmaker-sdk is published as g.botmaker-sdk:sdk-plugin now, so its old entry was removed.",
+                MavenService.Shadowed.sentence(renamed));
+    }
+
+    @Test
+    void twoPluginsNamingEachOtherAsFormerBothStay() {
+        Map<String, List<String>> formerly = new LinkedHashMap<>();
+        formerly.put("g:a", List.of("g:b"));
+        formerly.put("g:b", List.of("g:a"));
+
+        assertEquals(List.of(), PluginShadows.renamed(formerly));
+    }
+
+    @Test
     void twoPluginsClaimingEachOtherNeverBothGo() {
         Map<String, Set<String>> brings = new LinkedHashMap<>();
         brings.put("g:a", Set.of("g:b"));

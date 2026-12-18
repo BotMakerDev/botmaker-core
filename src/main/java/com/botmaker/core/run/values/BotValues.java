@@ -407,6 +407,43 @@ public final class BotValues {
         });
     }
 
+    /**
+     * Makes every mark a renamed plugin owned read as its coordinate now (2026-12-19, spec
+     * {@code 2026-12-19-library-to-plugin-design.md} decision 6): each {@value #OWNERS} of the project, its identities'
+     * and its calls' too, whose marker names a key of {@code renamed} names that key's value instead, one commit
+     * labelled {@code label}. The sources stay as they are: a mark is the marker's, which a rename keeps, and a group
+     * the plugin's new folder holds is the refit's to follow. Empty when written or nothing named a former
+     * coordinate, else why not.
+     *
+     * @param renamed each former coordinate to the one its plugin has now
+     */
+    public Optional<String> followRenamed(Map<Coordinate, Coordinate> renamed, String label) {
+        if (renamed.isEmpty() || !root.equals(project.folder())) return Optional.empty();
+        return locked(() -> {
+            if (!Files.isDirectory(root)) return Optional.empty();
+            boolean changed = false;
+            try (Stream<Path> walk = Files.walk(root)) {
+                List<Path> files = walk.filter(path -> path.getFileName().toString().equals(OWNERS))
+                        .filter(path -> !root.relativize(path).getName(0).toString().equals(".git")).toList();
+                for (Path file : files) {
+                    Map<String, Coordinate> owners = readOwners(file.getParent());
+                    Map<String, Coordinate> now = new TreeMap<>(owners);
+                    now.replaceAll((marker, owner) -> renamed.getOrDefault(owner, owner));
+                    if (now.equals(owners)) continue;
+                    writeOwners(file.getParent(), now);
+                    changed = true;
+                }
+            } catch (IOException | UncheckedIOException e) {
+                return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
+            }
+            if (!changed) return Optional.empty();
+            Optional<String> committed = history.batching() ? Optional.empty()
+                    : project.commit(VersionOrigin.SAVE, label);
+            history.changed();
+            return committed;
+        });
+    }
+
     /** Deletes {@code orphan}, one commit. */
     public Optional<String> discard(Orphan orphan, String label) {
         return change(label, model -> model.orphans().removeIf(entry -> entry.orphan().equals(orphan)));

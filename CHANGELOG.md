@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A bot follows a renamed plugin** (2026-12-19, `24` §10 *Former names*): adding a plugin whose pom names an
+  installed plugin in `botmaker.plugin.formerly` removes the old entry (`MavenService.Shadowed.Why.RENAMED`); at the
+  bind the values on this PC name the new coordinate (`BotValues.followRenamed`, its identities and calls too) and
+  this PC's folder of the new coordinate starts as a copy of the former's, its classes in the new package
+  (`HostFolderRename`). The bot's own files move by the move banner as before.
 - **The assistant declares facts and choices** (2026-12-18): the `params` tool's `add` takes `during_run` (the
   parameter is `@Param.Shown(changes = DURING_RUN)`) and `facts` (its group is marked `@Facts`, made when missing,
   `JavaParameters.markFacts`), and `add_choice` writes a `@Choices` class's method

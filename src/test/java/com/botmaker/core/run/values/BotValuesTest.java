@@ -93,6 +93,27 @@ class BotValuesTest {
                 "an identity's edit is a commit of the bot's values");
     }
 
+    /** A plugin published under a new coordinate keeps the values its marks hold (2026-12-19, decision 6). */
+    @Test
+    void marksOfARenamedOwnerReadAsItsCoordinateNowOnceAndForAll() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        BotValues alice = values.identity("a".repeat(24));
+        assertEquals(Optional.empty(), values.write(declared(config, TRIES), "7", "Set tries"));
+        assertEquals(Optional.empty(), alice.write(declared(config, TRIES), "9", "Set tries for alice"));
+        Coordinate now = Coordinate.of("com.example.refbot", "refbot-plugin");
+        ParamKey moved = new ParamKey(now, "TRIES");
+
+        assertEquals(Optional.empty(), values.followRenamed(Map.of(TRIES.owner(), now), "Followed"));
+
+        assertEquals(Optional.empty(), values.body(TRIES));
+        assertEquals(Optional.of("7"), values.body(moved));
+        assertEquals(Optional.of("9"), alice.body(moved), "an identity's marks follow too");
+        int after = new ProjectVcs(values.folder()).history().size();
+        assertEquals(Optional.empty(), values.followRenamed(Map.of(TRIES.owner(), now), "Followed"));
+        assertEquals(after, new ProjectVcs(values.folder()).history().size(), "a second follow writes nothing");
+    }
+
     @Test
     void anIdentityIsAHashNeverAName() {
         BotValues values = values();

@@ -60,6 +60,7 @@ class SourceWritesTest {
             entry("run/values/FactStore.java", "facts: the core's private projects of this PC"),
             entry("plugin/HostValues.java", "a plugin's values of this PC, compiled before they land"),
             entry("plugin/HostProject.java", "a plugin's project of this PC: its pom and classes"),
+            entry("plugin/HostFolderRename.java", "a renamed plugin's project of this PC, copied from its former one"),
             entry("plugin/ValueProject.java", "a private project's .gitignore and .gitattributes"),
             entry("run/variant/Variants.java", "a run's variant sources and classes, below target/"),
             entry("calls/CatalogReleases.java", "a called release's downloaded .bmk, moved into ~/.m2"),

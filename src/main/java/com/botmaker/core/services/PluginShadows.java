@@ -5,6 +5,8 @@ package com.botmaker.core.services;
 
 import com.botmaker.core.project.UserLibrary;
 import com.botmaker.core.services.MavenService.Shadowed;
+import com.botmaker.plugin.host.PluginCoordinate;
+import com.botmaker.plugin.host.PluginPoms;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
 import org.eclipse.aether.DefaultRepositorySystemSession;
@@ -45,6 +47,7 @@ final class PluginShadows {
     List<Shadowed> dropShadowedPlugins() throws IOException {
         Model model = PomModel.requireModel(projectDir);
         List<Dependency> plugins = new ArrayList<>();
+        Map<String, List<String>> formerly = new LinkedHashMap<>();
         for (Dependency d : model.getDependencies()) {
             String scope = d.getScope() == null ? "compile" : d.getScope();
             // A bot this one calls is no jar: asked for one, the resolver went to JitPack each time.
@@ -52,14 +55,25 @@ final class PluginShadows {
             // A template pins its plugin as ${botmaker.basics.version}; a resolver handed the placeholder
             // resolves nothing, and the plugin would never be seen.
             MavenResolver.resolveArtifact(model, d.getGroupId(), d.getArtifactId(), "", PomModel.versionOf(model, d))
-                    .filter(MavenService::declaresPlugin).ifPresent(jar -> plugins.add(d));
+                    .filter(MavenService::declaresPlugin).ifPresent(jar -> {
+                        plugins.add(d);
+                        formerly.put(PomModel.coordinate(d), PluginPoms.read(jar).stream()
+                                .flatMap(pom -> pom.formerly().stream()).map(PluginCoordinate::toString).toList());
+                    });
         }
         if (plugins.size() < 2) return List.of();
 
-        Map<String, Set<String>> brings = new LinkedHashMap<>();
-        treesBelow(model, plugins).forEach((plugin, tree) -> brings.put(plugin, tree.keySet()));
+        // A plugin published under a new coordinate replaces the entry of its old one (2026-12-19, decision 6).
+        List<Shadowed> removed = new ArrayList<>(renamed(formerly));
+        Set<String> renamed = new HashSet<>();
+        removed.forEach(s -> renamed.add(s.coordinate()));
+        plugins.removeIf(d -> renamed.contains(PomModel.coordinate(d)));
 
-        List<Shadowed> removed = shadowed(brings);
+        if (plugins.size() >= 2) {
+            Map<String, Set<String>> brings = new LinkedHashMap<>();
+            treesBelow(model, plugins).forEach((plugin, tree) -> brings.put(plugin, tree.keySet()));
+            removed.addAll(shadowed(brings));
+        }
         if (removed.isEmpty()) return removed;
         Set<String> gone = new HashSet<>();
         for (Shadowed s : removed) gone.add(s.coordinate());
@@ -153,6 +167,24 @@ final class PluginShadows {
         } catch (InvalidVersionSpecificationException e) {
             return false;
         }
+    }
+
+    /**
+     * Which of {@code formerly}'s keys another key names as a former coordinate: {@code formerly} maps each declared
+     * plugin's {@code groupId:artifactId} to the coordinates its pom says it was published under before. A plugin is
+     * never removed for one it names itself, so two that name each other both stay. Pure.
+     */
+    static List<Shadowed> renamed(Map<String, List<String>> formerly) {
+        List<Shadowed> out = new ArrayList<>();
+        for (String plugin : formerly.keySet()) {
+            for (Map.Entry<String, List<String>> other : formerly.entrySet()) {
+                if (other.getKey().equals(plugin) || !other.getValue().contains(plugin)) continue;
+                if (formerly.get(plugin).contains(other.getKey())) continue;
+                out.add(new Shadowed(plugin, other.getKey(), Shadowed.Why.RENAMED));
+                break;
+            }
+        }
+        return out;
     }
 
     /**

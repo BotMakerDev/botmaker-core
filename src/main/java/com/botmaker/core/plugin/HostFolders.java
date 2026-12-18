@@ -89,6 +89,9 @@ public final class HostFolders {
                     return now;
                 }
                 if (!keeps) return null; // a newer version that keeps nothing of this PC ends the older copy's serving
+                // A plugin under a new coordinate starts from what its former one kept (2026-12-19, decision 6).
+                HostFolderRename.adopt(root(), folder, plugin.formerly().stream().map(HostFolders::canonical).toList())
+                        .ifPresent(why -> HomeServices.BARE.log().warn(why));
                 AtomicReference<ValueGrammar> reads = new AtomicReference<>(grammar);
                 Supplier<ValueGrammar> asked = () -> PluginHost.working()
                         .map(set -> asking(folder, version, builtAt, set.plugins(), set.grammar(), reads::get))

@@ -356,6 +356,11 @@ public final class MavenService {
      * would then pin basics where the SDK never was. The umbrella states the rule; this applies it, for any
      * plugin, after every install (2026-10-01).
      *
+     * <p><b>A renamed plugin replaces its old entry</b> (2026-12-19, spec
+     * {@code 2026-12-19-library-to-plugin-design.md} decision 6): a declared plugin whose coordinate another declared
+     * plugin's pom names in {@code botmaker.plugin.formerly} goes too, so adding a plugin by its new coordinate is
+     * the bot's move to it. The bot's values on this PC follow at the next bind ({@code BotValuesFit}).
+     *
      * <p>Plugins only, told apart by the declaring pom in their jar ({@link #declaresPlugin}): a library the bot
      * pins on purpose is the user's to pin. Each declared plugin's tree is collected on its own, so Maven's
      * conflict resolution over the whole pom (which keeps the direct entry and drops the deeper one) cannot hide
@@ -389,15 +394,35 @@ public final class MavenService {
         return new PluginShadows(projectDir).dropRedundantContract(contract);
     }
 
-    /** A declared plugin {@link #dropShadowedPlugins} removed, and the declared plugin that brings it. */
-    public record Shadowed(String coordinate, String broughtBy) {
+    /**
+     * A declared plugin {@link #dropShadowedPlugins} removed, the declared plugin that brings or replaces it, and which
+     * of the two.
+     */
+    public record Shadowed(String coordinate, String broughtBy, Why why) {
+
+        /** Why a declared plugin's entry went. */
+        public enum Why {
+            /** {@link #broughtBy} brings it in its own tree. */
+            BROUGHT,
+            /** It is {@link #broughtBy}'s former coordinate ({@code botmaker.plugin.formerly}, 2026-12-19). */
+            RENAMED
+        }
+
+        /** An entry another plugin brings. */
+        public Shadowed(String coordinate, String broughtBy) {
+            this(coordinate, broughtBy, Why.BROUGHT);
+        }
 
         /** One sentence naming what was removed and why, or {@code ""} for nothing. */
         public static String sentence(List<Shadowed> removed) {
             if (removed == null || removed.isEmpty()) return "";
             return removed.stream()
-                    .map(s -> artifact(s.coordinate()) + " is brought by " + artifact(s.broughtBy())
-                            + ", so its own entry was removed.")
+                    .map(s -> switch (s.why()) {
+                        case BROUGHT -> artifact(s.coordinate()) + " is brought by " + artifact(s.broughtBy())
+                                + ", so its own entry was removed.";
+                        case RENAMED -> s.coordinate() + " is published as " + s.broughtBy()
+                                + " now, so its old entry was removed.";
+                    })
                     .collect(Collectors.joining(" "));
         }
 

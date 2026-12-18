@@ -15,8 +15,11 @@ import com.botmaker.plugin.host.LoadedPlugin;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * What an open and a rebind do to the bot's values on this PC ({@link BotValues}), once the plugins are bound and their
@@ -33,6 +36,12 @@ public final class BotValuesFit {
         BotValues values = BotValues.of(HostFolders.root(), bot.get());
         List<String> said = new ArrayList<>();
         try {
+            Map<Coordinate, Coordinate> renamed = renamed(plugins);
+            if (!renamed.isEmpty()) {
+                values.followRenamed(renamed, "Followed " + names(renamed) + " to " + renamed.values().stream()
+                        .distinct().map(Coordinate::toString).collect(Collectors.joining(", ")))
+                        .ifPresent(why -> said.add("The values on this PC did not follow a renamed plugin: " + why));
+            }
             BotValues.Refit refit = values.refit(BotMarks.declared(config, state, plugins));
             if (!refit.moved().isEmpty()) {
                 said.add("Moved " + count(refit.moved().size()) + " on this PC after their parameters.");
@@ -48,6 +57,22 @@ public final class BotValuesFit {
             said.add("The values on this PC could not be fitted to the parameters: " + e);
         }
         return List.copyOf(said);
+    }
+
+    /** Each bound plugin's former coordinates ({@link LoadedPlugin#formerly}) to its coordinate now. */
+    static Map<Coordinate, Coordinate> renamed(Collection<LoadedPlugin> plugins) {
+        Map<Coordinate, Coordinate> out = new LinkedHashMap<>();
+        for (LoadedPlugin plugin : plugins) {
+            if (plugin.formerly().isEmpty()) continue;
+            Coordinate now = Coordinate.of(plugin.coordinate().groupId(), plugin.coordinate().artifactId());
+            plugin.formerly().forEach(former -> out.putIfAbsent(Coordinate.of(former.groupId(), former.artifactId()),
+                    now));
+        }
+        return out;
+    }
+
+    private static String names(Map<Coordinate, Coordinate> renamed) {
+        return renamed.keySet().stream().map(Coordinate::toString).collect(Collectors.joining(", "));
     }
 
     private static String count(int n) {
