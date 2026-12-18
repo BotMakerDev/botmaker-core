@@ -139,6 +139,7 @@ final class RunTools {
                 stop(driver, log),
                 McpTools.quitStudio(driver::quit),
                 runState(driver, log),
+                AskTools.tool(driver),
                 readTrace(driver, log),
                 reports(driver));
     }
@@ -153,6 +154,7 @@ final class RunTools {
                         Run.class, call -> run(runs, log, call)),
                 stop(runs, log),
                 runState(runs, log),
+                AskTools.tool(runs),
                 readTrace(runs, log),
                 reports(runs));
     }
@@ -166,8 +168,16 @@ final class RunTools {
         return said("run_state", "Say whether something runs now, and for how long.",State.class, call -> state(runs, log, call.run_id()));
     }
 
-    /** {@code runId}'s state, or the run's with this bot's several runs after it. */
+    /** {@code runId}'s state, or the run's with this bot's several runs after it; then what it asks its user. */
     static String state(BotRuns runs, RunLog log, String runId) {
+        List<CoreEvent.InputAsked> asks = runs.asks().stream()
+                .filter(ask -> !present(runId) || ask.runId().equals(runId)).toList();
+        String asked = AskTools.listed(asks);
+        String state = going(runs, log, runId);
+        return asked.isEmpty() ? state : state + "\n" + asked;
+    }
+
+    private static String going(BotRuns runs, RunLog log, String runId) {
         if (present(runId)) {
             return SeveralRuns.find(runs.registry(), project(runs), runId)
                     .map(run -> "Run " + run.runId() + " goes" + (run.heldWords().isEmpty() ? "."

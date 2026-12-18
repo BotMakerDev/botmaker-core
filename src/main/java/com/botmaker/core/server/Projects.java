@@ -992,6 +992,19 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     }
 
     @Override
+    public List<CoreEvent.InputAsked> asks() {
+        OpenProject project = homeBot().isPresent() ? null : called();
+        return project == null ? List.of() : project.asks().open();
+    }
+
+    @Override
+    public Optional<String> answer(long id, String value) {
+        OpenProject project = called();
+        return project == null ? Optional.of("Open the bot to answer what its run asks.")
+                : project.asks().answer(id, value);
+    }
+
+    @Override
     public void record(boolean on, CoreEvent.Recording.Look look) {
         asked(id -> new Request.Record(id, on, look));
     }

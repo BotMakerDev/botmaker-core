@@ -73,6 +73,21 @@ public interface BotRuns {
         return new CoreEvent.Recording(CoreEvent.Recording.State.OFF, "", "");
     }
 
+    /** What the open bot's run asks its user now, oldest first (2026-12-18): {@code run_state} lists it. */
+    default List<CoreEvent.InputAsked> asks() {
+        return List.of();
+    }
+
+    /**
+     * Answers the open ask {@code id} with {@code value}, as {@code AskAnswers.wire} reads it: the first answer wins,
+     * whichever client gives it, and the others close.
+     *
+     * @return empty when the run took it, else why not
+     */
+    default Optional<String> answer(long id, String value) {
+        return Optional.of("Nothing is asked here.");
+    }
+
     /** Stops the run, the try or the debug session. */
     String stop();
 }

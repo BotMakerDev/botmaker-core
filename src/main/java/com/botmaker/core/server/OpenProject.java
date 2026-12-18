@@ -489,22 +489,26 @@ public final class OpenProject implements AutoCloseable {
 
     /** The live runs of this PC, the open project's own named as the run the pilot holds a view for. */
     private PilotRuns registryRuns() {
-        return new RegistryRuns(RunRegistry.ofThisPc(), execution::runningBotPid, SideViews.ofThisCore()::of,
-                new PilotRuns.Asks() {
-                    @Override
-                    public List<CoreEvent.InputAsked> open() {
-                        synchronized (openAsks) {
-                            return List.copyOf(openAsks.values());
-                        }
-                    }
+        return new RegistryRuns(RunRegistry.ofThisPc(), execution::runningBotPid, SideViews.ofThisCore()::of, asks());
+    }
 
-                    @Override
-                    public Optional<String> answer(long id, String value) {
-                        EditResult result = steer(new Request.Answer(0, id, value));
-                        return result instanceof EditResult.Refused refused ? Optional.of(refused.reason())
-                                : Optional.empty();
-                    }
-                });
+    /** What this project's run asks now, and its answer from the phone or a tool: the first answer wins. */
+    PilotRuns.Asks asks() {
+        return new PilotRuns.Asks() {
+            @Override
+            public List<CoreEvent.InputAsked> open() {
+                synchronized (openAsks) {
+                    return List.copyOf(openAsks.values());
+                }
+            }
+
+            @Override
+            public Optional<String> answer(long id, String value) {
+                EditResult result = steer(new Request.Answer(0, id, value));
+                return result instanceof EditResult.Refused refused ? Optional.of(refused.reason())
+                        : Optional.empty();
+            }
+        };
     }
 
     /** Why a second answer to one ask is refused. */

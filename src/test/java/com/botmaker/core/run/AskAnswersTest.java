@@ -27,6 +27,16 @@ class AskAnswersTest {
     }
 
     @Test
+    void anOrderedChoiceRanksSeveralLabelsEachOnce() {
+        CoreEvent.InputAsked ordered = ask("ordered", List.of("Pixel", "Tablet", "Emulator"), "");
+        assertEquals(Optional.of("2,0"), AskAnswers.wire(ordered, AskAnswers.picked(List.of("Emulator", "Pixel"))));
+        assertEquals(Optional.empty(), AskAnswers.wire(ordered, AskAnswers.picked(List.of("Pixel", "Pixel"))));
+        assertEquals(Optional.empty(), AskAnswers.wire(ordered, AskAnswers.picked(List.of("Pixel", "Phone"))));
+        CoreEvent.InputAsked one = ask("one", List.of("Pixel", "Tablet"), "");
+        assertEquals(Optional.empty(), AskAnswers.wire(one, AskAnswers.picked(List.of("Pixel", "Tablet"))));
+    }
+
+    @Test
     void aPlainValueIsTypedAndSentAsItsJava() {
         assertEquals(Optional.of("\"Bo\""), AskAnswers.wire(ask("value", List.of(), "java.lang.String"), "Bo"));
         assertEquals(Optional.of("true"), AskAnswers.wire(ask("value", List.of(), "boolean"), "yes"));

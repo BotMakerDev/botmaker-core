@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **The assistant answers what a run asks** (2026-12-18): `run_state` lists each open question with its id, kind,
+  prompt, choices, and a value's type and start; the new `answer` tool answers one by id, a choice by its label, an
+  ordered one by its labels ranked, a value as typed or as a slot takes it. The answer is checked first; the first
+  answer from any client wins and closes it everywhere. A secret is never answered by tool.
+
 ### Changed
 
 - **A run asks the contract's questions** (2026-12-18): `PluginChannel` sends a `Question` with its kind, labels, type and

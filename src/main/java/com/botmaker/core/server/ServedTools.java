@@ -67,7 +67,7 @@ public final class ServedTools {
      * The core's home and run tools that act on one open project, so they take {@link #PROJECT} too; the others
      * ({@code list_projects}, {@code open_project}, {@code core_status}, …) act on none.
      */
-    static final Set<String> ON_A_PROJECT = Set.of("run_bot", "stop", "run_state", "read_trace", "reports",
+    static final Set<String> ON_A_PROJECT = Set.of("run_bot", "stop", "run_state", "answer", "read_trace", "reports",
             "close_project", "reload_plugins", "operations", "bot_calls");
     /**
      * The run tools whose {@link #PROJECT} may name a bot that is not open (plan 2026-11-29 phase 3): its runs start,
