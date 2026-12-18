@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The names a choice offers** (2026-12-18): `project.params.JavaChoices` reads the bot's `@Choices` classes, finds
+  the one ranking a parameter, and gathers the names its list fact holds in every scope folder of its `FactStore`,
+  read only, never repairing the store.
 - **A run answers in its own window** (2026-12-18): the run's agent takes a plugin's `AskWindow` beside the host's
   ask, whichever answers first wins; an answer given in the window is told to the core, which closes the question for
   every client and refuses a later answer as answered elsewhere.
