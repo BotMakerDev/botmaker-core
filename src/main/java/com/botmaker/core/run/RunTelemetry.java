@@ -299,6 +299,12 @@ public final class RunTelemetry {
                     relay.card(question.plugin()), question.type(), question.start()));
             return;
         }
+        Optional<TelemetryEvent.Answer> here = TelemetryFrame.answer(frame);
+        if (here.isPresent()) {
+            // The run answered in its own window (2026-12-18): every client drops the question.
+            events.accept(new CoreEvent.InputAnswered(here.get().id()));
+            return;
+        }
         Optional<TelemetryEvent.Status> status = TelemetryFrame.status(frame);
         if (status.isPresent()) {
             // How the run goes is a client's to show, so it is read here, kept and never relayed.

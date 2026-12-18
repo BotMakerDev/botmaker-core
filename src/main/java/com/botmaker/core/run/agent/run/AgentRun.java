@@ -4,6 +4,7 @@
 package com.botmaker.core.run.agent.run;
 
 import com.botmaker.plugin.api.ask.Answer;
+import com.botmaker.plugin.api.ask.AskWindow;
 import com.botmaker.plugin.api.ask.Question;
 import com.botmaker.runlog.RunFacts;
 import com.botmaker.runlog.RunLog;
@@ -36,6 +37,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -291,10 +293,52 @@ public final class AgentRun implements RunLines {
      * @throws CancellationException when they cancelled, the wire dropped, or the run stopped while asking
      */
     Optional<Answer> ask(TelemetryEvent.Status card, Question question) {
+        return ask(card, question, null);
+    }
+
+    /**
+     * {@link #ask(TelemetryEvent.Status, Question)}, shown in {@code window} on this PC too when it is not null
+     * (2026-12-18): the first answer wins, the window's or the host's, and the window closes either way. A window
+     * that cannot show leaves the question to the host.
+     */
+    Optional<Answer> ask(TelemetryEvent.Status card, Question question, AskWindow window) {
+        Function<CompletableFuture<String>, Runnable> shown = window == null || client == null ? null
+                : future -> shown(window, question, future);
         Supplier<Optional<String>> asked = () -> ask(question.kind().id(), question.prompt(), question.labels(),
-                card == null ? "" : card.plugin(), question.type(), question.start().orElse(""));
+                card == null ? "" : card.plugin(), question.type(), question.start().orElse(""), shown);
         Optional<String> raw = card == null || card.headline().isEmpty() ? asked.get() : carded(card, asked);
         return raw.map(wire -> Answer.fromWire(question.kind(), wire).orElse(Answer.picks(List.of())));
+    }
+
+    /**
+     * Shows {@code question} in {@code window} for the ask {@code future} waits on; what the window answers is told to
+     * the host as answered here, an answer that does not fit is dropped and the window stays. Gives what closes it.
+     */
+    private Runnable shown(AskWindow window, Question question, CompletableFuture<String> future) {
+        try {
+            window.show(question, given -> {
+                try {
+                    if (given == null || given.isEmpty()) {
+                        client.answered(future, null);
+                    } else {
+                        question.checked(given.get()).ifPresent(answer -> client.answered(future, answer.wire()));
+                    }
+                } catch (RuntimeException failed) {
+                    // the window's answer is lost, never the question: the host's answer still reaches the run
+                    System.err.println("[BotMaker] the window's answer could not be taken: " + failed);
+                }
+            });
+        } catch (RuntimeException | LinkageError cannot) {
+            System.err.println("[BotMaker] the question is asked elsewhere only: " + cannot);
+            return () -> { };
+        }
+        return () -> {
+            try {
+                window.close();
+            } catch (RuntimeException | LinkageError ignored) {
+                // a window that fails to close leaves the run to go on
+            }
+        };
     }
 
     private Optional<String> carded(TelemetryEvent.Status card, Supplier<Optional<String>> asked) {
@@ -334,16 +378,27 @@ public final class AgentRun implements RunLines {
 
     private Optional<String> ask(String kind, String prompt, List<String> choices, String plugin, String type,
                                  String start) {
+        return ask(kind, prompt, choices, plugin, type, start, null);
+    }
+
+    /** The ask itself; {@code shown}, when not null, shows it here too and gives what closes that window. */
+    private Optional<String> ask(String kind, String prompt, List<String> choices, String plugin, String type,
+                                 String start, Function<CompletableFuture<String>, Runnable> shown) {
         if (client == null) return Optional.empty();
         int line = botFrame().map(StackWalker.StackFrame::getLineNumber).orElse(-1);
+        CompletableFuture<String> future = client.ask(kind, prompt, choices, line, plugin, type, start);
+        // An ask the channel refused is done already: no window for it.
+        Runnable close = shown == null || future.isDone() ? () -> { } : shown.apply(future);
         String answer;
         try {
-            answer = client.ask(kind, prompt, choices, line, plugin, type, start).get();
+            answer = future.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException("the run stopped while asking");
         } catch (ExecutionException e) {
             throw new CancellationException(String.valueOf(e.getCause()));
+        } finally {
+            close.run();
         }
         if (answer == null) throw new CancellationException("cancelled");
         return Optional.of(answer);

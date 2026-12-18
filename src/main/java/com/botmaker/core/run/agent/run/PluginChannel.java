@@ -4,6 +4,7 @@
 package com.botmaker.core.run.agent.run;
 
 import com.botmaker.plugin.api.ask.Answer;
+import com.botmaker.plugin.api.ask.AskWindow;
 import com.botmaker.plugin.api.ask.Question;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.plugin.api.run.AskKind;
@@ -105,6 +106,12 @@ final class PluginChannel implements RunChannel {
     public Optional<Answer> ask(RunStatus card, Question question) {
         return question == null ? Optional.empty()
                 : run.ask(card == null || card.headline().isEmpty() ? null : wire(card), question);
+    }
+
+    @Override
+    public Optional<Answer> ask(RunStatus card, Question question, AskWindow window) {
+        return question == null ? Optional.empty()
+                : run.ask(card == null || card.headline().isEmpty() ? null : wire(card), question, window);
     }
 
     @Override

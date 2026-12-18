@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A run answers in its own window** (2026-12-18): the run's agent takes a plugin's `AskWindow` beside the host's
+  ask, whichever answers first wins; an answer given in the window is told to the core, which closes the question for
+  every client and refuses a later answer as answered elsewhere.
 - **The assistant answers what a run asks** (2026-12-18): `run_state` lists each open question with its id, kind,
   prompt, choices, and a value's type and start; the new `answer` tool answers one by id, a choice by its label, an
   ordered one by its labels ranked, a value as typed or as a slot takes it. The answer is checked first; the first

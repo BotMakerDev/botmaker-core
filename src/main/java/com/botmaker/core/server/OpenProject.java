@@ -1502,6 +1502,13 @@ public final class OpenProject implements AutoCloseable {
                     openAsks.put(ask.id(), ask);
                 }
             }
+            case CoreEvent.InputAnswered answered -> {
+                // A client's answer is kept so in steer already; this is the run's own window's (2026-12-18).
+                synchronized (openAsks) {
+                    answeredAsks.add(answered.id());
+                    openAsks.remove(answered.id());
+                }
+            }
             case CoreEvent.RunStatus status -> {
                 if (status.isNone()) {
                     Set<String> plugins = toldStatuses.get(status.runId());

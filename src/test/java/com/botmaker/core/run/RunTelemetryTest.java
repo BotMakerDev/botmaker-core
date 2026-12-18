@@ -138,6 +138,15 @@ class RunTelemetryTest {
         assertFalse(((CoreEvent.InputAsked) told.get(2)).carded());
     }
 
+    /** A question the run answered in its own window is answered for every client. */
+    @Test
+    void anAnswerFromTheRunClosesItsAsk() throws IOException {
+        RunTelemetry.Relay relay = new RunTelemetry.Relay(Optional.empty());
+        RunTelemetry.publish(told::add, listener, relay, frameOf(new TelemetryEvent.Answer(7, "1,0")));
+
+        assertEquals(List.of(new CoreEvent.InputAnswered(7)), told);
+    }
+
     /** A shared reading one run keeps is pushed to each other live run of its scope, never to one of another scope. */
     @Test
     void sharedReadingPushedToOtherRunsOfScope() throws Exception {
