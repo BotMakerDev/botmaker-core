@@ -7,7 +7,7 @@ import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
-import com.botmaker.java.grammar.chains.ChainReader;
+import com.botmaker.java.grammar.expr.Chains;
 import com.botmaker.core.project.managed.ManagedConstants;
 import com.botmaker.core.project.params.JavaParameter;
 import com.botmaker.plugin.api.value.Expr;
@@ -88,7 +88,7 @@ public final class ConstantValues {
      * writes whole however many links the class has: the SDK's {@code Point}, whose edits were refused (2026-12-14).
      */
     public static Optional<String> chained(ValueGrammar grammar, Object value) {
-        if (value == null || !ChainReader.chainType(value.getClass())) return Optional.empty();
+        if (value == null || !Chains.chainType(value.getClass())) return Optional.empty();
         if (grammar != null && grammar.declared(value.getClass()).isPresent()) return Optional.empty();
         String shown = value.getClass().getSimpleName();
         return Optional.of("A " + shown + " is built by its calls: edit it through expression(" + shown

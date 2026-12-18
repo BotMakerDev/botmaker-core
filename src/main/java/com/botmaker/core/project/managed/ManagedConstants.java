@@ -14,7 +14,7 @@ import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNames;
 import com.botmaker.java.grammar.TypeNodes;
-import com.botmaker.java.grammar.chains.EnumStandIns;
+import com.botmaker.java.grammar.expr.EnumStandIns;
 import com.botmaker.java.edit.BotsWriter;
 import com.botmaker.bot.calls.CalledBot;
 import org.eclipse.jdt.core.dom.MethodInvocation;

@@ -13,7 +13,7 @@ import com.botmaker.java.grammar.BotNames;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceNode;
 import com.botmaker.java.grammar.ValueGrammar;
-import com.botmaker.java.grammar.chains.StandIns;
+import com.botmaker.java.grammar.expr.StandIns;
 import com.botmaker.java.grammar.expr.HostExpr;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.plugin.api.value.Expr;

@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A plugin's value added to an open set is checked by plain equality against what its Java reads back (2026-12-17):
+  botmaker-java's `Alike` is gone, and a chain type is asked of `Chains`.
+
 - A run's telemetry frame says which run it came from (`CoreEvent.RunFrame` gains `runId` and `lone`), and a run of
   several started at once now tells its frames too, marked not lone: the one run's listeners hear only the lone run's,
   as before, and the dashboard keeps only the lone run's (plan `2026-12-15-explore-live-runs.md`).

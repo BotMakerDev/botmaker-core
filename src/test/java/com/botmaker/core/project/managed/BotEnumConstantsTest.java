@@ -7,7 +7,7 @@ import com.botmaker.core.TestImports;
 
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ValueGrammar;
-import com.botmaker.java.grammar.chains.EnumStandIns;
+import com.botmaker.java.grammar.expr.EnumStandIns;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
