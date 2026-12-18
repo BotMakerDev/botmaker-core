@@ -25,6 +25,9 @@ import com.botmaker.java.index.nav.Usages;
 import com.botmaker.java.edit.helpers.AstRewriteHelper;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.java.grammar.ImportNodes;
+import com.botmaker.java.grammar.BotAnnotation;
+import com.botmaker.java.edit.ImportManager;
+import com.botmaker.bot.params.Facts;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.ParamValues;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -39,6 +42,7 @@ import com.botmaker.java.index.PoolReader;
 import com.botmaker.java.grammar.ValueTypes;
 import com.botmaker.core.services.BotSources;
 import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Assignment;
@@ -737,8 +741,9 @@ public final class JavaParameters {
         try (var files = Files.list(dir)) {
             return files.map(file -> file.getFileName().toString())
                     .filter(file -> file.endsWith(".java"))
-                    // An enum there is a choice a parameter takes (add_enum, 2026-12-12), not a group.
-                    .filter(file -> !BotEnums.isEnum(dir.resolve(file)))
+                    // An enum there is a choice a parameter takes (add_enum, 2026-12-12), not a group; nor is the
+                    // bot's marker annotation or a @Choices class (2026-12-18).
+                    .filter(file -> holdsGroup(dir.resolve(file)))
                     .map(file -> file.substring(0, file.length() - ".java".length()))
                     .filter(JavaParameters::isClassName)
                     .sorted()
@@ -746,6 +751,23 @@ public final class JavaParameters {
         } catch (IOException unreadable) {
             return List.of();
         }
+    }
+
+    /**
+     * Whether {@code file}'s own type, the one named after it, may be a group: no enum, record, annotation type,
+     * interface or {@code @Choices} class. Other types beside it decide nothing; a file whose type is not found stays.
+     */
+    static boolean holdsGroup(Path file) {
+        Optional<String> source = currentSource(null, file);
+        if (source.isEmpty()) return false;
+        String own = file.getFileName().toString().replaceFirst("\\.java$", "");
+        CompilationUnit unit = BotParser.syntax(source.get());
+        for (Object each : unit.types()) {
+            if (!(each instanceof AbstractTypeDeclaration type) || !type.getName().getIdentifier().equals(own)) continue;
+            return type instanceof TypeDeclaration declared && !declared.isInterface()
+                    && !BotAnnotation.CHOICES.isOn(declared.modifiers());
+        }
+        return true;
     }
 
     /**
@@ -1137,8 +1159,52 @@ public final class JavaParameters {
         return Optional.of(file);
     }
 
+    /**
+     * Marks the bot's own group {@code className} {@code @Facts}, made when the bot has none: what its parameters hold
+     * a run keeps as facts, by scope (2026-12-18). Empty when marked or marked already, else why not.
+     */
+    public static Optional<String> markFacts(ProjectConfig config, ProjectState state, String className) {
+        if (config == null) return Optional.of("No project is open.");
+        if (className == null || !isClassName(className)) {
+            return Optional.of("“" + className + "” is not a class name Java accepts.");
+        }
+        Path file = ownGroupFile(config, className);
+        if (!Files.isRegularFile(file) && createGroup(config, state, className).isEmpty()) {
+            return Optional.of(className + " could not be written.");
+        }
+        rewrite(config, state, file, source -> withFacts(source, className));
+        return currentSource(state, file).map(source -> {
+            TypeDeclaration type = ownType(BotParser.syntax(source), className);
+            return type != null && BotAnnotation.FACTS.isOn(type.modifiers());
+        }).orElse(false) ? Optional.empty() : Optional.of(className + " is not a group of the bot's own.");
+    }
+
+    /** {@code source} with its type {@code className} marked {@code @Facts}; unchanged when it is, or has no such type. */
+    static String withFacts(String source, String className) {
+        CompilationUnit unit = BotParser.syntax(source);
+        TypeDeclaration type = ownType(unit, className);
+        if (type == null || BotAnnotation.FACTS.isOn(type.modifiers())) return source;
+        AST ast = unit.getAST();
+        MarkerAnnotation facts = ast.newMarkerAnnotation();
+        facts.setTypeName(ast.newSimpleName(Facts.class.getSimpleName()));
+        ASTRewrite rewrite = ASTRewrite.create(ast);
+        rewrite.getListRewrite(type, TypeDeclaration.MODIFIERS2_PROPERTY).insertFirst(facts, null);
+        String written = AstRewriteHelper.applyRewrite(rewrite, source);
+        CompilationUnit reparsed = BotParser.syntax(written);
+        ASTRewrite importing = ASTRewrite.create(reparsed.getAST());
+        ImportManager.addImports(reparsed, importing, ImportNodes.all(reparsed.getAST(), Facts.class));
+        return AstRewriteHelper.applyRewrite(importing, written);
+    }
+
+    private static TypeDeclaration ownType(CompilationUnit unit, String className) {
+        for (Object each : unit.types()) {
+            if (each instanceof TypeDeclaration type && type.getName().getIdentifier().equals(className)) return type;
+        }
+        return null;
+    }
+
     /** {@code file} as the editor holds it, else as the disk does; empty when unreadable. */
-    private static Optional<String> currentSource(ProjectState state, Path file) {
+    static Optional<String> currentSource(ProjectState state, Path file) {
         if (state != null) {
             Optional<ProjectFile> open = state.getFile(file);
             if (open.isPresent()) return Optional.of(open.get().getContent());

@@ -4,6 +4,8 @@
 package com.botmaker.core.run.values;
 
 import com.botmaker.bot.Coordinate;
+import com.botmaker.core.TestSources;
+import com.botmaker.java.index.BotIndex;
 import com.botmaker.bot.params.Param;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.project.ProjectConfig;
@@ -22,8 +24,11 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -221,6 +226,32 @@ class BotValuesTest {
         assertEquals(Optional.empty(), values.discard(shape, "Discarded"));
 
         assertEquals(List.of(BotValues.Reason.NO_KEY), values.orphans().stream().map(BotValues.Orphan::reason).toList());
+    }
+
+    @Test
+    void aRenameInTheBotReachesTheValuesThatSpellIt() throws IOException {
+        ProjectConfig config = project("tries");
+        Path sourceRoot = config.projectPath().resolve("src/main/java");
+        Path way = config.parametersPackageDir().resolve(JavaParameterSource.BOT).resolve("Way.java");
+        Files.writeString(way, "package com.refbot.params.bot;\n\npublic enum Way { TAP, AUTH }\n");
+        BotValues values = values();
+        assertEquals(Optional.empty(), values.write(declared(config, TRIES), "Way.AUTH.ordinal()", "Set tries"));
+        Map<Path, String> sources = new LinkedHashMap<>();
+        try (Stream<Path> walk = Files.walk(sourceRoot)) {
+            for (Path file : walk.filter(path -> path.toString().endsWith(".java")).toList()) {
+                sources.put(file, Files.readString(file));
+            }
+        }
+        BotIndex index = BotIndex.uncached(sources, TestSources.contractAndBotApi(), sourceRoot);
+        int before = new ProjectVcs(values.folder()).history().size();
+
+        assertTrue(ValueRenames.plan(values, index, way, sources.get(way).indexOf("TAP"), "YES").rewrites().isEmpty(),
+                "a name the values never use owes them nothing");
+        ValueRenames.Pending pending = ValueRenames.plan(values, index, way, sources.get(way).indexOf("AUTH"), "PHONE");
+
+        assertEquals(Optional.empty(), pending.apply());
+        assertEquals(Optional.of("Way.PHONE.ordinal()"), values.body(TRIES));
+        assertEquals(before + 1, new ProjectVcs(values.folder()).history().size());
     }
 
     private BotValues values() {

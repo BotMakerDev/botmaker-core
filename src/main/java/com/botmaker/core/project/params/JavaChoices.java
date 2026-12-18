@@ -6,7 +6,9 @@ package com.botmaker.core.project.params;
 import com.botmaker.core.plugin.HostFolders;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.project.ProjectConfig;
+import com.botmaker.core.project.ProjectFile;
 import com.botmaker.core.project.ProjectState;
+import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.run.values.FactStore;
 import com.botmaker.core.services.BotSources;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -44,6 +46,44 @@ public final class JavaChoices {
             units.forEach((file, unit) -> out.addAll(ChoiceReader.read(unit, index.sources().get(file))));
             return List.copyOf(out);
         });
+    }
+
+    /**
+     * Declares {@code shape} in the bot's own {@code @Choices} class, created in {@code params/bot/} when the bot has
+     * none, once it reads as the run and the window will read it, checked on the bot as it would be before anything is
+     * written: empty when written, else why not, nothing written.
+     */
+    public static Optional<String> put(ProjectConfig config, ProjectState state, ChoiceEdits.Shape shape) {
+        if (config == null) return Optional.of("No project is open.");
+        Path file = JavaParameters.ownGroupFile(config, shape.className()).toAbsolutePath().normalize();
+        String pack = config.parametersPackage() + "." + JavaParameterSource.BOT;
+        boolean made = !Files.isRegularFile(file);
+        Optional<String> before = made ? Optional.of(ChoiceEdits.emptyClass(pack, shape.className()))
+                : JavaParameters.currentSource(state, file);
+        if (before.isEmpty()) return Optional.of(shape.className() + " could not be read.");
+        String after = ChoiceEdits.put(before.get(), shape);
+        if (after.equals(before.get())) {
+            return Optional.of(shape.className() + " is not a @Choices class of the bot's, or its choice "
+                    + shape.name() + " is already that one.");
+        }
+        BotIndex planned = BotSources.index(config, state).with(Map.of(file, after));
+        ChoiceReader.Reading reading = planned.read(units -> {
+            var unit = units.get(file);
+            return unit == null ? null : ChoiceReader.read(unit, after).stream()
+                    .filter(each -> each.method().equals(shape.name())).findFirst().orElse(null);
+        });
+        if (reading == null) return Optional.of(shape.className() + "." + shape.name() + " does not read as a choice.");
+        if (!reading.reads()) return Optional.of(reading.problem());
+        if (made) {
+            if (!ProjectWrites.create(config, file, after, "Create " + shape.className())) {
+                return Optional.of(shape.className() + " could not be written.");
+            }
+            // Known to the editor at once, as a new group is.
+            if (state != null && state.getFile(file).isEmpty()) state.addFile(new ProjectFile(file, after));
+            return Optional.empty();
+        }
+        return JavaParameters.rewrite(config, state, file, source -> ChoiceEdits.put(source, shape)) ? Optional.empty()
+                : Optional.of(shape.className() + " could not be written.");
     }
 
     /** The choice that ranks the bot's own group {@code className}'s {@code method}; empty when none does. */

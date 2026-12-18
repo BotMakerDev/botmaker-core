@@ -150,7 +150,21 @@ final class ProjectTools {
                    @Describe("type, as add_method names one, or the bot's own: List<TwoStepWay> (add_enum)")
                    String type,
                    @Describe(value = "its starting value, as a slot takes it: List.of(TwoStepWay.TAP_YES); "
-                           + "blank: the type's blank", optional = true) String value)
+                           + "blank: the type's blank", optional = true) String value,
+                   @Describe(value = "true: a run may change it (Params.set, a ranked press's answer); left out: "
+                           + "changed outside a run only", optional = true) Boolean during_run,
+                   @Describe(value = "true: the group is @Facts, what runs keep per account, marked or made so",
+                           optional = true) Boolean facts)
+                implements Params {
+        }
+
+        @Describe("declare a choice in the bot's @Choices class: a list parameter ranked from the names a @Facts "
+                + "list kept, which the Parameters window offers")
+        record AddChoice(@Describe("the @Choices class, made in params/bot/ when missing: Offered") String group,
+                         @Describe("name: devices") String name,
+                         @Describe("the @Facts list it offers: Seen.devices") String from,
+                         @Describe("the list parameter it ranks, changed during a run: SignIn.codeDevices")
+                         String ranks)
                 implements Params {
         }
     }
@@ -215,7 +229,9 @@ final class ProjectTools {
                             case Params.List list -> driver.listParams();
                             case Params.SetDefault set -> driver.setParamDefault(set.param(), set.value());
                             case Params.Add add -> driver.addParam(add.group(), add.name(), add.type(),
-                                    add.value());
+                                    add.value(), yes(add.during_run()), yes(add.facts()));
+                            case Params.AddChoice choice -> driver.addChoice(choice.group(), choice.name(),
+                                    choice.from(), choice.ranks());
                         }),
                 said("get_settings", "List the project settings you may change, each with its value and what it "
                         + "takes.", driver::settings),

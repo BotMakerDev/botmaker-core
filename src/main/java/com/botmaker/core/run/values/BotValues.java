@@ -343,6 +343,70 @@ public final class BotValues {
         });
     }
 
+    /**
+     * Every stored source of this bot's own values, by path: this PC's, each identity's, and their orphans; never the
+     * values kept for a called bot ({@value #CALLS}), which name that bot's code. Empty before the first change.
+     */
+    public Map<Path, String> sources() {
+        synchronized (lock) {
+            Map<Path, String> out = new TreeMap<>();
+            if (!Files.isDirectory(root)) return out;
+            try (Stream<Path> walk = Files.walk(root)) {
+                for (Path file : walk.filter(path -> path.toString().endsWith(".java")).toList()) {
+                    Path inside = root.relativize(file);
+                    String first = inside.getName(0).toString();
+                    if (first.equals(CALLS) || first.equals(".git") || first.equals("target")) continue;
+                    out.put(file, Files.readString(file));
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return out;
+        }
+    }
+
+    /**
+     * Writes {@code rewrites}, sources {@link #sources} gave with a name in them renamed, one commit labelled
+     * {@code label}: a rename in the bot reaching the values that spell it. Empty when written or nothing changed,
+     * else why not; a path outside this bot's own values is refused whole.
+     */
+    public Optional<String> rewrite(Map<Path, String> rewrites, String label) {
+        Path base = root.toAbsolutePath().normalize();
+        for (Path path : rewrites.keySet()) {
+            Path inside = path.toAbsolutePath().normalize();
+            if (!inside.startsWith(base) || base.relativize(inside).getName(0).toString().equals(CALLS)) {
+                return Optional.of(path + " is not a stored value of " + bot + ".");
+            }
+        }
+        return locked(() -> {
+            // Each file's text before, so a failed write puts back those already written: all or none.
+            Map<Path, String> before = new LinkedHashMap<>();
+            try {
+                for (Map.Entry<Path, String> each : rewrites.entrySet()) {
+                    if (!Files.isRegularFile(each.getKey())) continue;
+                    String was = Files.readString(each.getKey());
+                    if (was.equals(each.getValue())) continue;
+                    before.put(each.getKey(), was);
+                    Files.writeString(each.getKey(), each.getValue());
+                }
+            } catch (IOException e) {
+                for (Map.Entry<Path, String> written : before.entrySet()) {
+                    try {
+                        Files.writeString(written.getKey(), written.getValue());
+                    } catch (IOException ignored) {
+                        // The commit below never ran: git's working copy still holds what it was.
+                    }
+                }
+                return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
+            }
+            if (before.isEmpty()) return Optional.empty();
+            Optional<String> committed = history.batching() ? Optional.empty()
+                    : project.commit(VersionOrigin.SAVE, label);
+            history.changed();
+            return committed;
+        });
+    }
+
     /** Deletes {@code orphan}, one commit. */
     public Optional<String> discard(Orphan orphan, String label) {
         return change(label, model -> model.orphans().removeIf(entry -> entry.orphan().equals(orphan)));

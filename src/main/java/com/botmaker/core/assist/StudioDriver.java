@@ -287,10 +287,19 @@ public interface StudioDriver extends BotRuns {
     /**
      * Declares the bot's own parameter {@code name} of type {@code type}, as {@code add_method} names one or one the bot
      * declares ({@code List<TwoStepWay>}), in its group {@code group} of {@code params/bot/}, made when the bot has
-     * none, starting at {@code value} as a slot takes it, or at the type's blank value when {@code value} is blank.
+     * none, starting at {@code value} as a slot takes it, or at the type's blank value when {@code value} is blank;
+     * changed during a run when {@code duringRun}, and in a group marked {@code @Facts} when {@code facts}.
      */
-    default String addParam(String group, String name, String type, String value) {
+    default String addParam(String group, String name, String type, String value, boolean duringRun, boolean facts) {
         throw new IllegalArgumentException("Studio adds no parameters here.");
+    }
+
+    /**
+     * Declares the choice {@code name} in the bot's {@code @Choices} class {@code group}: the list parameter
+     * {@code ranks} ({@code Class.name}) ranked from the {@code @Facts} list {@code from}.
+     */
+    default String addChoice(String group, String name, String from, String ranks) {
+        throw new IllegalArgumentException("Studio adds no choices here.");
     }
 
     /** The project settings an assistant may read and set, each with its value and what it takes. */

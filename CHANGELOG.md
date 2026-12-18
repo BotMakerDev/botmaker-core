@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The assistant declares facts and choices** (2026-12-18): the `params` tool's `add` takes `during_run` (the
+  parameter is `@Param.Shown(changes = DURING_RUN)`) and `facts` (its group is marked `@Facts`, made when missing,
+  `JavaParameters.markFacts`), and `add_choice` writes a `@Choices` class's method
+  `Choice.from(Fact::list).ranks(Group::param)` by JDT (`project.params.ChoiceEdits`, `JavaChoices.put`), read back by
+  `ChoiceReader` before anything is written, so a refusal leaves no file behind. The Parameters window no longer heads
+  a `@Choices` class or the bot's marker annotation as an empty group (`JavaParameters.holdsGroup`).
 - **The names a choice offers** (2026-12-18): `project.params.JavaChoices` reads the bot's `@Choices` classes, finds
   the one ranking a parameter, and gathers the names its list fact holds in every scope folder of its `FactStore`,
   read only, never repairing the store.
@@ -69,6 +75,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A rename reaches the values on this PC** (2026-12-18): `run.values.ValueRenames` plans, before a rename in the bot
+  lands, the stored values that use the renamed name (an enum constant a list holds, a class they import), found by
+  binding against the bot as it is, and writes them as one commit of `BotValues` once it landed
+  (`BotValues.sources`, `BotValues.rewrite`). A renamed enum constant left this PC's value naming the old one, so the
+  next run's variant did not compile. Values kept for a called bot are left alone. A write that fails puts back the
+  files it already wrote, so the values change whole or not at all.
 - A migration rule whose body declares a name (a lambda's own `a`) leaves a use that reads the bot's `a` as it was and
   says so (2026-12-16); it was put inside the lambda, where `a` is another.
 - A plugin source that only marks an element `@Migrate.Dropped` no longer hides that element from the upgrade.
