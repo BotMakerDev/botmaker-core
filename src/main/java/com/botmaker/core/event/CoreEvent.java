@@ -330,9 +330,13 @@ public sealed interface CoreEvent {
      * <p>{@code runId} is the asking run's id in the run registry, empty when it is held in none; {@code plugin} the
      * coordinate of the plugin whose status {@code card} the ask shows (2026-11-29), its pictures files of the registry
      * as {@link RunStatus}'s are; both empty and the card none for an ask with no card, which a client asks as before.
+     *
+     * <p>{@code type} and {@code start} (2026-12-18): a {@code value} question's binary type name and its first value
+     * spelled as Java, blank otherwise. A {@code one} or {@code ordered} question is answered with the positions of
+     * its choices from 0 ({@code 2,0}), a {@code value} with its Java (the contract's {@code ask.Question} and {@code ask.Answer}).
      */
     record InputAsked(long id, String kind, String prompt, List<String> choices, int line, String runId,
-                      String plugin, StoredStatus card) implements CoreEvent {
+                      String plugin, StoredStatus card, String type, String start) implements CoreEvent {
         public InputAsked {
             kind = kind == null ? "" : kind;
             prompt = prompt == null ? "" : prompt;
@@ -340,6 +344,14 @@ public sealed interface CoreEvent {
             runId = runId == null ? "" : runId;
             plugin = plugin == null ? "" : plugin;
             card = card == null ? RunStatus.NONE : card;
+            type = type == null ? "" : type;
+            start = start == null ? "" : start;
+        }
+
+        /** A question of one of the older kinds, with no value's type. */
+        public InputAsked(long id, String kind, String prompt, List<String> choices, int line, String runId,
+                          String plugin, StoredStatus card) {
+            this(id, kind, prompt, choices, line, runId, plugin, card, "", "");
         }
 
         /** Whether the ask shows a plugin's card. */

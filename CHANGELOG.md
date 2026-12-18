@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A run asks the contract's questions** (2026-12-18): `PluginChannel` sends a `Question` with its kind, labels, type and
+  spelled start (`CoreEvent.InputAsked` gains `type` and `start`). A client still answers a choice by its label and a
+  plain value by its text; `run.AskAnswers` turns that into the position or the Java the run reads, refuses what does
+  not answer it, and says which older kind a client draws the ask as. A value no line answers (a `Duration`) is not
+  sent to the phone, and Studio says to answer it in the run's window, until that window comes.
+
 - A plugin's value added to an open set is checked by plain equality against what its Java reads back (2026-12-17):
   botmaker-java's `Alike` is gone, and a chain type is asked of `Chains`.
 

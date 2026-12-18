@@ -3,6 +3,8 @@
 
 package com.botmaker.core.run.agent.run;
 
+import com.botmaker.plugin.api.ask.Answer;
+import com.botmaker.plugin.api.ask.Question;
 import com.botmaker.runlog.RunFacts;
 import com.botmaker.runlog.RunLog;
 import com.botmaker.runlog.api.Level;
@@ -34,6 +36,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 
 /**
  * The run agent's inner half: the host in the bot's JVM (spec {@code
@@ -277,11 +280,29 @@ public final class AgentRun implements RunLines {
      * after the answer, unless the plugin told a newer one meanwhile. Empty when no host listens.
      */
     Optional<String> ask(TelemetryEvent.Status card, String kind, List<String> choices) {
+        return carded(card, () -> ask(kind, card.headline(), choices, card.plugin(), "", ""));
+    }
+
+    /**
+     * Asks {@code question} (2026-12-18) through the host, showing {@code card} while it asks when it says anything;
+     * empty when no host listens. Only its labels, its type's name and its spelled start cross; an answer whose
+     * positions do not read comes back as no pick, which the asker asks again.
+     *
+     * @throws CancellationException when they cancelled, the wire dropped, or the run stopped while asking
+     */
+    Optional<Answer> ask(TelemetryEvent.Status card, Question question) {
+        Supplier<Optional<String>> asked = () -> ask(question.kind().id(), question.prompt(), question.labels(),
+                card == null ? "" : card.plugin(), question.type(), question.start().orElse(""));
+        Optional<String> raw = card == null || card.headline().isEmpty() ? asked.get() : carded(card, asked);
+        return raw.map(wire -> Answer.fromWire(question.kind(), wire).orElse(Answer.picks(List.of())));
+    }
+
+    private Optional<String> carded(TelemetryEvent.Status card, Supplier<Optional<String>> asked) {
         if (client == null) return Optional.empty();
         TelemetryEvent.Status before = statuses.get(card.plugin());
         status(card);
         try {
-            return ask(kind, card.headline(), choices, card.plugin());
+            return asked.get();
         } finally {
             if (card.equals(statuses.get(card.plugin()))) {
                 status(before == null ? TelemetryEvent.Status.none(card.plugin()) : before);
@@ -308,15 +329,16 @@ public final class AgentRun implements RunLines {
      * @throws CancellationException when they cancelled, the wire dropped, or the run stopped while asking
      */
     Optional<String> ask(String kind, String prompt, List<String> choices) {
-        return ask(kind, prompt, choices, "");
+        return ask(kind, prompt, choices, "", "", "");
     }
 
-    private Optional<String> ask(String kind, String prompt, List<String> choices, String plugin) {
+    private Optional<String> ask(String kind, String prompt, List<String> choices, String plugin, String type,
+                                 String start) {
         if (client == null) return Optional.empty();
         int line = botFrame().map(StackWalker.StackFrame::getLineNumber).orElse(-1);
         String answer;
         try {
-            answer = client.ask(kind, prompt, choices, line, plugin).get();
+            answer = client.ask(kind, prompt, choices, line, plugin, type, start).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException("the run stopped while asking");

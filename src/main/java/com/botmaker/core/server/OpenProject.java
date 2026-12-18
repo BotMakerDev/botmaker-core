@@ -54,6 +54,7 @@ import com.botmaker.core.project.ProjectTemplate;
 import com.botmaker.core.project.ProjectWrites;
 import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.project.vcs.ProjectVcs;
+import com.botmaker.core.run.AskAnswers;
 import com.botmaker.core.run.CodeExecutionService;
 import com.botmaker.core.run.DebuggingService;
 import com.botmaker.core.project.params.BotEnums;
@@ -870,8 +871,14 @@ public final class OpenProject implements AutoCloseable {
                     if (answeredAsks.contains(answer.asked())) {
                         return new EditResult.Refused(ANSWERED_ELSEWHERE);
                     }
-                    if (!execution.answer(answer.asked(), answer.value())
-                            && !debugger.answer(answer.asked(), answer.value())) {
+                    CoreEvent.InputAsked open = openAsks.get(answer.asked());
+                    Optional<String> sent = open == null || answer.value() == null ? Optional.ofNullable(answer.value())
+                            : AskAnswers.wire(open, answer.value());
+                    if (answer.value() != null && sent.isEmpty()) {
+                        return new EditResult.Refused("That does not answer \"" + open.prompt() + "\".");
+                    }
+                    String value = sent.orElse(null);
+                    if (!execution.answer(answer.asked(), value) && !debugger.answer(answer.asked(), value)) {
                         return new EditResult.Refused("No bot is waiting for that answer.");
                     }
                     answeredAsks.add(answer.asked());

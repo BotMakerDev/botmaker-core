@@ -3,6 +3,8 @@
 
 package com.botmaker.core.run.agent.run;
 
+import com.botmaker.plugin.api.ask.Answer;
+import com.botmaker.plugin.api.ask.Question;
 import com.botmaker.plugin.api.TraceLine;
 import com.botmaker.plugin.api.run.AskKind;
 import com.botmaker.plugin.api.run.RunChannel;
@@ -100,11 +102,19 @@ final class PluginChannel implements RunChannel {
     }
 
     @Override
+    public Optional<Answer> ask(RunStatus card, Question question) {
+        return question == null ? Optional.empty()
+                : run.ask(card == null || card.headline().isEmpty() ? null : wire(card), question);
+    }
+
+    @Override
+    @SuppressWarnings("removal") // the older kinds are still answered
     public Optional<String> ask(AskKind kind, String prompt, List<String> choices) {
         return run.ask(kind == null ? "" : kind.id(), prompt, choices == null ? List.of() : choices);
     }
 
     @Override
+    @SuppressWarnings("removal") // the older kinds are still answered
     public Optional<String> ask(RunStatus card, AskKind kind, List<String> choices) {
         return run.ask(wire(card), kind == null ? "" : kind.id(), choices == null ? List.of() : choices);
     }

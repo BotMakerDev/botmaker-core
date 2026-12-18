@@ -296,7 +296,7 @@ public final class RunTelemetry {
             }
             events.accept(new CoreEvent.InputAsked(question.id(), question.kind(), question.prompt(),
                     question.choices(), question.line(), relay.runId(), question.plugin(),
-                    relay.card(question.plugin())));
+                    relay.card(question.plugin()), question.type(), question.start()));
             return;
         }
         Optional<TelemetryEvent.Status> status = TelemetryFrame.status(frame);

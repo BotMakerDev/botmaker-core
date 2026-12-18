@@ -4,6 +4,7 @@
 package com.botmaker.core.pilot;
 
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.run.AskAnswers;
 import com.botmaker.core.run.claims.StoredStatus;
 
 import java.io.IOException;
@@ -100,7 +101,14 @@ final class PilotStatuses {
                 mime, caption));
     }
 
+    /**
+     * The ask as the phone draws it: a newer kind as the older one it answers by label or text
+     * ({@link AskAnswers#drawnAs}); none for a value only the PC's window asks, whose card still shows the run waits.
+     */
     private static PilotMessages.Ask wire(CoreEvent.InputAsked ask) {
-        return ask == null ? null : new PilotMessages.Ask(ask.id(), ask.kind(), ask.prompt(), ask.choices());
+        if (ask == null) return null;
+        return AskAnswers.drawnAs(ask)
+                .map(kind -> new PilotMessages.Ask(ask.id(), kind, ask.prompt(), ask.choices()))
+                .orElse(null);
     }
 }
