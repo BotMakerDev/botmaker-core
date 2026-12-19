@@ -17,7 +17,8 @@ import java.util.List;
 /**
  * {@code plugin_engine} (2026-12-19, plan {@code 2026-12-19-plugin-engine.md} phase 9): the cli's plugin engine on a
  * plugin folder given by path, for an agent writing a plugin's glue. {@code check} lists the gaps between the library
- * and its plugin, {@code fix} writes their glue, {@code point} writes a fact about a type's calls; the words are
+ * and its plugin, {@code fix} writes their glue, {@code point} writes a fact about a type's calls, {@code edit} what
+ * is no gap's fix (plan {@code 2026-12-19-plugin-project.md} phase 3); the words are
  * {@code botmaker plugin check}'s and {@code plugin fix}'s ({@link PluginEngine}). It needs no open bot.
  */
 final class PluginEngineTool {
@@ -42,6 +43,18 @@ final class PluginEngineTool {
                      @Describe("its calls, as Type::name or as check prints them") List<String> calls)
                 implements Engine {
         }
+
+        @Describe("write what is no gap's fix, then check again: hide <member> [why…], show <member>, label"
+                + " <member> <label…>, lead <member>, entry-point <member> on|off, fills <factory> [label…], offer"
+                + " <type> <category>, drop <type>, add-shape <factory>, remove-shape <factory>, remove-fact <point"
+                + " kind> <type> <call>…, dismiss <member|type> <reason…>, undismiss <member|type>")
+        record Edit(@Describe("the plugin's folder, or its repository's") String path,
+                    @Describe("hide, show, label, lead, entry-point, fills, offer, drop, add-shape, remove-shape,"
+                            + " remove-fact, dismiss or undismiss") String kind,
+                    @Describe("its words: a member as Type::name or as check prints it, a type by its name, then"
+                            + " any text") List<String> words)
+                implements Engine {
+        }
     }
 
     private PluginEngineTool() {}
@@ -49,7 +62,7 @@ final class PluginEngineTool {
     /** The {@code plugin_engine} tool over {@code engine}. */
     static AssistantTool<AssistantTool.OneOf<Engine>> tool(PluginEngine engine) {
         return AssistantTool.named("plugin_engine").describedAs("A plugin's glue to its library, by the plugin's"
-                        + " folder (no bot needed): check, fix, point. As botmaker plugin check and fix.")
+                        + " folder (no bot needed): check, fix, point, edit. As botmaker plugin check and fix.")
                 .takesOneOf(Engine.class).handledBy((action, context) -> reply(engine, action));
     }
 
@@ -76,6 +89,14 @@ final class PluginEngineTool {
                     List<String> words = new ArrayList<>(List.of(point.kind(), point.type()));
                     words.addAll(point.calls());
                     yield engine.fix(folder(point.path()), List.of(), words);
+                }
+                case Engine.Edit edit -> {
+                    if (edit.kind() == null || edit.words() == null || edit.words().isEmpty()) {
+                        throw new IllegalArgumentException("an edit names its kind and its words");
+                    }
+                    List<String> words = new ArrayList<>(List.of(edit.kind()));
+                    words.addAll(edit.words());
+                    yield engine.editWords(folder(edit.path()), words);
                 }
             };
             return AgentReply.text(answer.text());

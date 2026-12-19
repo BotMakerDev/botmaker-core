@@ -78,6 +78,22 @@ class PluginEngineToolTest {
                 "Greeting", "calls", List.of("Greeting::to")), null);
         assertTrue(oneCall.isRefused(), () -> text(oneCall));
         assertTrue(text(oneCall).startsWith("REFUSED: "), () -> text(oneCall));
+
+        Path palette = module.resolve("src/main/java/com/example/greetings/plugin/ExamplePalette.java");
+        AgentReply labelled = tool.invoke(Map.of("action", "edit", "path", path, "kind", "label",
+                "words", List.of("ExampleApi::greet", "Say", "hello")), null);
+        assertFalse(labelled.isRefused(), () -> text(labelled));
+        assertTrue(text(labelled).startsWith("Wrote label(ExampleApi::greet)"), () -> text(labelled));
+        assertTrue(Files.readString(palette).contains("\"Say hello\""), "the label is written");
+        AgentReply again = tool.invoke(Map.of("action", "edit", "path", path, "kind", "label",
+                "words", List.of("ExampleApi::greet", "Say", "hello")), null);
+        assertTrue(text(again).startsWith("label ExampleApi::greet Say hello: so already."), () -> text(again));
+        AgentReply noWords = tool.invoke(Map.of("action", "edit", "path", path, "kind", "show", "words", List.of()),
+                null);
+        assertEquals("REFUSED: an edit names its kind and its words", text(noWords));
+        AgentReply unknownKind = tool.invoke(Map.of("action", "edit", "path", path, "kind", "rename",
+                "words", List.of("x")), null);
+        assertTrue(text(unknownKind).startsWith("REFUSED: no edit 'rename'"), () -> text(unknownKind));
     }
 
     /** The archetype's two modules copied into {@link #work}, the library compiled: the plugin module's folder. */

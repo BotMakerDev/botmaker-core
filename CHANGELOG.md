@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`plugin_engine {action: edit}`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 3): the cli engine's
+  edits that are no gap's fix, by kind and words, as `botmaker plugin fix --edit`.
 - **A plugin project opens in the core** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 1): `ProjectKind`
   (`BOT`, `PLUGIN`, `UNKNOWN`) reads a folder's poms; `open_project` on a plugin's repository, or its `-plugin`
   module, holds it as an `OpenPlugin` (its lock, its history, one engine call at a time) beside the open bots. Every
