@@ -3,8 +3,6 @@
 
 package com.botmaker.core.run.agent;
 
-import com.botmaker.plugin.api.palette.Untraced;
-
 /** A plugin's offered class, as the trace agent's tests see one. */
 public final class TracedFixture {
 
@@ -27,7 +25,7 @@ public final class TracedFixture {
         return "Hi " + who + " from " + name;
     }
 
-    @Untraced("polled")
+    /** Left out of the trace by the plan, as a palette's {@code untraced} step says. */
     public static void quiet() {
     }
 

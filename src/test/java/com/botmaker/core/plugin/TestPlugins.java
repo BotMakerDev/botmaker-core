@@ -4,7 +4,7 @@
 package com.botmaker.core.plugin;
 
 import com.botmaker.plugin.api.AssistantHolder;
-import com.botmaker.plugin.api.CatalogHolder;
+import com.botmaker.plugin.api.PaletteHolder;
 import com.botmaker.plugin.api.DeclaredPlugin;
 import com.botmaker.plugin.api.EditorHolder;
 import com.botmaker.plugin.api.OverlayHolder;
@@ -15,7 +15,7 @@ import com.botmaker.plugin.api.ToolbarHolder;
 import com.botmaker.plugin.api.TypeHolder;
 import com.botmaker.plugin.api.ValueHolder;
 import com.botmaker.plugin.api.assist.AssistantTool;
-import com.botmaker.plugin.api.catalog.PaletteCatalog;
+import com.botmaker.plugin.api.palette.PaletteSteps;
 import com.botmaker.plugin.api.overlay.OverlayPart;
 import com.botmaker.plugin.api.run.RunOverlayPart;
 import com.botmaker.plugin.api.slot.SlotEditor;
@@ -115,7 +115,7 @@ public final class TestPlugins {
     /** Every holder interface at once, each answering what was staged for this class. */
     @SuppressWarnings("unchecked")
     private abstract static class Staged implements TypeHolder, EditorHolder, ValueHolder, ToolbarHolder,
-            RunOverlayHolder, AssistantHolder, OverlayHolder, CatalogHolder {
+            RunOverlayHolder, AssistantHolder, OverlayHolder, PaletteHolder {
 
         private final Staging staging = STAGED.get(getClass());
 
@@ -141,7 +141,7 @@ public final class TestPlugins {
 
         @Override public OverlayPart overlay() { return content(); }
 
-        @Override public PaletteCatalog catalog() { return content(); }
+        @Override public PaletteSteps palette() { return content(); }
     }
 
     private static final class H0 extends Staged {}

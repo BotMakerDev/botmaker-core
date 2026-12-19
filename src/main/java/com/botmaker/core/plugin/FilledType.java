@@ -3,14 +3,14 @@
 
 package com.botmaker.core.plugin;
 
-import com.botmaker.plugin.api.palette.Fills;
+import com.botmaker.plugin.api.palette.PaletteSteps;
 import com.botmaker.plugin.api.value.PluginType;
 import com.botmaker.plugin.host.FilledTypes;
 
 import java.lang.reflect.Method;
 
 /**
- * The type the host declares for a plugin's {@link Fills} method: a value the bot fills in, whose fresh value is
+ * The type the host declares for a plugin's {@link PaletteSteps#fills} step: a value the bot fills in, whose fresh value is
  * a call to that method. Its only control is a pill saying what it is, with its Java in the tooltip; a UI draws
  * it from {@link #label} and {@link #help}, so this type draws nothing and needs none.
  *

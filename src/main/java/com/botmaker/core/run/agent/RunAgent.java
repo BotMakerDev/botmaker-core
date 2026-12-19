@@ -55,6 +55,7 @@ public final class RunAgent {
             return;
         }
         TracedCalls.to(lines);
+        TracedCalls.marking(plan.trace());
         if (!plan.trace().traced().isEmpty()) instrumentation.addTransformer(new CallSites(plan.trace()));
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             TracedCalls.reportOpen();

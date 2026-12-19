@@ -83,7 +83,7 @@ record PluginComposition(ValueGrammar grammar, List<LoadedPlugin> bound,
     private static String clashMessage(List<String> clashes, Map<String, String> claimedBy) {
         String owner = claimedBy.getOrDefault(clashes.getFirst(), "another plugin");
         return "it was left out: it declares " + String.join(", ", clashes)
-                + ", which " + owner + " already declares (a method marked @Fills declares its return type too)."
+                + ", which " + owner + " already declares (a palette's fills step declares its factory's return type too)."
                 + " Two plugins cannot both own a type — install one of them, or move to a version of one that"
                 + " no longer declares it.";
     }

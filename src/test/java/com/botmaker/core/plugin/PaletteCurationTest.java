@@ -3,9 +3,10 @@
 
 package com.botmaker.core.plugin;
 
+import com.botmaker.plugin.api.catalog.Category;
 import com.botmaker.plugin.api.catalog.PaletteCatalog;
-import com.botmaker.plugin.api.palette.Hidden;
-import com.botmaker.plugin.api.palette.Palette;
+import com.botmaker.plugin.api.palette.PaletteSteps;
+import com.botmaker.plugin.api.value.Ref;
 import com.botmaker.java.types.ResolvedType;
 import com.botmaker.java.types.MethodSignature;
 import org.junit.jupiter.api.Test;
@@ -18,21 +19,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * What the menus offer on a catalogued type: the members the catalog does not hide, and the current call's
- * overload whatever the catalog says. {@code @Hidden} hides a member by name, every overload of it.
+ * overload whatever the catalog says. A {@code hidden} step hides a member by name, every overload of it.
  */
 class PaletteCurationTest {
 
-    @Palette(category = "input")
     public static final class Pad {
         public static void press(int key) {}
 
         public static void press(long key) {}
 
-        @Hidden("the raw form a bot never writes")
         public static void raw(String key) {}
     }
 
-    private static final PaletteCuration CURATED = PaletteCuration.of(PaletteCatalog.of(Pad.class));
+    private static final PaletteCuration CURATED = PaletteCuration.of(PaletteCatalog.of(PaletteSteps.of()
+            .offer(Pad.class, Category.of("input"))
+            .hidden((Ref.Void1<String>) Pad::raw, "the raw form a bot never writes")));
 
     private static MethodSignature call(String name, Class<?> param) {
         return new MethodSignature(name, List.of(ResolvedType.of(param)), List.of("key"),

@@ -484,7 +484,7 @@ public class StatementFactory {
         }
     }
 
-    /** Whether {@code l}'s method is a plugin's {@code @EntryPoint}, offered inside {@code main} only. */
+    /** Whether {@code l}'s method is a plugin's entry point, offered inside {@code main} only. */
     private static boolean isEntryPoint(BlockType.LibraryCall l) {
         for (FacadeEntry facade : PluginHost.menuFacades()) {
             // By class name, never by simple name: two plugins may each serve a class of one simple name.

@@ -24,17 +24,27 @@ import java.util.stream.Collectors;
  *
  * <p>A file rather than the agent argument itself: a project's offered classes run to dozens of names, and a
  * command line is shown in process lists and has a length limit. The format is a {@link Properties} file
- * ({@code classes}, {@code traced}, {@code hidden}), so a path with any character in it is escaped for us.
+ * ({@code classes}, {@code traced}, {@code hidden}, {@code untraced}, {@code readsScreen}), so a path with any
+ * character in it is escaped for us.
  *
- * @param botClasses the bot's class directories (or jars); only classes loaded from one of them are rewritten
- * @param traced     binary names of the plugin classes a call into is traced
- * @param hidden     keys the Trace tab hides: a class's binary name, or {@code class#method}
+ * <p>A method is named by its {@link #key}: its declaring class's binary name, {@code #}, its name and its JVM
+ * descriptor, the way the plugins' palettes name it ({@code MemberId}) and a call site can find it.
+ *
+ * @param botClasses  the bot's class directories (or jars); only classes loaded from one of them are rewritten
+ * @param traced      binary names of the plugin classes a call into is traced
+ * @param hidden      keys the Trace tab hides: a class's binary name, or {@code class#method}
+ * @param untraced    the methods a palette leaves out of the trace (the SDK's {@code Bot.run}, which holds the whole
+ *                    run), by {@link #key}
+ * @param readsScreen the methods whose result was read off the screen, marked so a report hides it, by {@link #key}
  */
-public record TracePlan(Set<Path> botClasses, Set<String> traced, Set<String> hidden) {
+public record TracePlan(Set<Path> botClasses, Set<String> traced, Set<String> hidden, Set<String> untraced,
+                        Set<String> readsScreen) {
 
     private static final String CLASSES = "classes";
     private static final String TRACED = "traced";
     private static final String HIDDEN = "hidden";
+    private static final String UNTRACED = "untraced";
+    private static final String READS_SCREEN = "readsScreen";
     private static final String SEPARATOR = ",";
 
     public TracePlan {
@@ -42,6 +52,18 @@ public record TracePlan(Set<Path> botClasses, Set<String> traced, Set<String> hi
                 .collect(Collectors.toUnmodifiableSet());
         traced = Set.copyOf(traced);
         hidden = Set.copyOf(hidden);
+        untraced = Set.copyOf(untraced);
+        readsScreen = Set.copyOf(readsScreen);
+    }
+
+    /** A plan that marks no method. */
+    public TracePlan(Set<Path> botClasses, Set<String> traced, Set<String> hidden) {
+        this(botClasses, traced, hidden, Set.of(), Set.of());
+    }
+
+    /** How this plan names {@code method}: {@code declaringClass#name} and its JVM descriptor. */
+    public static String key(Class<?> declaringClass, String name, String descriptor) {
+        return declaringClass.getName() + "#" + name + descriptor;
     }
 
     /** Whether a call to {@code method} of {@code className} is traced: the class is, and neither it nor the method is hidden. */
@@ -85,6 +107,8 @@ public record TracePlan(Set<Path> botClasses, Set<String> traced, Set<String> hi
                 .collect(Collectors.joining(java.io.File.pathSeparator)));
         properties.setProperty(TRACED, String.join(SEPARATOR, traced));
         properties.setProperty(HIDDEN, String.join(SEPARATOR, hidden));
+        properties.setProperty(UNTRACED, String.join(SEPARATOR, untraced));
+        properties.setProperty(READS_SCREEN, String.join(SEPARATOR, readsScreen));
     }
 
     static void store(Properties properties, Path file) throws IOException {
@@ -108,7 +132,9 @@ public record TracePlan(Set<Path> botClasses, Set<String> traced, Set<String> hi
             classes.add(Path.of(path));
         }
         return new TracePlan(classes, split(properties.getProperty(TRACED, ""), SEPARATOR),
-                split(properties.getProperty(HIDDEN, ""), SEPARATOR));
+                split(properties.getProperty(HIDDEN, ""), SEPARATOR),
+                split(properties.getProperty(UNTRACED, ""), SEPARATOR),
+                split(properties.getProperty(READS_SCREEN, ""), SEPARATOR));
     }
 
     private static Set<String> split(String joined, String separator) {

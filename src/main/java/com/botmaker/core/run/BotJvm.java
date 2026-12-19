@@ -14,6 +14,7 @@ import com.botmaker.runlog.RunLog;
 import com.botmaker.core.run.agent.RunPlan;
 import com.botmaker.core.run.claims.HeldRun;
 import com.botmaker.core.run.agent.TracePlan;
+import com.botmaker.plugin.api.catalog.MemberId;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * The options every JVM Studio starts a bot in takes, in one place because there are two such JVMs — the
@@ -163,8 +165,10 @@ public final class BotJvm {
                                       Optional<Path> hostValues) throws IOException {
         List<String> offered = PluginHost.menuFacades().stream().map(f -> f.type().getName()).toList();
         RunAgentJar.Jars jars = RunAgentJar.jars();
+        PluginHost.TraceMarks marks = PluginHost.traceMarks();
         TracePlan trace = new TracePlan(Set.of(classes), Set.copyOf(offered),
-                settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()));
+                settings == null ? Set.of() : Set.copyOf(settings.hiddenTraceWriters()),
+                keys(marks.untraced()), keys(marks.readsScreen()));
         new RunPlan(trace, Optional.of(config.projectPath().resolve(RunLog.FOLDER)), jars.inner(), runId, registry,
                 hostValues, several, runId.isPresent() ? parameters(config) : List.of()).write(plan);
         List<String> out = new ArrayList<>();
@@ -177,6 +181,12 @@ public final class BotJvm {
     /** Where {@link #runAgent} writes the plan the agent reads once, at the JVM's start. */
     static Path runPlan(ProjectConfig config) {
         return config.compiledOutputPath().resolveSibling("botmaker-run.properties");
+    }
+
+    /** {@code members} as the trace plan names a method ({@link TracePlan#key}). */
+    private static Set<String> keys(Set<MemberId> members) {
+        return members.stream().map(m -> TracePlan.key(m.declaringClass(), m.name(), m.descriptor()))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /**

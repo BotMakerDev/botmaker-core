@@ -58,6 +58,7 @@ class TraceAgentTest {
     @AfterEach
     void restore() {
         TracedCalls.to(null);
+        TracedCalls.marking(new TracePlan(Set.of(), Set.of(), Set.of()));
     }
 
     @Test
@@ -65,7 +66,9 @@ class TraceAgentTest {
         Lines lines = new Lines(true);
         TracedCalls.to(lines);
         TracePlan plan = new TracePlan(Set.of(), Set.of(TracedFixture.class.getName()),
-                Set.of(TracedFixture.class.getName() + "#hiddenOne"));
+                Set.of(TracedFixture.class.getName() + "#hiddenOne"),
+                Set.of(TracePlan.key(TracedFixture.class, "quiet", "()V")), Set.of());
+        TracedCalls.marking(plan);
 
         Class<?> bot = rewritten(BotFixture.class, plan);
         bot.getMethod("run").invoke(null);
@@ -78,7 +81,7 @@ class TraceAgentTest {
                 "poll() → false  again",
                 "add(2, 2) → 4",
                 "fail() threw IllegalStateException: boom",
-                "count([a, b]) → 2"), texts, "twice() is the plugin's own call, quiet() is @Untraced, "
+                "count([a, b]) → 2"), texts, "twice() is the plugin's own call, quiet() is untraced, "
                 + "hiddenOne() is hidden: " + texts);
         assertEquals(4, lines.heard.get(3).count(), "four more polls after the first");
         Heard first = lines.heard.getFirst();

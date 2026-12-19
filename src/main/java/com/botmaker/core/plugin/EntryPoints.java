@@ -23,7 +23,7 @@ import java.util.TreeSet;
 import java.util.function.BiPredicate;
 
 /**
- * The bound plugins' entry points ({@code @EntryPoint}, the SDK's {@code Bot.run}): the call in {@code main}
+ * The bound plugins' entry points (a palette's {@code entryPoint} step, the SDK's {@code Bot.run}): the call in {@code main}
  * that starts a bot. A project whose {@code main} calls none never starts one, and nothing said so until
  * 2026-10-12 — a new SDK bot's {@code main} only prints, and its entry point sat in a submenu.
  */

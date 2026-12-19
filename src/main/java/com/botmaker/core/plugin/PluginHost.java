@@ -14,9 +14,10 @@ import com.botmaker.plugin.api.slot.SlotEditor;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.api.toolbar.ToolbarItem;
 import com.botmaker.plugin.api.catalog.FacadeEntry;
+import com.botmaker.plugin.api.catalog.MemberId;
 import com.botmaker.plugin.api.catalog.PaletteCatalog;
+import com.botmaker.plugin.api.palette.PaletteSteps;
 import com.botmaker.plugin.host.LoadedPlugin;
-import com.botmaker.plugin.host.Palettes;
 import com.botmaker.plugin.host.PluginCoordinate;
 import com.botmaker.plugin.host.PluginLoader;
 import com.botmaker.java.grammar.ValueGrammar;
@@ -26,6 +27,7 @@ import com.botmaker.core.project.PluginFiles;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,9 +71,8 @@ import java.util.stream.Stream;
  * {@code palette.SdkType}, a hand-mirrored enum of the SDK's class list which had the same scope and the
  * same job but no author but us — a class renamed in the SDK broke a menu at runtime instead of this build.
  *
- * <p>Each plugin's share is {@link Palettes#of}: its own {@code catalog()} when it builds one, otherwise the
- * {@code @Palette} classes found in its jar. Both are memoised, because discovery reads the plugin's jar and
- * the menus ask on every open.
+ * <p>Each plugin's share is its {@code catalog()}, read from its palette steps. It is memoised, because a catalog
+ * reflects on every offered class and the menus ask on every open.
  *
  * <h2>One set per project</h2>
  *
@@ -352,7 +353,7 @@ public final class PluginHost {
         }
     }
 
-    /** A type the host declares for one plugin's {@code @Fills} method, with that plugin. */
+    /** A type the host declares for one plugin's {@code fills} step, with that plugin. */
     public record OwnedFilled(PluginCoordinate plugin, String pluginName, FilledType<?> type) implements OwnedSlot {}
 
     /** {@link PluginSet#ownedSlotEditors} of the current set. */
@@ -544,6 +545,30 @@ public final class PluginHost {
     /** The facades the insert menus show, in declaration order — the bundled superset. */
     public static List<FacadeEntry> menuFacades() {
         return bundled().offeredFacades();
+    }
+
+    /**
+     * What the current set's palettes say of a run's trace: the calls left out of it ({@code untraced}) and those
+     * whose result was read off the screen ({@code readsScreen}). A palette that cannot be read marks nothing.
+     */
+    public record TraceMarks(Set<MemberId> untraced, Set<MemberId> readsScreen) {
+        public TraceMarks {
+            untraced = Set.copyOf(untraced);
+            readsScreen = Set.copyOf(readsScreen);
+        }
+    }
+
+    /** {@link TraceMarks} of the current set's plugins. */
+    public static TraceMarks traceMarks() {
+        Set<MemberId> untraced = new HashSet<>();
+        Set<MemberId> readsScreen = new HashSet<>();
+        for (LoadedPlugin plugin : plugins()) {
+            PaletteSteps steps = PluginCalls.quietly(plugin, "build its palette", () -> plugin.plugin().palette());
+            if (steps == null) continue;
+            untraced.addAll(steps.untraced());
+            readsScreen.addAll(steps.readsScreen());
+        }
+        return new TraceMarks(untraced, readsScreen);
     }
 
     /**

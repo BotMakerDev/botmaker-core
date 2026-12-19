@@ -3,15 +3,12 @@
 
 package com.botmaker.core.run.agent;
 
-import java.lang.annotation.Annotation;
 import java.lang.invoke.CallSite;
 import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.Method;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,8 +34,6 @@ public final class TracedCalls {
     private static final long REPORT_AFTER_NANOS = 5_000_000_000L;
     /** The longest a rendered argument or result may be. */
     private static final int MAX_VALUE = 80;
-    private static final String UNTRACED = "com.botmaker.plugin.api.palette.Untraced";
-    private static final String READS_SCREEN = "com.botmaker.plugin.api.palette.ReadsScreen";
     /**
      * Around a result read off the screen: the run log's screen-text marker, {@code com.botmaker.runlog.ScreenText}
      * (this half of the agent names nothing but the JDK; {@code TraceAgentTest} keeps the two equal).
@@ -62,12 +57,14 @@ public final class TracedCalls {
     private static final Set<Repeat> OPEN = ConcurrentHashMap.newKeySet();
     /** Where the lines go: the run agent's inner half, or null for standard error. */
     private static volatile RunLines lines;
+    /** Which methods the plan leaves untraced or marks as read off the screen; none until the agent sets it. */
+    private static volatile TracePlan marks = new TracePlan(Set.of(), Set.of(), Set.of());
 
     private TracedCalls() {}
 
     /**
      * One traced method: what a line is written under, whether there is a result to show, and whether that result
-     * was read off the screen ({@code @ReadsScreen}), marked so a report hides it.
+     * was read off the screen ({@link TracePlan#readsScreen}), marked so a report hides it.
      */
     record Call(Class<?> owner, String method, boolean instance, boolean returnsVoid, boolean readsScreen) {
         String source() {
@@ -85,7 +82,8 @@ public final class TracedCalls {
     }
 
     /**
-     * Links a call site to {@code name} of {@code owner}: traced, unless the method carries {@code @Untraced}.
+     * Links a call site to {@code name} of {@code owner}: traced, unless the plan names the method
+     * {@link TracePlan#untraced}.
      *
      * @param kind {@link CallSites#STATIC}, or {@link CallSites#VIRTUAL} when the site's first argument is the
      *             receiver
@@ -96,12 +94,14 @@ public final class TracedCalls {
         MethodType declared = instance ? type.dropParameterTypes(0, 1) : type;
         MethodHandle target = (instance ? caller.findVirtual(owner, name, declared)
                 : caller.findStatic(owner, name, declared)).asFixedArity().asType(type);
-        Set<String> marks = annotations(owner, name, declared);
-        if (marks.contains(UNTRACED)) return new ConstantCallSite(target);
+        String key = key(owner, name, declared);
+        TracePlan plan = marks;
+        if (plan.untraced().contains(key)) return new ConstantCallSite(target);
         int arity = type.parameterCount();
         MethodHandle spread = target.asSpreader(Object[].class, arity)
                 .asType(MethodType.methodType(Object.class, Object[].class));
-        Call call = new Call(owner, name, instance, type.returnType() == void.class, marks.contains(READS_SCREEN));
+        Call call = new Call(owner, name, instance, type.returnType() == void.class,
+                plan.readsScreen().contains(key));
         MethodHandle traced = MethodHandles.insertArguments(INVOKE, 0, call, spread)
                 .asCollector(Object[].class, arity)
                 .asType(type);
@@ -121,17 +121,23 @@ public final class TracedCalls {
         return result;
     }
 
-    /** The binary names of the called method's annotations, none when it is not a public method of its class. */
-    private static Set<String> annotations(Class<?> owner, String name, MethodType declared) {
+    /**
+     * The plan's {@link TracePlan#key} of the called method, by the class that declares it (a call site names the
+     * class it was called on, a subclass maybe); by {@code owner} when it is not a public method there.
+     */
+    private static String key(Class<?> owner, String name, MethodType declared) {
+        Class<?> declaring = owner;
         try {
-            Method method = owner.getMethod(name, declared.parameterArray());
-            Set<String> names = new HashSet<>();
-            for (Annotation annotation : method.getAnnotations()) names.add(annotation.annotationType().getName());
-            return names;
+            declaring = owner.getMethod(name, declared.parameterArray()).getDeclaringClass();
         } catch (NoSuchMethodException | SecurityException | LinkageError e) {
-            // Not a public method of the class itself: traced, as the plan asked.
-            return Set.of();
+            // Not a public method of the class itself: named on the class called, as the plan has it.
         }
+        return TracePlan.key(declaring, name, declared.toMethodDescriptorString());
+    }
+
+    /** Sets which methods {@code plan} leaves untraced or marks as read off the screen, before any call site links. */
+    static void marking(TracePlan plan) {
+        marks = plan;
     }
 
     private static void returned(Call call, Object[] args, Object result, long nanos) {

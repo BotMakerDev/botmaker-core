@@ -6,7 +6,6 @@ package com.botmaker.core.plugin;
 import com.botmaker.plugin.api.catalog.FacadeEntry;
 import com.botmaker.plugin.api.catalog.PaletteCatalog;
 import com.botmaker.plugin.host.LoadedPlugin;
-import com.botmaker.plugin.host.Palettes;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -70,7 +69,7 @@ final class PluginPalette {
         PaletteCatalog merged = PaletteCatalog.empty();
         for (LoadedPlugin plugin : set) {
             PaletteCatalog offered = PluginCalls.quietly(plugin, "build its palette",
-                    () -> Palettes.of(plugin.plugin()));
+                    () -> plugin.plugin().catalog());
             if (offered != null) merged = merged.mergedWith(offered);
         }
         return merged;

@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Every slot claimant of one set of plugins, in plugin order: the editors and the {@code @Fills} types a UI draws,
+ * Every slot claimant of one set of plugins, in plugin order: the editors and the filled types a UI draws,
  * each in its plugin's place. Merged once, for the set's whole binding.
  */
 final class PluginSlots {

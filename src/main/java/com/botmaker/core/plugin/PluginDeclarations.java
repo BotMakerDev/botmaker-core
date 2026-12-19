@@ -21,9 +21,9 @@ final class PluginDeclarations {
     private PluginDeclarations() {}
 
     /**
-     * What {@code plugin} declares: its own {@code types()}, then one {@link FilledType} per {@code @Fills}
-     * method in its jar whose class it does not declare itself. Throws what {@code types()} throws; a refused
-     * {@code @Fills} method declares nothing ({@link PluginComposition#of} warns of it, once per bind).
+     * What {@code plugin} declares: its own {@code types()}, then one {@link FilledType} per {@code fills} step of
+     * its palette whose class it does not declare itself. Throws what {@code types()} throws; a refused
+     * {@code fills} step declares nothing ({@link PluginComposition#of} warns of it, once per bind).
      */
     static List<PluginType<?>> typesOf(StudioPlugin plugin) {
         List<PluginType<?>> own = plugin.types();

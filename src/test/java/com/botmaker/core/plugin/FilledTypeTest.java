@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What the host declares for a {@code @Fills} method — a fresh value written as the call, nothing to edit — and
+ * What the host declares for a palette's {@code fills} step — a fresh value written as the call, nothing to edit — and
  * the declaration an editor asks for through {@code ValueContext.declared}.
  */
 class FilledTypeTest {

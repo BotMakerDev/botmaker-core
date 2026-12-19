@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A run's trace marks come from the plugins' palette steps** (2026-12-19, plan `2026-12-19-plugin-engine.md`
+  phase 4): `PluginHost.traceMarks()` gathers each plugin's `untraced` and `readsScreen` members, `BotJvm` hands
+  them to the agent in `TracePlan` as `class#name+descriptor` keys, and `TracedCalls` marks a call by its key; no
+  annotation is read. The palette is each plugin's `catalog()`, built from its steps; jar discovery is gone.
 - **A new bot gets the SDK at its new coordinate** (2026-12-19, plan `2026-12-19-sdk-split.md`):
   `com.github.BotMakerDev.botmaker-sdk:sdk-plugin` (`MavenService.SDK_GROUP_ID`, `SDK_ARTIFACT_ID`). A bot on the
   former `com.github.BotMakerDev:botmaker-sdk` is moved by the upgrade, through the plugin's former names.
