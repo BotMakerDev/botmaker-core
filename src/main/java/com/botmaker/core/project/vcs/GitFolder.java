@@ -166,7 +166,7 @@ final class GitFolder {
      * <p>{@code *.bmk} since 2026-10-25: an export written into the project folder (finding N3). Here rather than
      * in the {@code .gitignore} of a project made before, for the same reason as {@code .botmaker/}.
      */
-    private void excludeStudioState() throws IOException {
+    void excludeStudioState() throws IOException {
         Path gitDir = gitDir();
         if (gitDir == null) return;
         Path info = gitDir.resolve("info");

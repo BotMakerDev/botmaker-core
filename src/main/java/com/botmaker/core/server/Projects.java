@@ -23,6 +23,7 @@ import com.botmaker.core.plugin.HostServices;
 import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.UiPort;
+import com.botmaker.core.project.ProjectKind;
 import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.config.AppPaths;
 import com.botmaker.core.run.RunEntries;
@@ -108,6 +109,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
      * thread (and by {@link #close}), read anywhere.
      */
     private volatile Map<Path, OpenProject> opened = Map.of();
+    /**
+     * The open plugin projects by folder, in the order they opened (plan {@code 2026-12-19-plugin-project.md} phase 1),
+     * held until {@code close_project}. Written on the opener's thread (and by {@link #close}), read anywhere.
+     */
+    private volatile Map<Path, OpenPlugin> plugins = Map.of();
     /** The folder a client last opened: the bot Studio shows. On the opener's thread; read anywhere. */
     private volatile Path shown;
     /** The server serving these projects; null in Studio's in-process core and until it runs. */
@@ -144,7 +150,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         this.pilot = pilot;
         tools.watch(event -> watch.feed().told(event, "mcp"));
         tools.bySessions(sessions);
-        tools.resolveBy(this::resolve, this::resolveBot, this::on);
+        tools.resolveBy(this::resolve, this::resolveBot, this::resolveAny, this::on);
         tools.fallback(CoreHome.served(JSON, this, log));
         tools.held(CoreHome.device(JSON));
         tools.lasting(CoreHome.lasting(JSON, this));
@@ -215,6 +221,32 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
      * one open; else refused, naming the open ones (plan 2026-11-29 phase 2).
      */
     ServedTools.Resolved resolve(String named, String session) {
+        // A plugin project the call names, or the session works on, is refused by name: the bot tools act on a bot.
+        Optional<Path> plugin = pluginCalled(named, session);
+        if (plugin.isPresent()) {
+            return ServedTools.Resolved.refused(plugin.get().getFileName() + " is a plugin project: this tool works "
+                    + "on a bot. plugin_engine works on a plugin; open_project opens a bot.");
+        }
+        return resolveBots(named, session);
+    }
+
+    /**
+     * As {@link #resolve}, an open plugin project resolved too: what the tools of
+     * {@link ServedTools#ON_A_PLUGIN} act on.
+     */
+    ServedTools.Resolved resolveAny(String named, String session) {
+        return pluginCalled(named, session).map(ServedTools.Resolved::of).orElseGet(() -> resolveBots(named, session));
+    }
+
+    /** The open plugin project {@code named} names, else, with none named, the one {@code session} works on. */
+    private Optional<Path> pluginCalled(String named, String session) {
+        Map<Path, OpenPlugin> now = plugins;
+        if (named != null) return now.keySet().stream().filter(dir -> names(dir, named)).findFirst();
+        return sessions.current(session).filter(now::containsKey);
+    }
+
+    /** {@link #resolve} over the open bots alone. */
+    private ServedTools.Resolved resolveBots(String named, String session) {
         Map<Path, OpenProject> now = opened;
         if (named != null) {
             List<Path> matching = now.keySet().stream().filter(dir -> names(dir, named)).toList();
@@ -249,7 +281,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
      */
     ServedTools.Resolved resolveBot(String named, String session) {
         ServedTools.Resolved open = resolve(named, session);
-        if (named == null || open.refused() == null || opened.keySet().stream().anyMatch(dir -> names(dir, named))) {
+        if (named == null || open.refused() == null || opened.keySet().stream().anyMatch(dir -> names(dir, named))
+                || pluginCalled(named, session).isPresent()) {
             return open;
         }
         return botFolder(named).map(ServedTools.Resolved::of).orElse(open);
@@ -263,7 +296,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             Path dir = (given.isAbsolute() ? given : root.resolve(given)).toAbsolutePath().normalize();
             // A name stays inside the projects folder; a folder outside it is named by its absolute path.
             if (!given.isAbsolute() && !dir.startsWith(root)) return Optional.empty();
-            return Files.isRegularFile(dir.resolve("pom.xml")) ? Optional.of(dir) : Optional.empty();
+            // A plugin's repository is no bot to run, open or not.
+            return ProjectKind.of(dir) == ProjectKind.BOT ? Optional.of(dir) : Optional.empty();
         } catch (RuntimeException notAPath) {
             return Optional.empty();
         }
@@ -640,6 +674,10 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         // Every open comes here, whichever client or route asked: a plugin's folder of this PC is never one.
         Optional<String> owned = HostFolders.ownedByAPlugin(dir);
         if (owned.isPresent()) return Opening.refused(owned.get());
+        if (ProjectKind.of(dir) == ProjectKind.PLUGIN) {
+            return Opening.refused(dir.getFileName() + " is a plugin project, not a bot: the MCP's open_project opens "
+                    + "it for plugin_engine.");
+        }
         OpenProject already = opened.get(dir);
         if (already != null) {
             last(already);
@@ -870,9 +908,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
 
     @Override
     public String open(Path dir) {
-        Path wanted = dir.toAbsolutePath().normalize();
         // Read here: the opener's thread is bound to no session.
         Optional<String> session = ServedTools.callingSession();
+        Optional<Path> plugin = ProjectKind.pluginRepository(dir);
+        if (plugin.isPresent()) return openPlugin(plugin.get(), session);
+        Path wanted = dir.toAbsolutePath().normalize();
         Optional<String> refused = inTurnAwaited(() -> {
             Opening opening = opened(wanted);
             if (opening.refused().isPresent()) return opening.refused();
@@ -894,6 +934,49 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
         List<Path> open = projectDirs();
         return openedAnswer(wanted, open, session.isPresent()) + staleNote();
+    }
+
+    /**
+     * The plugin repository {@code wanted} open, held until {@code close_project}, and the calling session's own (plan
+     * {@code 2026-12-19-plugin-project.md} phase 1). The bot tools refuse it ({@link #resolve}).
+     */
+    private String openPlugin(Path wanted, Optional<String> session) {
+        Optional<String> refused = inTurnAwaited(() -> {
+            if (!plugins.containsKey(wanted)) {
+                OpenPlugin open;
+                try {
+                    open = OpenPlugin.open(wanted);
+                } catch (IOException | RuntimeException e) {
+                    return Optional.of(wanted.getFileName() + " could not be opened: " + said(e));
+                }
+                Map<Path, OpenPlugin> now = new LinkedHashMap<>(plugins);
+                now.put(wanted, open);
+                plugins = Collections.unmodifiableMap(now);
+            }
+            session.ifPresent(id -> sessions.opened(id, wanted));
+            return Optional.<String>empty();
+        });
+        if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
+        return wanted.getFileName() + " is a plugin project, open in BotMaker's core: plugin_engine works on it, "
+                + "the bot tools refuse it; name a bot by project for them, or open_project it again.";
+    }
+
+    /** The open plugin project of {@code dir}. */
+    Optional<OpenPlugin> plugin(Path dir) {
+        return Optional.ofNullable(plugins.get(dir.toAbsolutePath().normalize()));
+    }
+
+    /** {@code plugin} closed and forgotten. On the opener's thread, and by {@link #close}. */
+    private void close(OpenPlugin plugin) {
+        Map<Path, OpenPlugin> now = new LinkedHashMap<>(plugins);
+        now.remove(plugin.directory(), plugin);
+        plugins = Collections.unmodifiableMap(now);
+        sessions.closed(plugin.directory());
+        try {
+            plugin.close();
+        } catch (IOException e) {
+            System.err.println("[core] " + plugin.directory().getFileName() + "'s lock: " + e.getMessage());
+        }
     }
 
     private String openedAnswer(Path wanted, List<Path> open, boolean bySession) {
@@ -1102,18 +1185,27 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         // The opener's thread carries no call: the call's project and session cross by hand.
         String session = ServedTools.callingSession().orElse(null);
         Path dir = ServedTools.calledOn().orElseGet(() -> {
-            OpenProject called = called();
-            return called == null ? null : called.directory();
+            // A plugin project too: close_project closes either kind.
+            ServedTools.Resolved on = resolveAny(null, session);
+            if (on.refused() != null) throw new IllegalArgumentException(on.refused());
+            return on.dir();
         });
         if (dir == null) throw new IllegalArgumentException("No project is open.");
         return inTurnAwaited(() -> {
+            OpenPlugin plugin = plugins.get(dir);
             OpenProject project = opened.get(dir);
-            if (project == null) throw new IllegalArgumentException(dir.getFileName() + " is not open.");
+            if (project == null && plugin == null) throw new IllegalArgumentException(dir.getFileName() + " is not open.");
             if (!force && sessions.heldByOthers(session).contains(dir)) {
                 throw new IllegalArgumentException("Another assistant session works on " + dir.getFileName()
                         + ": close it there, or with force.");
             }
-            String words = closed(project, keepRun);
+            String words;
+            if (plugin != null) {
+                close(plugin);
+                words = dir.getFileName() + " is closed.";
+            } else {
+                words = closed(project, keepRun);
+            }
             sessions.released(session, dir);
             return words;
         });
@@ -1186,6 +1278,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         }
         attached.clear();
         for (OpenProject project : List.copyOf(opened.values()).reversed()) close(project);
+        for (OpenPlugin plugin : List.copyOf(plugins.values())) close(plugin);
         PluginHost.show(null);
         // The home plugins' jars stay open while bound, which on Windows keeps them from being replaced.
         if (homeBound) {

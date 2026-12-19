@@ -6,6 +6,7 @@ package com.botmaker.core.assist;
 import com.botmaker.cli.PluginEngine;
 import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.project.ProjectInfo;
+import com.botmaker.core.project.ProjectKind;
 import com.botmaker.core.project.ProjectManager;
 import com.botmaker.core.project.StudioProjectSettings;
 import com.botmaker.core.run.claims.RunRegistry;
@@ -19,7 +20,9 @@ import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -204,8 +207,13 @@ public final class CoreHome {
     }
 
     private static String listProjects() {
-        List<ProjectInfo> projects = new ProjectManager().listProjects();
+        ProjectManager manager = new ProjectManager();
+        Map<Path, ProjectInfo> projects = new LinkedHashMap<>();
+        manager.listProjects().forEach(p -> projects.put(p.projectPath(), p));
+        manager.listPluginProjects().forEach(p -> projects.putIfAbsent(p.projectPath(), p));
         if (projects.isEmpty()) return "No project yet: Studio's bot list makes one.";
-        return String.join("\n", projects.stream().map(p -> p.name() + "  " + p.projectPath()).toList());
+        // A plugin project says so: the bot tools refuse it (plan 2026-12-19-plugin-project.md phase 1).
+        return String.join("\n", projects.values().stream().map(p -> p.name() + "  " + p.projectPath()
+                + (ProjectKind.of(p.projectPath()) == ProjectKind.PLUGIN ? "  (plugin)" : "")).toList());
     }
 }

@@ -166,6 +166,15 @@ public final class ProjectVcs {
         folder.init(origin, label);
     }
 
+    /**
+     * Keeps Studio's state ({@code .botmaker/}) out of every version through the repository's own exclude file, which
+     * no version carries; nothing without a repository. A plugin project opened in place (plan
+     * {@code 2026-12-19-plugin-project.md} phase 1) writes its lock there and has a {@code .gitignore} of its own.
+     */
+    public void keepStudioStateOut() throws IOException {
+        folder.excludeStudioState();
+    }
+
     /** Lazily initializes the repo (migrating an older project) if it isn't one yet. */
     public void ensureInitialized() throws IOException {
         folder.ensureInitialized();

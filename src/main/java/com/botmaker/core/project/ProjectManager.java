@@ -56,6 +56,30 @@ public class ProjectManager {
         return listProjectsUnder(root);
     }
 
+    /**
+     * The plugin repositories directly under the projects root ({@link ProjectKind#PLUGIN}), which
+     * {@link #listProjects()} leaves out when their root holds no sources (plan {@code 2026-12-19-plugin-project.md}
+     * phase 1).
+     */
+    public List<ProjectInfo> listPluginProjects() {
+        if (!Files.isDirectory(root)) return List.of();
+        try (Stream<Path> paths = Files.list(root)) {
+            return paths.filter(Files::isDirectory).filter(dir -> ProjectKind.of(dir) == ProjectKind.PLUGIN)
+                    .map(dir -> dir.toAbsolutePath().normalize()).flatMap(dir -> {
+                        try {
+                            LocalDateTime modified = LocalDateTime.ofInstant(
+                                    Files.getLastModifiedTime(dir).toInstant(), ZoneId.systemDefault());
+                            return Stream.of(new ProjectInfo(dir.getFileName().toString(), dir, modified));
+                        } catch (IOException unreadable) {
+                            return Stream.empty();
+                        }
+                    }).toList();
+        } catch (IOException e) {
+            System.err.println("Error listing plugin projects: " + e.getMessage());
+            return List.of();
+        }
+    }
+
     /** Lists archived (soft-deleted) projects, in the same shape as {@link #listProjects()}. */
     public List<ProjectInfo> listArchivedProjects() {
         return listProjectsUnder(archiveRoot);

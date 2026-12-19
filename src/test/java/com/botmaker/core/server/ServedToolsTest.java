@@ -164,7 +164,7 @@ class ServedToolsTest {
         FakeClient studio = new FakeClient(tools);
         AtomicReference<Path> studioOn = new AtomicReference<>(a);
         tools.resolveBy((named, session) -> ServedTools.Resolved.of(a),
-                (named, session) -> ServedTools.Resolved.of(a),
+                (named, session) -> ServedTools.Resolved.of(a), (named, session) -> ServedTools.Resolved.of(a),
                 channel -> Optional.of(studioOn.get()));
         tools.plugins(a, List.of(SyncToolSpecification.builder()
                 .tool(json.readValue(tool("sdk_click"), McpSchema.Tool.class))
@@ -230,7 +230,7 @@ class ServedToolsTest {
     private static void resolving(ServedTools tools, McpSessions sessions, Path shown, Channel client, Path its) {
         ServedTools.Which which = (named, session) -> ServedTools.Resolved.of(named != null
                 ? Path.of("/bots", named) : sessions.current(session).orElse(shown));
-        tools.resolveBy(which, which, channel -> channel == client ? Optional.of(its) : Optional.empty());
+        tools.resolveBy(which, which, which, channel -> channel == client ? Optional.of(its) : Optional.empty());
     }
 
     private static McpSchema.CallToolResult callAs(String session, ServedTools tools, String tool,
@@ -475,7 +475,7 @@ class ServedToolsTest {
         return bot(projects, "mybot");
     }
 
-    private static Path bot(Path projects, String name) throws IOException {
+    static Path bot(Path projects, String name) throws IOException {
         Path project = projects.resolve(name);
         String type = Character.toUpperCase(name.charAt(0)) + name.substring(1);
         Path source = project.resolve("src/main/java/com/" + name + "/" + type + ".java");

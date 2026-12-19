@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin project opens in the core** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 1): `ProjectKind`
+  (`BOT`, `PLUGIN`, `UNKNOWN`) reads a folder's poms; `open_project` on a plugin's repository, or its `-plugin`
+  module, holds it as an `OpenPlugin` (its lock, its history, one engine call at a time) beside the open bots. Every
+  bot tool refuses it by name ("… is a plugin project: this tool works on a bot"), `close_project` closes it, and
+  `list_projects` lists the plugin repositories under the projects folder, marked `(plugin)`. A client's bot open of a
+  plugin folder is refused.
 - **`plugin_engine`, the plugin engine as an MCP tool** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 9):
   `check`, `fix` and `point` on a plugin folder given by `path`, with no bot open, answering as
   `botmaker plugin check` and `plugin fix` print (the cli's `PluginEngine`). Served with the lasting tools.

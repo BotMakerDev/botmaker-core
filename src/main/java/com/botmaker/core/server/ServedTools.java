@@ -75,6 +75,11 @@ public final class ServedTools {
      */
     static final Set<String> ANY_BOT = Set.of("run_bot", "stop", "run_state", "read_trace");
     /**
+     * The tools of {@link #ON_A_PROJECT} that act on an open plugin project too (plan
+     * {@code 2026-12-19-plugin-project.md} phase 1); every other refuses one, saying it works on a bot.
+     */
+    static final Set<String> ON_A_PLUGIN = Set.of("close_project");
+    /**
      * A client's tools any session may call, whatever bot it works on: the client's window ({@code ui},
      * {@code quit_studio}, {@code show_project}), and what acts on no open bot.
      */
@@ -130,6 +135,8 @@ public final class ServedTools {
     private volatile Which projects = (named, session) -> Resolved.NONE_OPEN;
     /** As {@link #projects}, a named bot that is not open found too: the tools of {@link #ANY_BOT}. */
     private volatile Which bots = (named, session) -> Resolved.NONE_OPEN;
+    /** As {@link #projects}, an open plugin project resolved too: the tools of {@link #ON_A_PLUGIN}. */
+    private volatile Which any = (named, session) -> Resolved.NONE_OPEN;
     /** The bot a client is on; empty on none. */
     private volatile Function<Channel, Optional<Path>> on = channel -> Optional.empty();
     private volatile McpSessions sessions = new McpSessions(Clock.systemUTC());
@@ -191,9 +198,10 @@ public final class ServedTools {
     }
 
     /** Which open project each call acts on, and the bot each client is on, from now on. */
-    void resolveBy(Which projects, Which bots, Function<Channel, Optional<Path>> on) {
+    void resolveBy(Which projects, Which bots, Which any, Function<Channel, Optional<Path>> on) {
         this.projects = projects;
         this.bots = bots;
+        this.any = any;
         this.on = on;
     }
 
@@ -465,7 +473,7 @@ public final class ServedTools {
         String name = tool.tool().name();
         if (!ON_A_PROJECT.contains(name)) return tool;
         return kept("core:" + name, withProject(tool.tool()), was, (exchange, request) -> {
-            Resolved to = (ANY_BOT.contains(name) ? bots : projects)
+            Resolved to = (ANY_BOT.contains(name) ? bots : ON_A_PLUGIN.contains(name) ? any : projects)
                     .resolve(named(request), callingSession().orElse(null));
             if (to.refused() != null) return failed(to.refused());
             // None open: the tool says so in its own words.
