@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   bot tool refuses it by name ("… is a plugin project: this tool works on a bot"), `close_project` closes it, and
   `list_projects` lists the plugin repositories under the projects folder, marked `(plugin)`. A client's bot open of a
   plugin folder is refused.
+- **Versions in a submodule are tested** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 2):
+  `SubmoduleVersionsTest` saves, lists, reverts and pushes a version of a project whose `.git` is a file, and checks
+  the umbrella's history is untouched. No behaviour changed: the history already followed `gitdir:`.
 - **`plugin_engine`, the plugin engine as an MCP tool** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 9):
   `check`, `fix` and `point` on a plugin folder given by `path`, with no bot open, answering as
   `botmaker plugin check` and `plugin fix` print (the cli's `PluginEngine`). Served with the lasting tools.
