@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -85,6 +86,18 @@ class ProjectDirectoryTest {
         assertEquals("botmaker-gamebot", read.getLastOpenedProject(),
                 "the name is still written, so an older Studio reading this file still has one");
         assertEquals(List.of(outside), read.getRecentProjects().stream().map(ProjectPreferences.ProjectEntry::directory).toList());
+    }
+
+    @Test
+    void aPluginWindowsFilterIsKeptByItsFolder() {
+        Path file = tmp.resolve("botmaker-config.json");
+        ProjectPreferences prefs = new ProjectPreferences();
+        prefs.getPluginFilters().put(tmp.resolve("greeter").toString(), Map.of("search", "greet", "sort", "name"));
+        prefs.write(file);
+
+        ProjectPreferences read = ProjectPreferences.read(file);
+        assertEquals(Map.of("search", "greet", "sort", "name"),
+                read.getPluginFilters().get(tmp.resolve("greeter").toString()));
     }
 
     @Test

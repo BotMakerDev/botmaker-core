@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **The plugin window's filter is kept** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 4):
+  `ProjectPreferences.pluginFilter(repository)` and `savePluginFilter(repository, fields)` keep it by the plugin
+  repository's folder in `botmaker-config.json` (`pluginFilters`), each field as Studio's `PluginFilter` writes it.
 - **A plugin edit's answer is short, and its stages are told** (2026-12-19, plan
   `2026-12-19-plugin-window-guidance.md` phase 2): `CoreEvent.PluginViewed.said` holds one line per edit (the engine's
   `Answer.summary()`, then a try's reinstall), and its new `report` the edit's whole report, for a client to show on

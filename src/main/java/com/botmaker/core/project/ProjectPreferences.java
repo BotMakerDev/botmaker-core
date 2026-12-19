@@ -78,6 +78,12 @@ public class ProjectPreferences {
      * sheet shows once per bot (2026-10-25). A file the catalog does not pin asks every time.
      */
     private List<String> trustedBots = new ArrayList<>();
+    /**
+     * The plugin window's filter and sort, by the plugin repository's absolute folder (2026-12-19, plan
+     * {@code 2026-12-19-plugin-window-guidance.md} phase 4): each field by its name, its value as Studio's
+     * {@code PluginFilter} writes it. A reopened window starts on it.
+     */
+    private Map<String, Map<String, String>> pluginFilters = new LinkedHashMap<>();
 
     public ProjectPreferences() {}
 
@@ -101,6 +107,10 @@ public class ProjectPreferences {
     public List<String> getTrustedBots() { return trustedBots; }
     public void setTrustedBots(List<String> keys) {
         this.trustedBots = keys == null ? new ArrayList<>() : new ArrayList<>(keys);
+    }
+    public Map<String, Map<String, String>> getPluginFilters() { return pluginFilters; }
+    public void setPluginFilters(Map<String, Map<String, String>> filters) {
+        this.pluginFilters = filters == null ? new LinkedHashMap<>() : new LinkedHashMap<>(filters);
     }
     public List<String> getPinnedStatements() { return pinnedStatements; }
     public void setPinnedStatements(List<String> ids) {
@@ -273,6 +283,33 @@ public class ProjectPreferences {
         prefs.save();
     }
 
+
+    /** The plugin window's kept filter of the repository {@code repository}, by field; empty when none was kept. */
+    public static Map<String, String> pluginFilter(Path repository) {
+        Map<String, String> kept = load().getPluginFilters().get(key(repository));
+        if (kept == null) return Map.of();
+        // A hand-edited file may hold a null: that field reads as the default.
+        Map<String, String> fields = new LinkedHashMap<>();
+        kept.forEach((name, value) -> {
+            if (name != null && value != null) fields.put(name, value);
+        });
+        return fields;
+    }
+
+    /** Keeps {@code fields} as the plugin window's filter of {@code repository}; empty forgets it. */
+    public static void savePluginFilter(Path repository, Map<String, String> fields) {
+        ProjectPreferences prefs = load();
+        if (fields.isEmpty()) {
+            prefs.getPluginFilters().remove(key(repository));
+        } else {
+            prefs.getPluginFilters().put(key(repository), new LinkedHashMap<>(fields));
+        }
+        prefs.save();
+    }
+
+    private static String key(Path repository) {
+        return repository.toAbsolutePath().normalize().toString();
+    }
 
     /** The persisted main-window geometry, or {@code null} if never saved. */
     public static WindowState loadWindowState() {
