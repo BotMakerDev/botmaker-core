@@ -679,8 +679,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         Optional<String> owned = HostFolders.ownedByAPlugin(dir);
         if (owned.isPresent()) return Opening.refused(owned.get());
         if (ProjectKind.of(dir) == ProjectKind.PLUGIN) {
-            return Opening.refused(dir.getFileName() + " is a plugin project, not a bot: the MCP's open_project opens "
-                    + "it for plugin_engine.");
+            return Opening.refused(dir.getFileName() + " is a plugin project, not a bot: Studio's plugin window looks "
+                    + "at it (Request.PluginLook), the MCP's open_project opens it for plugin_engine.");
         }
         OpenProject already = opened.get(dir);
         if (already != null) {

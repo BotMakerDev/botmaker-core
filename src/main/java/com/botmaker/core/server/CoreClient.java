@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.dashboard.DashboardAccess;
 import com.botmaker.core.edit.Edit;
@@ -99,6 +100,21 @@ public final class CoreClient implements AutoCloseable {
     public EditResult open(Path project) throws IOException {
         return ask(new Request.Open(ids.incrementAndGet(), project.toAbsolutePath().normalize().toString()),
                 OPEN_TIMEOUT);
+    }
+
+    /**
+     * The plugin project in {@code plugin} opened when it is not, and its view told to this channel now and after each
+     * read as {@link CoreEvent.PluginViewed}; see {@link Request.PluginLook}.
+     */
+    public EditResult pluginLook(Path plugin) throws IOException {
+        return ask(new Request.PluginLook(ids.incrementAndGet(), plugin.toAbsolutePath().normalize().toString()),
+                OPEN_TIMEOUT);
+    }
+
+    /** {@code edits} made on the open plugin in {@code plugin}, as read at {@code seenVersion}; see {@link Request.PluginEdit}. */
+    public EditResult pluginEdit(Path plugin, List<GlueEdit> edits, long seenVersion) throws IOException {
+        return ask(new Request.PluginEdit(ids.incrementAndGet(), plugin.toAbsolutePath().normalize().toString(), edits,
+                seenVersion), OPEN_TIMEOUT);
     }
 
     /** Makes {@code file}, by its path below the bot's source root, the open file. */

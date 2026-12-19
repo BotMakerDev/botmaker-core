@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`CoreClient.pluginLook` and `pluginEdit`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 5): a client's
+  side of phase 4's requests; Studio's plugin window looks through it.
 - **A plugin project's channel** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 4): `Request.PluginLook`
   opens a plugin project when it is not and tells the channel its view (`CoreEvent.PluginViewed`, the cli engine's
   `PluginView` with a version) now and after each read; `Request.PluginEdit` writes typed `GlueEdit`s, refused when
