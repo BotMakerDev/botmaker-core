@@ -274,3 +274,9 @@ per user.
   link whose bot would break it is not kept. `SourceWritesTest` names every class that writes a file, with why; a new
   writer goes through `SourceWriter` or onto that list.
 - `botmaker-studio-api` is a plain dependency here: the core is a host, like Studio.
+- **A project has a kind** (2026-12-19, umbrella `docs/refactor/24-plugin-platform.md` §18): `ProjectKind.of(folder)`
+  says `BOT` or `PLUGIN`, and an open plugin is an `OpenPlugin` beside the open bots, never a mode of `OpenProject`.
+  A tool or request that works on a bot gets its project from `Projects.resolve` (or `resolveBot`), which refuses a
+  plugin by name; a new bot tool goes through it, never around it. What a plugin project gets is the engine's view
+  and edits (`Request.PluginLook`/`PluginEdit`/`PluginTry`, `CoreEvent.PluginViewed`), its versions and its publish
+  (`PublishRequest.kind()`).
