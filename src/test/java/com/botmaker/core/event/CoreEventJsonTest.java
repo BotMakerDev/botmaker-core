@@ -117,7 +117,7 @@ class CoreEventJsonTest {
         return new PluginView(List.of(type), List.of(new PluginView.KindView(GlueKind.TYPES, List.of(gap),
                 List.of(shape))), Map.of(GapKind.UNSHAPED_FACTORY, 1, GapKind.NO_REF, 0),
                 List.of(new CheckFile.Finding(new CheckFile.Line(3, "com.acme.Gone", "kept"), "names nothing")),
-                List.of(value), "", "");
+                List.of(value), "", "", List.of(gap));
     }
 
     @Test

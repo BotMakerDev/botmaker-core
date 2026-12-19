@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`PluginViewed` names the easy gaps** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 7): its view carries
+  the cli engine's `PluginView.easy`, round-tripped in `CoreEventJsonTest`.
 - **A plugin edit fixes a gap or adds a call fact** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 6): the
   engine's `GlueEdit.Fix` and `GlueEdit.AddFact` cross `Request.PluginEdit` like the other edits, and each type of
   `PluginViewed` lists its library members with their roles.
