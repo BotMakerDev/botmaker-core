@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A new bot gets the SDK at its new coordinate** (2026-12-19, plan `2026-12-19-sdk-split.md`):
   `com.github.BotMakerDev.botmaker-sdk:sdk-plugin` (`MavenService.SDK_GROUP_ID`, `SDK_ARTIFACT_ID`). A bot on the
   former `com.github.BotMakerDev:botmaker-sdk` is moved by the upgrade, through the plugin's former names.
+- The local builds a dev-mode project offers skip the example plugin at its new coordinate,
+  `com.github.BotMakerDev.botmaker-plugin-archetype:greeter-plugin` (2026-12-19).
 
 ### Added
 

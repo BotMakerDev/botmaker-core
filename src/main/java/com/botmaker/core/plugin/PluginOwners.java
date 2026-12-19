@@ -136,13 +136,14 @@ public final class PluginOwners {
      * Whether a loaded plugin answers for the folder id {@code id}. A plugin has had no id since 2026-10-27; the
      * folder was its id, so a plugin claims it when the id is a package its class is in or under
      * (the SDK's root package for its {@code plugin.SdkPlugin}), or when the id's last segment is
-     * the artifactId's last word ({@code com.botmaker.basics} for {@code botmaker-plugin-basics}); and its own
-     * {@link #folder} by its coordinate ({@code com_github_botmakerdev.botmaker_sdk}).
+     * the artifactId's last word, less a trailing {@code -plugin} ({@code com.botmaker.basics} for
+     * {@code botmaker-plugin-basics} and {@code basics-plugin}); and its own {@link #folder} by its coordinate
+     * ({@code com_github_botmakerdev.botmaker_sdk}).
      */
     private static boolean isLoaded(String id) {
         String last = id.substring(id.lastIndexOf('.') + 1);
         for (LoadedPlugin plugin : PluginHost.plugins()) {
-            String artifact = plugin.coordinate().artifactId();
+            String artifact = plugin.coordinate().artifactId().replaceFirst("-plugin$", "");
             if (id.equals(ManagedHolders.segment(plugin.coordinate()))
                     || plugin.plugin().getClass().getName().startsWith(id + ".")
                     || last.equalsIgnoreCase(artifact.substring(artifact.lastIndexOf('-') + 1))) return true;

@@ -46,7 +46,7 @@ class LocalBuildsTest {
 
     @Test
     void theArchetypesExamplePluginIsATemplateNotABuild() throws Exception {
-        install("com/github/BotMakerDev", "botmaker-plugin-archetype", "0.5.1-SNAPSHOT", true, 2000);
+        install("com/github/BotMakerDev/botmaker-plugin-archetype", "greeter-plugin", "0.5.1-SNAPSHOT", true, 2000);
         install("com/example", "greetings", "0.1.0-SNAPSHOT", true, 1000);
 
         assertEquals(List.of("com.example:greetings"),

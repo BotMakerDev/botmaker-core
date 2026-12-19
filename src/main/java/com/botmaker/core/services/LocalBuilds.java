@@ -43,7 +43,7 @@ public final class LocalBuilds {
     }
 
     /** The example plugin {@code botmaker plugin new} copies: a template, never offered as a build. */
-    static final String EXAMPLE = "com.github.BotMakerDev:botmaker-plugin-archetype";
+    static final String EXAMPLE = "com.github.BotMakerDev.botmaker-plugin-archetype:greeter-plugin";
 
     private LocalBuilds() {}
 
