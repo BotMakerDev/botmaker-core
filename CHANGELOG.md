@@ -70,6 +70,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A plugin's showcase bot** (2026-12-20, plan `2026-12-19-plugin-window-guidance.md` phase 7): `server.Showcases`
+  makes `<config>/showcases/<g>/<a>/` on first use, a blank bot of this PC pinned to the plugin's local build, dev mode
+  on, a git project with each fill a commit; a second use reuses it and moves its pin. `ShowcaseFill` writes the
+  plugin's declared `Showcase` steps when it is made (a step that fails is left out and said) and, on every bind,
+  `com.showcase.Looks`: one `static void <type>()` per plugin type holding a local set to its declared sample, else
+  its fresh value, else none, said. `Request.PluginShowcase` asks for it (`CoreClient.pluginShowcase`);
+  `CoreEvent.PluginViewed.showcase` carries its folder, empty before it is asked, and each accepted edit installs the
+  plugin and binds the showcase again, off the plugin's own lock. The showcase opens held and prepared, as
+  `open_project` opens a bot, closes with its plugin, and counts as new until a fill succeeds. The plugin must be at a
+  `-SNAPSHOT` version.
 - **A bot follows a renamed plugin** (2026-12-19, `24` §10 *Former names*): adding a plugin whose pom names an
   installed plugin in `botmaker.plugin.formerly` removes the old entry (`MavenService.Shadowed.Why.RENAMED`); at the
   bind the values on this PC name the new coordinate (`BotValues.followRenamed`, its identities and calls too) and

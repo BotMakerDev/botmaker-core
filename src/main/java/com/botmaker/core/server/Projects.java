@@ -479,6 +479,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                     .start(() -> answer(channel, edit.id(), pluginEdit(edit)));
             case Request.PluginTry attempt -> Thread.ofVirtual().name("core-plugin-try")
                     .start(() -> answer(channel, attempt.id(), pluginTry(attempt)));
+            case Request.PluginShowcase asked -> Thread.ofVirtual().name("core-plugin-showcase")
+                    .start(() -> answer(channel, asked.id(), pluginShowcase(asked)));
             // Home's run page: with or without a project, on a thread of its own, as a compile takes a while.
             case Request.StartRuns start -> Thread.ofVirtual().name("core-start-runs").start(() -> {
                 EditResult result;
@@ -1027,6 +1029,56 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         }
     }
 
+    /**
+     * {@link Request.PluginShowcase} on the open plugin it names: its showcase bot opened here, or loaded again when it
+     * is open, then filled.
+     */
+    private EditResult pluginShowcase(Request.PluginShowcase asked) {
+        try {
+            Path repository = ProjectKind.pluginRepository(Path.of(asked.plugin()).toAbsolutePath().normalize())
+                    .orElseThrow(() -> new IllegalArgumentException(asked.plugin() + " holds no plugin."));
+            return plugin(repository).map(p -> p.showcase(Showcases.ofThisPc(), PluginTry.Installer.maven(),
+                            this::showcaseBound))
+                    .orElseGet(() -> new EditResult.Refused(repository.getFileName() + " is not open: look at it first."));
+        } catch (IllegalArgumentException refused) {
+            return new EditResult.Refused(refused.getMessage());
+        } catch (RuntimeException | LinkageError failed) {
+            return new EditResult.Refused("The showcase could not be made: " + failed);
+        }
+    }
+
+    /** The showcase {@code ready} names, opened or loaded again on the plugin's new build, then filled. */
+    private List<String> showcaseBound(Showcases.Ready ready) throws IOException {
+        Path dir = ready.folder().toAbsolutePath().normalize();
+        Optional<OpenProject> open = project(dir);
+        OpenProject project;
+        if (open.isPresent()) {
+            project = open.get();
+            EditResult reloaded = project.ask(new Request.Reload(0)).join();
+            if (reloaded instanceof EditResult.Refused(String why)) throw new IOException(why);
+        } else {
+            // Opened as the MCP's open_project opens a bot: held, so no client's leaving closes it, and prepared. Its
+            // plugin's close closes it.
+            Opening opening = inTurnAwaited(() -> {
+                Opening opened = opened(dir);
+                if (opened.refused().isPresent()) return opened;
+                held.add(opened.project());
+                if (opened.fresh()) {
+                    try {
+                        prepare(opened.project());
+                    } catch (RuntimeException | LinkageError failed) {
+                        close(opened.project());
+                        return Opening.refused(dir.getFileName() + " could not be opened: " + said(failed));
+                    }
+                }
+                return opened;
+            });
+            if (opening.refused().isPresent()) throw new IOException(opening.refused().get());
+            project = opening.project();
+        }
+        return Showcases.fill(project, ready);
+    }
+
     /** The bot in {@code dir} resolved and bound again when it is open here, as its Reload plugins does. */
     private void reloadBot(Path dir) {
         project(dir).ifPresent(open -> open.ask(new Request.Reload(0)));
@@ -1048,6 +1100,14 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         } catch (IOException e) {
             System.err.println("[core] " + plugin.directory().getFileName() + "'s lock: " + e.getMessage());
         }
+        // Its showcase goes with it, unless a client took it up or it runs.
+        plugin.showcaseFolder().map(dir -> opened.get(dir.toAbsolutePath().normalize()))
+                .filter(showcase -> showcase.unattended() && !showcase.running())
+                .ifPresent(showcase -> {
+                    held.remove(showcase);
+                    showcase.drain();
+                    close(showcase);
+                });
     }
 
     private String openedAnswer(Path wanted, List<Path> open, boolean bySession) {

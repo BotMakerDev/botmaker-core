@@ -62,6 +62,8 @@ class SourceWritesTest {
             entry("plugin/HostProject.java", "a plugin's project of this PC: its pom and classes"),
             entry("plugin/HostFolderRename.java", "a renamed plugin's project of this PC, copied from its former one"),
             entry("plugin/ValueProject.java", "a private project's .gitignore and .gitattributes"),
+            entry("server/Showcases.java", "a plugin's showcase bot of this PC: its first class and pom"),
+            entry("server/ShowcaseFill.java", "a showcase's copies of the plugin's files"),
             entry("run/variant/Variants.java", "a run's variant sources and classes, below target/"),
             entry("calls/CatalogReleases.java", "a called release's downloaded .bmk, moved into ~/.m2"),
             entry("calls/LinkedLibraries.java", "a library-bot's compiled classes and pom, below target/"),

@@ -643,6 +643,16 @@ public final class HostPluginValues implements PluginValues {
                 .toList();
     }
 
+    /**
+     * {@code expr} written as Java by the bound grammar, naming the bot's constants and parameters where it holds them;
+     * empty when the grammar cannot write it. What the showcase bot's {@code Looks} class holds (plan
+     * {@code 2026-12-19-plugin-window-guidance.md} phase 7).
+     */
+    public Optional<JavaValue> written(Expr<?> expr) {
+        if (expr == null) return Optional.empty();
+        return ConstantValues.write(PluginHost.grammar(), names(), expr, null);
+    }
+
     /** The bot's constants and parameters, as a written expression is read and written with. */
     private BotNames names() {
         BotIndex index = index();

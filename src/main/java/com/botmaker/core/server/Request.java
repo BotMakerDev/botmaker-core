@@ -60,6 +60,7 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.PluginLook.class, name = "pluginLook"),
         @JsonSubTypes.Type(value = Request.PluginEdit.class, name = "pluginEdit"),
         @JsonSubTypes.Type(value = Request.PluginTry.class, name = "pluginTry"),
+        @JsonSubTypes.Type(value = Request.PluginShowcase.class, name = "pluginShowcase"),
         @JsonSubTypes.Type(value = Request.PilotWatch.class, name = "pilotWatch"),
         @JsonSubTypes.Type(value = Request.PilotStart.class, name = "pilotStart"),
         @JsonSubTypes.Type(value = Request.PilotStop.class, name = "pilotStop"),
@@ -410,6 +411,18 @@ public sealed interface Request {
         public PluginTry {
             if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a try names the plugin's folder");
             bot = bot == null ? "" : bot;
+        }
+    }
+
+    /**
+     * The showcase bot of the open plugin project in {@code plugin} (plan {@code 2026-12-19-plugin-window-guidance.md}
+     * phase 7): the plugin installed into {@code ~/.m2}, its showcase made under {@code <config>/showcases/<g>/<a>/}
+     * when this PC has none, opened in the core on the local build and filled with what the plugin declares; bound
+     * again after each accepted edit. Every watcher's next {@code CoreEvent.PluginViewed} names its folder.
+     */
+    record PluginShowcase(long id, String plugin) implements Request {
+        public PluginShowcase {
+            if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a showcase names the plugin's folder");
         }
     }
 

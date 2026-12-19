@@ -85,6 +85,7 @@ class RequestJsonTest {
                 new Request.PluginEdit(49, "/home/me/BotMakerProjects/greeter", everyGlueEdit(), 3),
                 new Request.PluginTry(50, "/home/me/BotMakerProjects/greeter", "/home/me/BotMakerProjects/Farm"),
                 new Request.PluginTry(51, "/home/me/BotMakerProjects/greeter", ""),
+                new Request.PluginShowcase(52, "/home/me/BotMakerProjects/greeter"),
                 new Request.PilotWatch(40),
                 new Request.PilotStart(41, null),
                 new Request.PilotStart(42, TransportKind.QUICK_TUNNEL),

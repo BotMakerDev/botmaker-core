@@ -7,6 +7,7 @@ import com.botmaker.cli.engine.EditStage;
 import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.PluginView;
 import com.botmaker.cli.project.PluginModules;
+import com.botmaker.cli.project.Poms;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.project.ProjectKind;
@@ -65,6 +66,24 @@ public final class OpenPlugin implements AutoCloseable {
     /** How a try installs the plugin, and how its bot loads it again: set by {@link #tryIn}. */
     private PluginTry.Installer installer = PluginTry.Installer.maven();
     private Consumer<Path> reload = bot -> { };
+    /**
+     * The plugin's showcase bot, written on {@link #alone}, read off it too (the core's close of the plugin closes it);
+     * null before {@link #showcase} asked for it.
+     */
+    private volatile Path showcase;
+    /** How the showcase is made, installed and bound: set by {@link #showcase}; the binder runs off alone. */
+    private Showcases showcases;
+    private PluginTry.Installer showcaseInstaller;
+    private volatile ShowcaseBinder binder;
+
+    /**
+     * Opens, or loads again, the showcase bot {@code ready} names with the plugin's new build and fills it ({@link
+     * ShowcaseFill}): what was left out, a line each.
+     */
+    @FunctionalInterface
+    public interface ShowcaseBinder {
+        List<String> bind(Showcases.Ready ready) throws IOException;
+    }
     private ScheduledExecutorService poll;
     /** The fingerprint the poll saw last, so a change is read only once it held still. */
     private volatile long polled;
@@ -177,39 +196,73 @@ public final class OpenPlugin implements AutoCloseable {
      * watcher; the answer is refused with the engine's words when an edit was left or every file put back.
      */
     public EditResult edit(List<GlueEdit> edits, long seenVersion) {
-        return alone(() -> {
-            if (stale()) {
-                CoreEvent.PluginViewed now = reread(List.of());
-                tell(now);
-                return new EditResult.Refused(directory.getFileName() + " changed on disk since it was read: look at"
-                        + " version " + now.version() + " and edit again.");
-            }
-            if (seenVersion != last.version()) {
-                return new EditResult.Refused(directory.getFileName() + " is at version " + last.version()
-                        + ", not " + seenVersion + ": look again and edit again.");
-            }
-            PluginEngine.Answer answer;
-            try {
-                answer = engine.edit(directory, edits,
-                        stage -> tell(new CoreEvent.PluginChecking(directory.toString(), stage)));
-            } catch (IOException | RuntimeException e) {
-                String why = "The edit could not be made: "
-                        + PluginView.firstError(e.getMessage() != null ? e.getMessage() : e.toString());
-                // The stages told end with a view, as every edit's do.
-                tell(new CoreEvent.PluginChecking(directory.toString(), EditStage.READING));
-                tell(reread(List.of(why), List.of()));
-                return new EditResult.Refused(why);
-            }
-            List<String> refusals = answer.lines().stream()
-                    .filter(l -> l.startsWith("Left ") || l.startsWith("Put every file back")).toList();
-            boolean refused = !refusals.isEmpty();
-            List<String> said = new ArrayList<>(List.of(answer.summary()));
-            if (trying != null && !refused) said.add(reinstalled());
+        Edited edited = alone(() -> edited(edits, seenVersion));
+        if (edited.pending() == null) return edited.result();
+        // Bound off {@link #alone}: the bind waits on the core's opener, whose close of this plugin waits on alone.
+        List<String> said = new ArrayList<>(edited.said());
+        said.addAll(bound(edited.pending()));
+        alone(() -> {
             tell(new CoreEvent.PluginChecking(directory.toString(), EditStage.READING));
-            tell(reread(said, answer.lines()));
-            // The sender gets every reason, one per line: the summary names the first only.
-            return refused ? new EditResult.Refused(String.join("\n", refusals)) : new EditResult.Accepted(List.of());
+            tell(reread(said, edited.report()));
+            return null;
         });
+        return edited.result();
+    }
+
+    /**
+     * An edit's answer; with {@code pending}, the showcase still to bind before its view is told with {@code said} and
+     * {@code report}, else already told.
+     */
+    private record Edited(EditResult result, List<String> said, List<String> report, Showcases.Ready pending) {
+        Edited(EditResult result) {
+            this(result, List.of(), List.of(), null);
+        }
+    }
+
+    /** On {@link #alone}: {@link #edit}'s part that holds it. */
+    private Edited edited(List<GlueEdit> edits, long seenVersion) {
+        if (stale()) {
+            CoreEvent.PluginViewed now = reread(List.of());
+            tell(now);
+            return new Edited(new EditResult.Refused(directory.getFileName() + " changed on disk since it was read:"
+                    + " look at version " + now.version() + " and edit again."));
+        }
+        if (seenVersion != last.version()) {
+            return new Edited(new EditResult.Refused(directory.getFileName() + " is at version " + last.version()
+                    + ", not " + seenVersion + ": look again and edit again."));
+        }
+        PluginEngine.Answer answer;
+        try {
+            answer = engine.edit(directory, edits,
+                    stage -> tell(new CoreEvent.PluginChecking(directory.toString(), stage)));
+        } catch (IOException | RuntimeException e) {
+            String why = "The edit could not be made: " + PluginView.firstError(words(e));
+            // The stages told end with a view, as every edit's do.
+            tell(new CoreEvent.PluginChecking(directory.toString(), EditStage.READING));
+            tell(reread(List.of(why), List.of()));
+            return new Edited(new EditResult.Refused(why));
+        }
+        List<String> refusals = answer.lines().stream()
+                .filter(l -> l.startsWith("Left ") || l.startsWith("Put every file back")).toList();
+        boolean refused = !refusals.isEmpty();
+        List<String> said = new ArrayList<>(List.of(answer.summary()));
+        boolean installed = refused || trying == null || reinstalled(said);
+        Showcases.Ready pending = null;
+        // A try's failed install is a failed build: the showcase keeps the build it has.
+        if (showcase != null && !refused && installed) {
+            try {
+                pending = showcaseReady(trying == null);
+            } catch (IOException | RuntimeException e) {
+                said.add(notBound(e));
+            }
+        }
+        // The sender gets every reason, one per line: the summary names the first only.
+        EditResult result = refused ? new EditResult.Refused(String.join("\n", refusals))
+                : new EditResult.Accepted(List.of());
+        if (pending != null) return new Edited(result, said, answer.lines(), pending);
+        tell(new CoreEvent.PluginChecking(directory.toString(), EditStage.READING));
+        tell(reread(said, answer.lines()));
+        return new Edited(result);
     }
 
     /**
@@ -250,6 +303,93 @@ public final class OpenPlugin implements AutoCloseable {
         });
     }
 
+    /**
+     * The plugin's showcase bot (plan {@code 2026-12-19-plugin-window-guidance.md} phase 7): the plugin installed by
+     * {@code installer}, its showcase made by {@code showcases} when this PC has none, and bound by {@code binder}; from
+     * then on bound again after each accepted edit. Every watcher is told the view with the showcase's folder and what
+     * was left out of it.
+     */
+    public EditResult showcase(Showcases showcases, PluginTry.Installer installer, ShowcaseBinder binder) {
+        Object readied = alone(() -> {
+            this.showcases = showcases;
+            this.showcaseInstaller = installer;
+            this.binder = binder;
+            try {
+                return showcaseReady(true);
+            } catch (IllegalArgumentException refused) {
+                tellViewed(List.of());
+                return new EditResult.Refused(refused.getMessage());
+            } catch (IOException | RuntimeException e) {
+                tellViewed(List.of());
+                return new EditResult.Refused("The showcase could not be made: " + words(e));
+            }
+        });
+        if (readied instanceof EditResult refused) return refused;
+        Showcases.Ready ready = (Showcases.Ready) readied;
+        // Bound off alone, as an edit's rebind is.
+        List<String> said;
+        try {
+            said = binder.bind(ready);
+        } catch (IOException | RuntimeException | LinkageError e) {
+            alone(() -> {
+                tellViewed(List.of());
+                return null;
+            });
+            return new EditResult.Refused("The showcase could not be made: " + words(e));
+        }
+        return alone(() -> {
+            showcase = ready.folder();
+            tellViewed(said);
+            return new EditResult.Accepted(List.of());
+        });
+    }
+
+    /** The showcase folder, once {@link #showcase} bound it; empty before. */
+    public Optional<Path> showcaseFolder() {
+        return Optional.ofNullable(showcase);
+    }
+
+    /** Off {@link #alone}: the showcase {@code ready} names bound again after an edit; what it said. */
+    private List<String> bound(Showcases.Ready ready) {
+        try {
+            List<String> said = binder.bind(ready);
+            alone(() -> showcase = ready.folder());
+            return said;
+        } catch (IOException | RuntimeException | LinkageError e) {
+            return List.of(notBound(e));
+        }
+    }
+
+    private static String notBound(Throwable e) {
+        return "The showcase was not bound again: " + words(e);
+    }
+
+    private static String words(Throwable e) {
+        return e.getMessage() != null ? e.getMessage() : e.toString();
+    }
+
+    /**
+     * On {@link #alone}: the plugin installed when {@code install}, its showcase ready at the plugin's version, to bind
+     * off alone.
+     *
+     * @throws IllegalArgumentException with the words to show, when the plugin is at no {@code -SNAPSHOT} or did not
+     *                                  install
+     */
+    private Showcases.Ready showcaseReady(boolean install) throws IOException {
+        Poms.Dependency plugin = Poms.coordinate(pluginModule().resolve("pom.xml"));
+        if (!plugin.version().endsWith("-SNAPSHOT")) {
+            throw new IllegalArgumentException(plugin.coordinate() + " is at " + plugin.version()
+                    + ", no -SNAPSHOT: its showcase loads a local build at a -SNAPSHOT version only.");
+        }
+        if (install) {
+            Optional<String> failed = showcaseInstaller.install(directory);
+            if (failed.isPresent()) {
+                throw new IllegalArgumentException(directory.getFileName() + " was not installed: " + failed.get());
+            }
+        }
+        return showcases.ready(plugin);
+    }
+
     /** On {@link #alone}: ends the try, putting back its bot's pin and dev mode, and reloads that bot. */
     private void endTry() throws IOException {
         if (trying == null) return;
@@ -259,14 +399,19 @@ public final class OpenPlugin implements AutoCloseable {
         reload.accept(ended.bot());
     }
 
-    /** On {@link #alone}: the try's bot after an accepted edit, installed again and reloaded, in a line. */
-    private String reinstalled() {
+    /**
+     * On {@link #alone}: the try's bot after an accepted edit, installed again and reloaded, said in a line added to
+     * {@code said}; whether the install went.
+     */
+    private boolean reinstalled(List<String> said) {
         Optional<String> failed = trying.again(installer);
         if (failed.isPresent()) {
-            return "Not reloaded in " + trying.bot().getFileName() + ": " + failed.get();
+            said.add("Not reloaded in " + trying.bot().getFileName() + ": " + failed.get());
+            return false;
         }
         reload.accept(trying.bot());
-        return "Installed; " + trying.bot().getFileName() + " reloads it when it is open.";
+        said.add("Installed; " + trying.bot().getFileName() + " reloads it when it is open.");
+        return true;
     }
 
     /** On {@link #alone}: the last view told again, with {@code said}; nothing before the first read. */
@@ -294,7 +439,7 @@ public final class OpenPlugin implements AutoCloseable {
 
     private CoreEvent.PluginViewed viewed(List<String> said, List<String> report) {
         return new CoreEvent.PluginViewed(directory.toString(), last.view(), last.version(), said,
-                trying == null ? "" : trying.bot().toString(), report);
+                trying == null ? "" : trying.bot().toString(), report, showcase == null ? "" : showcase.toString());
     }
 
     private void tell(CoreEvent event) {

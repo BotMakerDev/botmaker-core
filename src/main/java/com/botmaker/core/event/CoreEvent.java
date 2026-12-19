@@ -436,15 +436,24 @@ public sealed interface CoreEvent {
      * @param trying the folder of the bot the plugin is tried in (phase 8, {@code Request.PluginTry}); empty with none
      * @param report the edit's whole report, the engine's lines, which the window shows only when asked; empty when no
      *               edit led to this read
+     * @param showcase the folder of the plugin's showcase bot (plan {@code 2026-12-19-plugin-window-guidance.md} phase
+     *                 7, {@code Request.PluginShowcase}); empty before the <i>Looks like</i> tab asked for it
      */
     record PluginViewed(String plugin, PluginView view, long version, List<String> said, String trying,
-                        List<String> report) implements CoreEvent {
+                        List<String> report, String showcase) implements CoreEvent {
         public PluginViewed {
             if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a plugin's view names its folder");
             if (view == null) throw new IllegalArgumentException("a plugin's view carries the view");
             said = said == null ? List.of() : List.copyOf(said);
             trying = trying == null ? "" : trying;
             report = report == null ? List.of() : List.copyOf(report);
+            showcase = showcase == null ? "" : showcase;
+        }
+
+        /** A view with no showcase asked for yet. */
+        public PluginViewed(String plugin, PluginView view, long version, List<String> said, String trying,
+                            List<String> report) {
+            this(plugin, view, version, said, trying, report, "");
         }
     }
 

@@ -38,6 +38,7 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.PluginWrite;
 import com.botmaker.core.plugin.WriteSteps;
+import com.botmaker.plugin.api.StudioServices;
 import com.botmaker.plugin.api.run.DevReload;
 import com.botmaker.plugin.api.run.RunEntry;
 import com.botmaker.plugin.api.run.ViewedRun;
@@ -432,6 +433,21 @@ public final class OpenProject implements AutoCloseable {
         return config;
     }
 
+    /** What {@link #filled} does with the project's plugin values and services, its plugins bound. */
+    @FunctionalInterface
+    interface Fill<T> {
+        T fill(HostPluginValues values, StudioServices services);
+    }
+
+    /**
+     * {@code fill} on the project's thread with its plugins bound, its sources read again after (plan
+     * {@code 2026-12-19-plugin-window-guidance.md} phase 7, the showcase bot filled with what its plugin declares).
+     */
+    <T> T filled(Fill<T> fill) {
+        return onOwner(() -> touching(() -> PluginHost.in(plugins,
+                () -> fill.fill(values, HostServices.forProject(config)))), Duration.ofMinutes(2));
+    }
+
     /** On open, the generated {@code Bots.java} follows the pom's bot links; why it could not, or empty. */
     Optional<String> fitParams() {
         return execution.fitParams();
@@ -788,7 +804,7 @@ public final class OpenProject implements AutoCloseable {
             case Request.Open open -> new EditResult.Refused("The project is open already.");
             case Request.Close close -> new EditResult.Refused("A close is the core's to handle.");
             case Request.Shown shown -> new EditResult.Refused("Which bot Studio shows is the core's to handle.");
-            case Request.PluginLook _, Request.PluginEdit _, Request.PluginTry _ ->
+            case Request.PluginLook _, Request.PluginEdit _, Request.PluginTry _, Request.PluginShowcase _ ->
                     new EditResult.Refused("A plugin project is the core's to handle, not a bot's.");
             case Request.Tools _, Request.Called _, Request.WatchCalls _ -> new EditResult.Refused("A client's tools are the core's to handle.");
             case Request.ForPilot _ -> new EditResult.Refused("The Remote Pilot is the core's to handle.");

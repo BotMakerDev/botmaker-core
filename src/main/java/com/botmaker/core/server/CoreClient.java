@@ -126,6 +126,12 @@ public final class CoreClient implements AutoCloseable {
                 bot.map(b -> b.toAbsolutePath().normalize().toString()).orElse("")), OPEN_TIMEOUT);
     }
 
+    /** The showcase bot of the open plugin in {@code plugin}, made and bound; see {@link Request.PluginShowcase}. */
+    public EditResult pluginShowcase(Path plugin) throws IOException {
+        return ask(new Request.PluginShowcase(ids.incrementAndGet(), plugin.toAbsolutePath().normalize().toString()),
+                OPEN_TIMEOUT);
+    }
+
     /** Makes {@code file}, by its path below the bot's source root, the open file. */
     public EditResult show(String file) throws IOException {
         return ask(new Request.Show(ids.incrementAndGet(), file), ANSWER_TIMEOUT);

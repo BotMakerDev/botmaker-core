@@ -92,7 +92,8 @@ class CoreEventJsonTest {
             new CoreEvent.Refusal(FILE, "Pictures.ORE is not a number."),
             new CoreEvent.PluginViewed("/home/me/BotMakerProjects/greeter", aPluginView(), 4,
                     List.of("Wrote label(Api::greet) — 2 gaps to 1"), "/home/me/BotMakerProjects/Farm",
-                    List.of("Wrote label(Api::greet)", "No gap.")),
+                    List.of("Wrote label(Api::greet)", "No gap."),
+                    "/home/me/.config/botmaker/showcases/com.example/greeter-plugin"),
             new CoreEvent.PluginViewed("/home/me/BotMakerProjects/broken", PluginView.failed(
                     "[ERROR] /x/A.java:[3,5] ';' expected"), 1, List.of(), "", List.of()),
             new CoreEvent.PluginChecking("/home/me/BotMakerProjects/greeter", EditStage.BUILDING),
