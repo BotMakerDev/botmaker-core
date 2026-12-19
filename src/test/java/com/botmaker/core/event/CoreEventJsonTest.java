@@ -90,9 +90,9 @@ class CoreEventJsonTest {
                     List.of("com.github.BotMakerDev:botmaker-sdk:9.9.9 — not found")),
             new CoreEvent.Refusal(FILE, "Pictures.ORE is not a number."),
             new CoreEvent.PluginViewed("/home/me/BotMakerProjects/greeter", aPluginView(), 4,
-                    List.of("Wrote label(Api::greet)", "No gap.")),
+                    List.of("Wrote label(Api::greet)", "No gap."), "/home/me/BotMakerProjects/Farm"),
             new CoreEvent.PluginViewed("/home/me/BotMakerProjects/broken", PluginView.failed(
-                    "[ERROR] /x/A.java:[3,5] ';' expected"), 1, List.of()),
+                    "[ERROR] /x/A.java:[3,5] ';' expected"), 1, List.of(), ""),
             new CoreEvent.ToolCallStarted(7, "botmaker_sdk_click", "BotMaker SDK", "{\"x\":450,\"y\":1520}",
                     Instant.parse("2026-11-11T20:41:12Z").toEpochMilli()),
             new CoreEvent.ToolCallStep(7, "127.0.0.1:5555", "input tap 450 1520", true, "",

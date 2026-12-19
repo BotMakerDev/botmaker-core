@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin project is tried in a bot** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 8):
+  `Request.PluginTry` (`CoreClient.pluginTry`) installs the plugin repository into `~/.m2`, turns the bot's dev mode
+  on and pins its plugin module at the local `-SNAPSHOT` (`server.PluginTry`; a `${property}` pin moves its
+  property), reloads the bot when the core holds it open, and does both again after each accepted edit. A blank bot,
+  or closing the plugin, puts back the pin and dev mode as they were. A bot that does not use the plugin is refused.
+  `PluginViewed` gains `trying`, the bot's folder; both round-tripped in their JSON tests.
 - **`PluginViewed` names the easy gaps** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 7): its view carries
   the cli engine's `PluginView.easy`, round-tripped in `CoreEventJsonTest`.
 - **A plugin edit fixes a gap or adds a call fact** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 6): the

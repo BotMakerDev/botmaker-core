@@ -117,6 +117,15 @@ public final class CoreClient implements AutoCloseable {
                 seenVersion), OPEN_TIMEOUT);
     }
 
+    /**
+     * The open plugin in {@code plugin} tried in the bot in {@code bot}, or its try ended when {@code bot} is empty; see
+     * {@link Request.PluginTry}.
+     */
+    public EditResult pluginTry(Path plugin, Optional<Path> bot) throws IOException {
+        return ask(new Request.PluginTry(ids.incrementAndGet(), plugin.toAbsolutePath().normalize().toString(),
+                bot.map(b -> b.toAbsolutePath().normalize().toString()).orElse("")), OPEN_TIMEOUT);
+    }
+
     /** Makes {@code file}, by its path below the bot's source root, the open file. */
     public EditResult show(String file) throws IOException {
         return ask(new Request.Show(ids.incrementAndGet(), file), ANSWER_TIMEOUT);

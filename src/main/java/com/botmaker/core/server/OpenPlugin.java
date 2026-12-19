@@ -19,8 +19,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -57,6 +59,11 @@ public final class OpenPlugin implements AutoCloseable {
 
     /** The last read, guarded by {@link #alone}; null before the first. */
     private Read last;
+    /** The bot this plugin is tried in, guarded by {@link #alone}; null with no try. */
+    private PluginTry trying;
+    /** How a try installs the plugin, and how its bot loads it again: set by {@link #tryIn}. */
+    private PluginTry.Installer installer = PluginTry.Installer.maven();
+    private Consumer<Path> reload = bot -> { };
     private ScheduledExecutorService poll;
     /** The fingerprint the poll saw last, so a change is read only once it held still. */
     private volatile long polled;
@@ -187,12 +194,76 @@ public final class OpenPlugin implements AutoCloseable {
                 return new EditResult.Refused("The edit could not be made: "
                         + (e.getMessage() != null ? e.getMessage() : e));
             }
-            tell(reread(answer.lines()));
             List<String> problems = answer.lines().stream()
                     .filter(l -> l.startsWith("Left ") || l.startsWith("Put every file back")).toList();
+            List<String> said = new ArrayList<>(answer.lines());
+            if (trying != null && problems.isEmpty()) said.add(reinstalled());
+            tell(reread(said));
             return problems.isEmpty() ? new EditResult.Accepted(List.of())
                     : new EditResult.Refused(String.join("\n", problems));
         });
+    }
+
+    /**
+     * Tries the plugin in the bot in {@code bot} (phase 8): installs it by {@code installer}, moves the bot onto its
+     * local build, has {@code reload} load the bot's plugins again, and from then on does both after each accepted
+     * edit. A try in another bot ends first; a blank {@code bot} only ends the try. Every watcher is told the view with
+     * the try's bot.
+     */
+    public EditResult tryIn(Optional<Path> bot, PluginTry.Installer installer, Consumer<Path> reload) {
+        return alone(() -> {
+            if (bot.isPresent() && trying != null && trying.bot().equals(bot.get())) {
+                return new EditResult.Accepted(List.of());
+            }
+            try {
+                endTry();
+            } catch (IOException e) {
+                return new EditResult.Refused("The try in " + trying.bot().getFileName()
+                        + " could not be put back: " + e.getMessage());
+            }
+            String said = "";
+            if (bot.isPresent()) {
+                try {
+                    trying = PluginTry.begin(directory, bot.get(), installer);
+                } catch (IllegalArgumentException refused) {
+                    tellViewed(List.of());
+                    return new EditResult.Refused(refused.getMessage());
+                } catch (IOException e) {
+                    tellViewed(List.of());
+                    return new EditResult.Refused("The try could not start: " + e.getMessage());
+                }
+                this.installer = installer;
+                this.reload = reload;
+                reload.accept(trying.bot());
+                said = trying.said();
+            }
+            tellViewed(said.isEmpty() ? List.of() : List.of(said));
+            return new EditResult.Accepted(List.of());
+        });
+    }
+
+    /** On {@link #alone}: ends the try, putting back its bot's pin and dev mode, and reloads that bot. */
+    private void endTry() throws IOException {
+        if (trying == null) return;
+        PluginTry ended = trying;
+        ended.end();
+        trying = null;
+        reload.accept(ended.bot());
+    }
+
+    /** On {@link #alone}: the try's bot after an accepted edit, installed again and reloaded, in a line. */
+    private String reinstalled() {
+        Optional<String> failed = trying.again(installer);
+        if (failed.isPresent()) {
+            return "Not reloaded in " + trying.bot().getFileName() + ": " + failed.get();
+        }
+        reload.accept(trying.bot());
+        return "Installed; " + trying.bot().getFileName() + " reloads it when it is open.";
+    }
+
+    /** On {@link #alone}: the last view told again, with {@code said}; nothing before the first read. */
+    private void tellViewed(List<String> said) {
+        if (last != null) tell(viewed(said));
     }
 
     /** On {@link #alone}: reads the plugin, raising the version, and the event saying so. */
@@ -205,7 +276,8 @@ public final class OpenPlugin implements AutoCloseable {
     }
 
     private CoreEvent.PluginViewed viewed(List<String> said) {
-        return new CoreEvent.PluginViewed(directory.toString(), last.view(), last.version(), said);
+        return new CoreEvent.PluginViewed(directory.toString(), last.view(), last.version(), said,
+                trying == null ? "" : trying.bot().toString());
     }
 
     private void tell(CoreEvent event) {
@@ -293,6 +365,18 @@ public final class OpenPlugin implements AutoCloseable {
             }
         }
         watchers.clear();
-        lock.close();
+        try {
+            // A plugin closed mid-try leaves no bot on its local build.
+            alone(() -> {
+                try {
+                    endTry();
+                } catch (IOException e) {
+                    System.err.println("[core] " + directory.getFileName() + "'s try not put back: " + e.getMessage());
+                }
+                return null;
+            });
+        } finally {
+            lock.close();
+        }
     }
 }

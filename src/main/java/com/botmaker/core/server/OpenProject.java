@@ -788,7 +788,7 @@ public final class OpenProject implements AutoCloseable {
             case Request.Open open -> new EditResult.Refused("The project is open already.");
             case Request.Close close -> new EditResult.Refused("A close is the core's to handle.");
             case Request.Shown shown -> new EditResult.Refused("Which bot Studio shows is the core's to handle.");
-            case Request.PluginLook _, Request.PluginEdit _ ->
+            case Request.PluginLook _, Request.PluginEdit _, Request.PluginTry _ ->
                     new EditResult.Refused("A plugin project is the core's to handle, not a bot's.");
             case Request.Tools _, Request.Called _, Request.WatchCalls _ -> new EditResult.Refused("A client's tools are the core's to handle.");
             case Request.ForPilot _ -> new EditResult.Refused("The Remote Pilot is the core's to handle.");

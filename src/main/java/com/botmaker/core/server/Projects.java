@@ -477,6 +477,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                     .start(() -> answer(channel, look.id(), pluginLook(channel, look)));
             case Request.PluginEdit edit -> Thread.ofVirtual().name("core-plugin-edit")
                     .start(() -> answer(channel, edit.id(), pluginEdit(edit)));
+            case Request.PluginTry attempt -> Thread.ofVirtual().name("core-plugin-try")
+                    .start(() -> answer(channel, attempt.id(), pluginTry(attempt)));
             // Home's run page: with or without a project, on a thread of its own, as a compile takes a while.
             case Request.StartRuns start -> Thread.ofVirtual().name("core-start-runs").start(() -> {
                 EditResult result;
@@ -1004,6 +1006,30 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         } catch (RuntimeException | LinkageError failed) {
             return new EditResult.Refused("The edit could not be made: " + failed);
         }
+    }
+
+    /**
+     * {@link Request.PluginTry} on the open plugin it names: the bot, when this core holds it open, is reloaded on its
+     * own thread after each move, so the client showing it binds the plugin's new build.
+     */
+    private EditResult pluginTry(Request.PluginTry attempt) {
+        try {
+            Path repository = ProjectKind.pluginRepository(Path.of(attempt.plugin()).toAbsolutePath().normalize())
+                    .orElseThrow(() -> new IllegalArgumentException(attempt.plugin() + " holds no plugin."));
+            Optional<Path> bot = Optional.of(attempt.bot()).filter(b -> !b.isBlank())
+                    .map(b -> Path.of(b).toAbsolutePath().normalize());
+            return plugin(repository).map(p -> p.tryIn(bot, PluginTry.Installer.maven(), this::reloadBot))
+                    .orElseGet(() -> new EditResult.Refused(repository.getFileName() + " is not open: look at it first."));
+        } catch (IllegalArgumentException refused) {
+            return new EditResult.Refused(refused.getMessage());
+        } catch (RuntimeException | LinkageError failed) {
+            return new EditResult.Refused("The try could not be made: " + failed);
+        }
+    }
+
+    /** The bot in {@code dir} resolved and bound again when it is open here, as its Reload plugins does. */
+    private void reloadBot(Path dir) {
+        project(dir).ifPresent(open -> open.ask(new Request.Reload(0)));
     }
 
     /** The open plugin project of {@code dir}. */

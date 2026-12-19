@@ -59,6 +59,7 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.WatchCalls.class, name = "watchCalls"),
         @JsonSubTypes.Type(value = Request.PluginLook.class, name = "pluginLook"),
         @JsonSubTypes.Type(value = Request.PluginEdit.class, name = "pluginEdit"),
+        @JsonSubTypes.Type(value = Request.PluginTry.class, name = "pluginTry"),
         @JsonSubTypes.Type(value = Request.PilotWatch.class, name = "pilotWatch"),
         @JsonSubTypes.Type(value = Request.PilotStart.class, name = "pilotStart"),
         @JsonSubTypes.Type(value = Request.PilotStop.class, name = "pilotStop"),
@@ -396,6 +397,19 @@ public sealed interface Request {
             if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("an edit names the plugin's folder");
             if (edits == null || edits.isEmpty()) throw new IllegalArgumentException("a plugin edit carries its edits");
             edits = List.copyOf(edits);
+        }
+    }
+
+    /**
+     * Tries the open plugin project in {@code plugin} in the bot in {@code bot} (plan {@code 2026-12-19-plugin-project.md}
+     * phase 8): installs it into {@code ~/.m2}, turns the bot's dev mode on with its pin of the plugin at the local
+     * {@code -SNAPSHOT}, reloads the bot when the core holds it open, and does both again after each accepted edit. A
+     * blank {@code bot} ends the try, putting back the pin and dev mode as they were; so does closing the plugin.
+     */
+    record PluginTry(long id, String plugin, String bot) implements Request {
+        public PluginTry {
+            if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a try names the plugin's folder");
+            bot = bot == null ? "" : bot;
         }
     }
 

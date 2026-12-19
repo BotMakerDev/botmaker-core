@@ -428,13 +428,16 @@ public sealed interface CoreEvent {
      * {@code view} of the plugin in {@code plugin}, read again after each edit and each change on its disk, told to each
      * channel that looked at it. {@code version} counts the reads; an edit names the one it was made on.
      *
-     * @param said what the edit that led to this read said, line by line; empty after a look or a change on disk
+     * @param said   what the edit that led to this read said, line by line; empty after a look or a change on disk
+     * @param trying the folder of the bot the plugin is tried in (phase 8, {@code Request.PluginTry}); empty with none
      */
-    record PluginViewed(String plugin, PluginView view, long version, List<String> said) implements CoreEvent {
+    record PluginViewed(String plugin, PluginView view, long version, List<String> said, String trying)
+            implements CoreEvent {
         public PluginViewed {
             if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a plugin's view names its folder");
             if (view == null) throw new IllegalArgumentException("a plugin's view carries the view");
             said = said == null ? List.of() : List.copyOf(said);
+            trying = trying == null ? "" : trying;
         }
     }
 
