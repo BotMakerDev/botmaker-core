@@ -3,6 +3,7 @@
 
 package com.botmaker.core.assist;
 
+import com.botmaker.cli.PluginEngine;
 import com.botmaker.core.calls.CalledBots;
 import com.botmaker.core.project.ProjectInfo;
 import com.botmaker.core.project.ProjectManager;
@@ -125,7 +126,8 @@ public final class CoreHome {
     /**
      * {@code core_status}, {@code quit_core}, {@code close_project} and {@code reload_plugins}, the core itself, and
      * {@code operations}, what its bound plugins offer ({@link Operations}), {@code rests}, the pool candidates runs
-     * rested ({@link RestTools}), and {@code bot_calls}, the bots the open bot calls ({@link BotCallsTool}).
+     * rested ({@link RestTools}), {@code bot_calls}, the bots the open bot calls ({@link BotCallsTool}), and
+     * {@code plugin_engine}, a plugin's glue to its library ({@link PluginEngineTool}).
      */
     public static List<SyncToolSpecification> lasting(McpJsonMapper json, Host host) {
         List<AssistantTool<?>> tools = new ArrayList<>();
@@ -146,6 +148,7 @@ public final class CoreHome {
         tools.add(Operations.tool(host));
         tools.add(RestTools.tool(RunRegistry.ofThisPc()));
         tools.add(BotCallsTool.tool(callsPort(host)));
+        tools.add(PluginEngineTool.tool(PluginEngine.onThisComputer()));
         return tools.stream().map(tool -> McpTools.served(json, tool)).toList();
     }
 

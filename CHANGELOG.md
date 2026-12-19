@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`plugin_engine`, the plugin engine as an MCP tool** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 9):
+  `check`, `fix` and `point` on a plugin folder given by `path`, with no bot open, answering as
+  `botmaker plugin check` and `plugin fix` print (the cli's `PluginEngine`). Served with the lasting tools.
+
 - **A run's trace marks come from the plugins' palette steps** (2026-12-19, plan `2026-12-19-plugin-engine.md`
   phase 4): `PluginHost.traceMarks()` gathers each plugin's `untraced` and `readsScreen` members, `BotJvm` hands
   them to the agent in `TracePlan` as `class#name+descriptor` keys, and `TracedCalls` marks a call by its key; no
