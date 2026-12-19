@@ -8,6 +8,7 @@ import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.GlueKind;
 import com.botmaker.cli.engine.GlueStep;
+import com.botmaker.cli.engine.LibraryApi;
 import com.botmaker.cli.engine.Member;
 import com.botmaker.cli.engine.PluginView;
 import com.botmaker.core.CoreJson;
@@ -112,7 +113,7 @@ class CoreEventJsonTest {
         GlueStep value = new GlueStep(GlueKind.VALUES, "WELCOME", "", List.of(), List.of("Values"),
                 "src/main/java/com/acme/plugin/Values.java", 9);
         PluginView.TypeView type = new PluginView.TypeView("com.acme.Greeting", List.of(gap), List.of(shape),
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(new LibraryApi.LibraryMember(to, LibraryApi.Role.FACTORY)));
         return new PluginView(List.of(type), List.of(new PluginView.KindView(GlueKind.TYPES, List.of(gap),
                 List.of(shape))), Map.of(GapKind.UNSHAPED_FACTORY, 1, GapKind.NO_REF, 0),
                 List.of(new CheckFile.Finding(new CheckFile.Line(3, "com.acme.Gone", "kept"), "names nothing")),

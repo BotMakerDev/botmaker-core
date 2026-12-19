@@ -3,6 +3,8 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.cli.engine.Gap;
+import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.LibraryApi;
 import com.botmaker.cli.engine.Member;
@@ -107,6 +109,10 @@ class RequestJsonTest {
                 new GlueEdit.RemoveFact(new Point.Exclusive("com.acme.Button", List.of(
                         new LibraryApi.LibraryMember(hold, LibraryApi.Role.BUILDER),
                         new LibraryApi.LibraryMember(tap, LibraryApi.Role.BUILDER)))),
+                new GlueEdit.AddFact(new Point.After("com.acme.Button", List.of(
+                        new LibraryApi.LibraryMember(hold, LibraryApi.Role.BUILDER),
+                        new LibraryApi.LibraryMember(tap, LibraryApi.Role.BUILDER)))),
+                new GlueEdit.Fix(new Gap(GapKind.NO_REF, to, "")),
                 new GlueEdit.Dismiss(Member.type("com.acme.Api"), "the host writes it"),
                 new GlueEdit.Undismiss(Member.type("com.acme.Api")));
         assertEquals(GlueEdit.Kind.values().length - 1, edits.stream().map(GlueEdit::kind).distinct().count(),

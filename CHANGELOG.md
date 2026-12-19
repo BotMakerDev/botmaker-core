@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin edit fixes a gap or adds a call fact** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 6): the
+  engine's `GlueEdit.Fix` and `GlueEdit.AddFact` cross `Request.PluginEdit` like the other edits, and each type of
+  `PluginViewed` lists its library members with their roles.
 - **`CoreClient.pluginLook` and `pluginEdit`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 5): a client's
   side of phase 4's requests; Studio's plugin window looks through it.
 - **A plugin project's channel** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 4): `Request.PluginLook`
