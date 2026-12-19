@@ -3,6 +3,7 @@
 
 package com.botmaker.core.event;
 
+import com.botmaker.cli.engine.EditStage;
 import com.botmaker.cli.engine.PluginView;
 import com.botmaker.core.edit.ChangedMethod;
 import com.botmaker.core.run.claims.StoredStatus;
@@ -46,6 +47,7 @@ import java.util.OptionalInt;
         @JsonSubTypes.Type(value = CoreEvent.Opened.class, name = "opened"),
         @JsonSubTypes.Type(value = CoreEvent.LibrariesResolved.class, name = "librariesResolved"),
         @JsonSubTypes.Type(value = CoreEvent.PluginViewed.class, name = "pluginViewed"),
+        @JsonSubTypes.Type(value = CoreEvent.PluginChecking.class, name = "pluginChecking"),
         @JsonSubTypes.Type(value = CoreEvent.Refusal.class, name = "refusal"),
         @JsonSubTypes.Type(value = CoreEvent.ToolCallStarted.class, name = "toolCallStarted"),
         @JsonSubTypes.Type(value = CoreEvent.ToolCallStep.class, name = "toolCallStep"),
@@ -428,16 +430,32 @@ public sealed interface CoreEvent {
      * {@code view} of the plugin in {@code plugin}, read again after each edit and each change on its disk, told to each
      * channel that looked at it. {@code version} counts the reads; an edit names the one it was made on.
      *
-     * @param said   what the edit that led to this read said, line by line; empty after a look or a change on disk
+     * @param said   what the edit or try that led to this read said, one line each (the edit's
+     *               {@code PluginEngine.Answer.summary}, plan {@code 2026-12-19-plugin-window-guidance.md} phase 2);
+     *               empty after a look or a change on disk
      * @param trying the folder of the bot the plugin is tried in (phase 8, {@code Request.PluginTry}); empty with none
+     * @param report the edit's whole report, the engine's lines, which the window shows only when asked; empty when no
+     *               edit led to this read
      */
-    record PluginViewed(String plugin, PluginView view, long version, List<String> said, String trying)
-            implements CoreEvent {
+    record PluginViewed(String plugin, PluginView view, long version, List<String> said, String trying,
+                        List<String> report) implements CoreEvent {
         public PluginViewed {
             if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a plugin's view names its folder");
             if (view == null) throw new IllegalArgumentException("a plugin's view carries the view");
             said = said == null ? List.of() : List.copyOf(said);
             trying = trying == null ? "" : trying;
+            report = report == null ? List.of() : List.copyOf(report);
+        }
+    }
+
+    /**
+     * An edit of the plugin in {@code plugin} reached {@code stage} (plan {@code 2026-12-19-plugin-window-guidance.md}
+     * phase 2), told to each channel watching it; the edit's {@link PluginViewed} ends it.
+     */
+    record PluginChecking(String plugin, EditStage stage) implements CoreEvent {
+        public PluginChecking {
+            if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a plugin's stage names its folder");
+            stage = stage == null ? EditStage.UNKNOWN : stage;
         }
     }
 

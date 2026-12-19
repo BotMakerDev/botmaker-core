@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin edit's answer is short, and its stages are told** (2026-12-19, plan
+  `2026-12-19-plugin-window-guidance.md` phase 2): `CoreEvent.PluginViewed.said` holds one line per edit (the engine's
+  `Answer.summary()`, then a try's reinstall), and its new `report` the edit's whole report, for a client to show on
+  request. The new `CoreEvent.PluginChecking(plugin, stage)` tells each stage of an edit as it begins (reading the
+  plugin, writing, building, then reading again before the view, which ends them whatever the edit did). A refused
+  edit's reason holds every `Left …` and `Put every file back` line, one per line; an edit that throws is refused with
+  its first `[ERROR]` line only.
 - **A plugin project publishes as a plugin** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 9):
   `PublishRequest.kind()` reads the folder (`ProjectKind`), and `BotPublisher`'s run hands the cli's publish library
   `EntryPath.Kind.PLUGIN` for a plugin project, with no systems written to its pom (`pomWrites()`). `StudioChecks`

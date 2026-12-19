@@ -3,6 +3,7 @@
 package com.botmaker.core.server;
 
 import com.botmaker.cli.PluginEngine;
+import com.botmaker.cli.engine.EditStage;
 import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.PluginView;
 import com.botmaker.cli.project.PluginModules;
@@ -189,18 +190,25 @@ public final class OpenPlugin implements AutoCloseable {
             }
             PluginEngine.Answer answer;
             try {
-                answer = engine.edit(directory, edits);
+                answer = engine.edit(directory, edits,
+                        stage -> tell(new CoreEvent.PluginChecking(directory.toString(), stage)));
             } catch (IOException | RuntimeException e) {
-                return new EditResult.Refused("The edit could not be made: "
-                        + (e.getMessage() != null ? e.getMessage() : e));
+                String why = "The edit could not be made: "
+                        + PluginView.firstError(e.getMessage() != null ? e.getMessage() : e.toString());
+                // The stages told end with a view, as every edit's do.
+                tell(new CoreEvent.PluginChecking(directory.toString(), EditStage.READING));
+                tell(reread(List.of(why), List.of()));
+                return new EditResult.Refused(why);
             }
-            List<String> problems = answer.lines().stream()
+            List<String> refusals = answer.lines().stream()
                     .filter(l -> l.startsWith("Left ") || l.startsWith("Put every file back")).toList();
-            List<String> said = new ArrayList<>(answer.lines());
-            if (trying != null && problems.isEmpty()) said.add(reinstalled());
-            tell(reread(said));
-            return problems.isEmpty() ? new EditResult.Accepted(List.of())
-                    : new EditResult.Refused(String.join("\n", problems));
+            boolean refused = !refusals.isEmpty();
+            List<String> said = new ArrayList<>(List.of(answer.summary()));
+            if (trying != null && !refused) said.add(reinstalled());
+            tell(new CoreEvent.PluginChecking(directory.toString(), EditStage.READING));
+            tell(reread(said, answer.lines()));
+            // The sender gets every reason, one per line: the summary names the first only.
+            return refused ? new EditResult.Refused(String.join("\n", refusals)) : new EditResult.Accepted(List.of());
         });
     }
 
@@ -268,16 +276,25 @@ public final class OpenPlugin implements AutoCloseable {
 
     /** On {@link #alone}: reads the plugin, raising the version, and the event saying so. */
     private CoreEvent.PluginViewed reread(List<String> said) {
+        return reread(said, List.of());
+    }
+
+    /** {@link #reread(List)}, with the whole {@code report} of the edit that led to it. */
+    private CoreEvent.PluginViewed reread(List<String> said, List<String> report) {
         long fingerprint = fingerprint();
         PluginView view = engine.view(directory);
         last = new Read(view, last == null ? 1 : last.version() + 1, fingerprint);
         polled = fingerprint;
-        return viewed(said);
+        return viewed(said, report);
     }
 
     private CoreEvent.PluginViewed viewed(List<String> said) {
+        return viewed(said, List.of());
+    }
+
+    private CoreEvent.PluginViewed viewed(List<String> said, List<String> report) {
         return new CoreEvent.PluginViewed(directory.toString(), last.view(), last.version(), said,
-                trying == null ? "" : trying.bot().toString());
+                trying == null ? "" : trying.bot().toString(), report);
     }
 
     private void tell(CoreEvent event) {

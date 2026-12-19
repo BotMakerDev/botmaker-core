@@ -3,6 +3,7 @@
 package com.botmaker.core.server;
 
 import com.botmaker.cli.PluginEngine;
+import com.botmaker.cli.engine.EditStage;
 import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.Member;
 import com.botmaker.core.edit.EditResult;
@@ -97,8 +98,12 @@ class OpenPluginTest {
             throw new IOException("the plugin does not compile:\n[INFO] x\n[ERROR] /r/Broken.java:[1,15] ';' expected");
         });
         List<CoreEvent.PluginViewed> told = new CopyOnWriteArrayList<>();
+        List<EditStage> stages = new CopyOnWriteArrayList<>();
         try (OpenPlugin open = OpenPlugin.open(repo, engine)) {
-            AutoCloseable watching = open.watch("c1", event -> told.add((CoreEvent.PluginViewed) event));
+            AutoCloseable watching = open.watch("c1", event -> {
+                if (event instanceof CoreEvent.PluginViewed viewed) told.add(viewed);
+                if (event instanceof CoreEvent.PluginChecking checking) stages.add(checking.stage());
+            });
             assertEquals(1, told.size(), "told at once");
             CoreEvent.PluginViewed first = told.getFirst();
             assertEquals(1, first.version());
@@ -125,8 +130,13 @@ class OpenPluginTest {
             assertEquals(3, told.getLast().version(), "the watch read the outside change");
 
             EditResult failed = open.edit(hide, 3);
-            assertTrue(failed instanceof EditResult.Refused r && r.reason().startsWith("The edit could not be made"),
+            assertTrue(failed instanceof EditResult.Refused r
+                            && r.reason().equals("The edit could not be made: [ERROR] /r/Broken.java:[1,15] ';' expected"),
                     failed::toString);
+            assertEquals(List.of(EditStage.READING, EditStage.READING), stages,
+                    "the edit told its stage before its build failed, then the read that ends it");
+            assertEquals(List.of(((EditResult.Refused) failed).reason()), told.getLast().said(),
+                    "a view ends the stages, saying why");
             watching.close();
         }
     }
