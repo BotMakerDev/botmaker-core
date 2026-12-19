@@ -36,7 +36,6 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -473,6 +472,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 answer(channel, called.id(), new EditResult.Accepted(List.of()));
             }
             case Request.ForPilot ask -> pilotAsk(channel, ask);
+            // A plugin's window: on a thread of its own, as the engine's read runs Maven; the channel's project stays.
+            case Request.PluginLook look -> Thread.ofVirtual().name("core-plugin-look")
+                    .start(() -> answer(channel, look.id(), pluginLook(channel, look)));
+            case Request.PluginEdit edit -> Thread.ofVirtual().name("core-plugin-edit")
+                    .start(() -> answer(channel, edit.id(), pluginEdit(edit)));
             // Home's run page: with or without a project, on a thread of its own, as a compile takes a while.
             case Request.StartRuns start -> Thread.ofVirtual().name("core-start-runs").start(() -> {
                 EditResult result;
@@ -959,6 +963,47 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
         return wanted.getFileName() + " is a plugin project, open in BotMaker's core: plugin_engine works on it, "
                 + "the bot tools refuse it; name a bot by project for them, or open_project it again.";
+    }
+
+    /**
+     * {@link Request.PluginLook}: the plugin opened when it is not, as {@code open_project} opens one, and the channel
+     * told its view now and after each read until it ends.
+     */
+    private EditResult pluginLook(Channel channel, Request.PluginLook look) {
+        try {
+            Path repository = ProjectKind.pluginRepository(Path.of(look.plugin()).toAbsolutePath().normalize())
+                    .orElseThrow(() -> new IllegalArgumentException(look.plugin() + " holds no plugin."));
+            if (!plugins.containsKey(repository)) openPlugin(repository, Optional.empty());
+            OpenPlugin plugin = plugin(repository).orElseThrow(() -> new IllegalArgumentException(
+                    repository.getFileName() + " is not open."));
+            AutoCloseable stop = plugin.watch(channel.id(), event -> channel.send(CoreJson.write(new Reply.Told(event))));
+            channel.onClose(() -> {
+                try {
+                    stop.close();
+                } catch (Exception ignored) {
+                    // Nothing held that the channel's end did not let go.
+                }
+            });
+            return new EditResult.Accepted(List.of());
+        } catch (IllegalArgumentException refused) {
+            return new EditResult.Refused(refused.getMessage());
+        } catch (RuntimeException | LinkageError failed) {
+            return new EditResult.Refused("The plugin could not be read: " + failed);
+        }
+    }
+
+    /** {@link Request.PluginEdit} on the open plugin it names; refused when that plugin is not open. */
+    private EditResult pluginEdit(Request.PluginEdit edit) {
+        try {
+            Path repository = ProjectKind.pluginRepository(Path.of(edit.plugin()).toAbsolutePath().normalize())
+                    .orElseThrow(() -> new IllegalArgumentException(edit.plugin() + " holds no plugin."));
+            return plugin(repository).map(p -> p.edit(edit.edits(), edit.seenVersion()))
+                    .orElseGet(() -> new EditResult.Refused(repository.getFileName() + " is not open: look at it first."));
+        } catch (IllegalArgumentException refused) {
+            return new EditResult.Refused(refused.getMessage());
+        } catch (RuntimeException | LinkageError failed) {
+            return new EditResult.Refused("The edit could not be made: " + failed);
+        }
     }
 
     /** The open plugin project of {@code dir}. */

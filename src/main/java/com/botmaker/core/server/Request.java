@@ -3,6 +3,7 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
 import com.botmaker.core.edit.HistoryStep;
@@ -56,6 +57,8 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.Close.class, name = "close"),
         @JsonSubTypes.Type(value = Request.Shown.class, name = "shown"),
         @JsonSubTypes.Type(value = Request.WatchCalls.class, name = "watchCalls"),
+        @JsonSubTypes.Type(value = Request.PluginLook.class, name = "pluginLook"),
+        @JsonSubTypes.Type(value = Request.PluginEdit.class, name = "pluginEdit"),
         @JsonSubTypes.Type(value = Request.PilotWatch.class, name = "pilotWatch"),
         @JsonSubTypes.Type(value = Request.PilotStart.class, name = "pilotStart"),
         @JsonSubTypes.Type(value = Request.PilotStop.class, name = "pilotStop"),
@@ -368,6 +371,32 @@ public sealed interface Request {
      * left stays open, its channel attached. Answered at once; refused on a channel with no project.
      */
     record Shown(long id, boolean shown) implements Request {
+    }
+
+    /**
+     * Opens the plugin project in {@code plugin} (its repository, or its {@code -plugin} module) when it is not, and
+     * tells this channel its view as {@code CoreEvent.PluginViewed}, now and after each edit and change on its disk,
+     * until the channel ends (plan {@code 2026-12-19-plugin-project.md} phase 4). Answered once the first view was told;
+     * needs no open project, and changes none of the channel's.
+     */
+    record PluginLook(long id, String plugin) implements Request {
+        public PluginLook {
+            if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a look names the plugin's folder");
+        }
+    }
+
+    /**
+     * Writes {@code edits} into the open plugin project in {@code plugin}, one engine call at a time, then reads it
+     * again and tells every channel that looked (plan {@code 2026-12-19-plugin-project.md} phase 4). Refused, writing
+     * nothing, when the plugin was read again since {@code seenVersion} or its files changed since its last read;
+     * refused with the engine's words when an edit is left unwritten or the rebuild put every file back.
+     */
+    record PluginEdit(long id, String plugin, List<GlueEdit> edits, long seenVersion) implements Request {
+        public PluginEdit {
+            if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("an edit names the plugin's folder");
+            if (edits == null || edits.isEmpty()) throw new IllegalArgumentException("a plugin edit carries its edits");
+            edits = List.copyOf(edits);
+        }
     }
 
     /**

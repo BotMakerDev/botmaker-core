@@ -3,6 +3,13 @@
 
 package com.botmaker.core.event;
 
+import com.botmaker.cli.engine.CheckFile;
+import com.botmaker.cli.engine.Gap;
+import com.botmaker.cli.engine.GapKind;
+import com.botmaker.cli.engine.GlueKind;
+import com.botmaker.cli.engine.GlueStep;
+import com.botmaker.cli.engine.Member;
+import com.botmaker.cli.engine.PluginView;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.edit.ChangedMethod;
 import com.botmaker.core.run.claims.StoredStatus;
@@ -81,6 +88,10 @@ class CoreEventJsonTest {
             new CoreEvent.LibrariesResolved(List.of("/m2/sdk.jar"),
                     List.of("com.github.BotMakerDev:botmaker-sdk:9.9.9 — not found")),
             new CoreEvent.Refusal(FILE, "Pictures.ORE is not a number."),
+            new CoreEvent.PluginViewed("/home/me/BotMakerProjects/greeter", aPluginView(), 4,
+                    List.of("Wrote label(Api::greet)", "No gap.")),
+            new CoreEvent.PluginViewed("/home/me/BotMakerProjects/broken", PluginView.failed(
+                    "[ERROR] /x/A.java:[3,5] ';' expected"), 1, List.of()),
             new CoreEvent.ToolCallStarted(7, "botmaker_sdk_click", "BotMaker SDK", "{\"x\":450,\"y\":1520}",
                     Instant.parse("2026-11-11T20:41:12Z").toEpochMilli()),
             new CoreEvent.ToolCallStep(7, "127.0.0.1:5555", "input tap 450 1520", true, "",
@@ -91,6 +102,22 @@ class CoreEventJsonTest {
                     new CoreEvent.ToolCallEnded.Part(CoreEvent.ToolCallEnded.Part.Kind.IMAGE, "/9j/4AAQ", 1080, 1920)),
                     412, 2, new CoreEvent.ToolCallEnded.Extras(List.of(new CoreEvent.ToolCallEnded.Point(450, 1520)),
                     List.of(new CoreEvent.ToolCallEnded.Changed("/bot/src/Main.java", "Main", "run")))));
+
+    /** A plugin view holding one of each of its parts (plan {@code 2026-12-19-plugin-project.md} phase 4). */
+    private static PluginView aPluginView() {
+        Member to = new Member("com.acme.Greeting", "to", "(Ljava/lang/String;)Lcom/acme/Greeting;");
+        Gap gap = new Gap(GapKind.UNSHAPED_FACTORY, to, "a factory of a declared type its declaration does not write by");
+        GlueStep shape = new GlueStep(GlueKind.TYPES, "writtenAs", "com.acme.Greeting", List.of(to), List.of(),
+                "src/main/java/com/acme/plugin/Types.java", 12);
+        GlueStep value = new GlueStep(GlueKind.VALUES, "WELCOME", "", List.of(), List.of("Values"),
+                "src/main/java/com/acme/plugin/Values.java", 9);
+        PluginView.TypeView type = new PluginView.TypeView("com.acme.Greeting", List.of(gap), List.of(shape),
+                List.of(), List.of(), List.of());
+        return new PluginView(List.of(type), List.of(new PluginView.KindView(GlueKind.TYPES, List.of(gap),
+                List.of(shape))), Map.of(GapKind.UNSHAPED_FACTORY, 1, GapKind.NO_REF, 0),
+                List.of(new CheckFile.Finding(new CheckFile.Line(3, "com.acme.Gone", "kept"), "names nothing")),
+                List.of(value), "", "");
+    }
 
     @Test
     void everyEventRoundTrips() {

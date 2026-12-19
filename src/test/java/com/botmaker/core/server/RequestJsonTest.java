@@ -3,6 +3,10 @@
 
 package com.botmaker.core.server;
 
+import com.botmaker.cli.engine.GlueEdit;
+import com.botmaker.cli.engine.LibraryApi;
+import com.botmaker.cli.engine.Member;
+import com.botmaker.cli.engine.Point;
 import com.botmaker.core.CoreJson;
 import com.botmaker.core.edit.Edit;
 import com.botmaker.core.edit.EditRequest;
@@ -75,6 +79,8 @@ class RequestJsonTest {
                 new Request.Shown(39, true),
                 new Request.Shown(40, false),
                 new Request.WatchCalls(9),
+                new Request.PluginLook(48, "/home/me/BotMakerProjects/greeter"),
+                new Request.PluginEdit(49, "/home/me/BotMakerProjects/greeter", everyGlueEdit(), 3),
                 new Request.PilotWatch(40),
                 new Request.PilotStart(41, null),
                 new Request.PilotStart(42, TransportKind.QUICK_TUNNEL),
@@ -86,6 +92,26 @@ class RequestJsonTest {
         for (Request request : requests) {
             assertEquals(request, CoreJson.read(CoreJson.write(request), Request.class));
         }
+    }
+
+    /** One edit of each kind the plugin window sends (plan {@code 2026-12-19-plugin-project.md} phase 4). */
+    static List<GlueEdit> everyGlueEdit() {
+        Member greet = new Member("com.acme.Api", "greet", "(Ljava/lang/String;)Ljava/lang/String;");
+        Member to = new Member("com.acme.Greeting", "to", "(Ljava/lang/String;)Lcom/acme/Greeting;");
+        Member hold = new Member("com.acme.Button", "hold", "()Lcom/acme/Button;");
+        Member tap = new Member("com.acme.Button", "tap", "()Lcom/acme/Button;");
+        List<GlueEdit> edits = List.of(new GlueEdit.Hide(greet, "never called"), new GlueEdit.Show(greet),
+                new GlueEdit.Label(greet, "Say hello"), new GlueEdit.Lead(greet), new GlueEdit.EntryPoint(greet, true),
+                new GlueEdit.Fills(to, "Greeting"), new GlueEdit.Offer("com.acme.Api", "util"),
+                new GlueEdit.Drop("com.acme.Api"), new GlueEdit.AddShape(to), new GlueEdit.RemoveShape(to),
+                new GlueEdit.RemoveFact(new Point.Exclusive("com.acme.Button", List.of(
+                        new LibraryApi.LibraryMember(hold, LibraryApi.Role.BUILDER),
+                        new LibraryApi.LibraryMember(tap, LibraryApi.Role.BUILDER)))),
+                new GlueEdit.Dismiss(Member.type("com.acme.Api"), "the host writes it"),
+                new GlueEdit.Undismiss(Member.type("com.acme.Api")));
+        assertEquals(GlueEdit.Kind.values().length - 1, edits.stream().map(GlueEdit::kind).distinct().count(),
+                "every kind once");
+        return edits;
     }
 
     /**

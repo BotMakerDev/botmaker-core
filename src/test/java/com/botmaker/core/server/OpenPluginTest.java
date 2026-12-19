@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package com.botmaker.core.server;
 
+import com.botmaker.cli.PluginEngine;
+import com.botmaker.cli.engine.GlueEdit;
+import com.botmaker.cli.engine.Member;
+import com.botmaker.core.edit.EditResult;
+import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.project.ProjectKind;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -11,6 +16,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,6 +81,54 @@ class OpenPluginTest {
             assertEquals(repo, again.directory(), "its close let it go");
         }
         assertThrows(IllegalArgumentException.class, () -> OpenPlugin.open(repo.resolve("greeter")));
+    }
+
+    /**
+     * The window's view (phase 4): read once and kept while the files stay; an edit on an older version, or made while
+     * the files moved, is refused and writes nothing; an outside change is read again and told to whoever looks. A
+     * plugin that does not build is its first error.
+     */
+    @Test
+    void anOutsideEditIsReadAgainAndAnOlderEditRefused(@TempDir Path dir) throws Exception {
+        Path repo = pluginRepository(dir);
+        AtomicInteger reads = new AtomicInteger();
+        PluginEngine engine = new PluginEngine(folder -> {
+            reads.incrementAndGet();
+            throw new IOException("the plugin does not compile:\n[INFO] x\n[ERROR] /r/Broken.java:[1,15] ';' expected");
+        });
+        List<CoreEvent.PluginViewed> told = new CopyOnWriteArrayList<>();
+        try (OpenPlugin open = OpenPlugin.open(repo, engine)) {
+            AutoCloseable watching = open.watch("c1", event -> told.add((CoreEvent.PluginViewed) event));
+            assertEquals(1, told.size(), "told at once");
+            CoreEvent.PluginViewed first = told.getFirst();
+            assertEquals(1, first.version());
+            assertEquals("[ERROR] /r/Broken.java:[1,15] ';' expected", first.view().failure());
+            assertTrue(first.view().types().isEmpty(), "nothing to edit");
+            assertEquals(1, open.look().version(), "unchanged files are not read again");
+            assertEquals(1, reads.get());
+
+            List<GlueEdit> hide = List.of(new GlueEdit.Show(Member.type("com.acme.Api")));
+            EditResult older = open.edit(hide, 0);
+            assertTrue(older instanceof EditResult.Refused r && r.reason().contains("is at version 1"), older::toString);
+
+            Path broken = repo.resolve("greeter-plugin/src/main/java/Broken.java");
+            Files.writeString(broken, "class Broken { still not java }");
+            EditResult moved = open.edit(hide, 1);
+            assertTrue(moved instanceof EditResult.Refused r && r.reason().contains("changed on disk"), moved::toString);
+            assertEquals(2, told.getLast().version(), "the change read and told");
+
+            Files.writeString(broken, "class Broken { not java, a third time }");
+            long until = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+            while (told.getLast().version() < 3 && System.nanoTime() < until) {
+                Thread.sleep(100);
+            }
+            assertEquals(3, told.getLast().version(), "the watch read the outside change");
+
+            EditResult failed = open.edit(hide, 3);
+            assertTrue(failed instanceof EditResult.Refused r && r.reason().startsWith("The edit could not be made"),
+                    failed::toString);
+            watching.close();
+        }
     }
 
     /** The core opens a plugin by open_project, the bot tools refuse it by name, and close_project closes it. */

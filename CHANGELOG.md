@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin project's channel** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 4): `Request.PluginLook`
+  opens a plugin project when it is not and tells the channel its view (`CoreEvent.PluginViewed`, the cli engine's
+  `PluginView` with a version) now and after each read; `Request.PluginEdit` writes typed `GlueEdit`s, refused when
+  the plugin was read again since the version the edit names or its files moved since the last read. While a channel
+  looks, `OpenPlugin` watches the repository's sources, poms and `check.txt` (once a second) and reads a change again.
+  `CoreJson` carries the engine's `GlueEdit` and `Point` by an `is` field.
 - **`plugin_engine {action: edit}`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 3): the cli engine's
   edits that are no gap's fix, by kind and words, as `botmaker plugin fix --edit`.
 - **A plugin project opens in the core** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 1): `ProjectKind`

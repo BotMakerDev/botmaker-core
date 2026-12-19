@@ -3,6 +3,7 @@
 
 package com.botmaker.core.event;
 
+import com.botmaker.cli.engine.PluginView;
 import com.botmaker.core.edit.ChangedMethod;
 import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.core.run.debug.DebugSnapshot;
@@ -44,6 +45,7 @@ import java.util.OptionalInt;
         @JsonSubTypes.Type(value = CoreEvent.Status.class, name = "status"),
         @JsonSubTypes.Type(value = CoreEvent.Opened.class, name = "opened"),
         @JsonSubTypes.Type(value = CoreEvent.LibrariesResolved.class, name = "librariesResolved"),
+        @JsonSubTypes.Type(value = CoreEvent.PluginViewed.class, name = "pluginViewed"),
         @JsonSubTypes.Type(value = CoreEvent.Refusal.class, name = "refusal"),
         @JsonSubTypes.Type(value = CoreEvent.ToolCallStarted.class, name = "toolCallStarted"),
         @JsonSubTypes.Type(value = CoreEvent.ToolCallStep.class, name = "toolCallStep"),
@@ -418,6 +420,21 @@ public sealed interface CoreEvent {
         public LibrariesResolved {
             jars = jars == null ? List.of() : List.copyOf(jars);
             problems = problems == null ? List.of() : List.copyOf(problems);
+        }
+    }
+
+    /**
+     * What an open plugin project's window draws (plan {@code 2026-12-19-plugin-project.md} phase 4): the engine's
+     * {@code view} of the plugin in {@code plugin}, read again after each edit and each change on its disk, told to each
+     * channel that looked at it. {@code version} counts the reads; an edit names the one it was made on.
+     *
+     * @param said what the edit that led to this read said, line by line; empty after a look or a change on disk
+     */
+    record PluginViewed(String plugin, PluginView view, long version, List<String> said) implements CoreEvent {
+        public PluginViewed {
+            if (plugin == null || plugin.isBlank()) throw new IllegalArgumentException("a plugin's view names its folder");
+            if (view == null) throw new IllegalArgumentException("a plugin's view carries the view");
+            said = said == null ? List.of() : List.copyOf(said);
         }
     }
 

@@ -3,6 +3,9 @@
 
 package com.botmaker.core;
 
+import com.botmaker.cli.engine.GlueEdit;
+import com.botmaker.cli.engine.Member;
+import com.botmaker.cli.engine.Point;
 import com.botmaker.core.edit.CanvasEdit;
 import com.botmaker.core.edit.EditPayloads;
 import com.botmaker.core.plugin.PluginWrite;
@@ -12,6 +15,7 @@ import com.botmaker.java.edit.palette.BlockType;
 import com.botmaker.java.edit.palette.ExpressionType;
 import com.botmaker.java.edit.palette.Initializer;
 import com.botmaker.java.edit.palette.SignatureType;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -38,6 +42,17 @@ public final class CoreJson {
     private interface Kinded {
     }
 
+    /** The plugin engine's closed sets ({@code botmaker-cli}'s, plan {@code 2026-12-19-plugin-project.md} phase 4). */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "is")
+    private interface Engined {
+    }
+
+    /** A library member crosses as its three parts; {@code isType} is read from them. */
+    private interface MemberParts {
+        @JsonIgnore
+        boolean isType();
+    }
+
     private CoreJson() {
     }
 
@@ -51,8 +66,12 @@ public final class CoreJson {
         List<Class<?>> kinded = List.of(BlockType.class, Initializer.class, ExpressionType.class, ExpressionChoice.class,
                 UseFix.class, SignatureType.class);
         kinded.forEach(type -> builder.addMixIn(type, Kinded.class));
+        List<Class<?>> engined = List.of(GlueEdit.class, Point.class);
+        engined.forEach(type -> builder.addMixIn(type, Engined.class));
+        builder.addMixIn(Member.class, MemberParts.class);
         ObjectMapper mapper = builder.build();
         kinded.forEach(type -> register(mapper, type));
+        engined.forEach(type -> register(mapper, type));
         register(mapper, CanvasEdit.class);
         register(mapper, PluginWrite.class);
         return mapper;
