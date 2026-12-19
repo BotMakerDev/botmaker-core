@@ -44,14 +44,19 @@ public final class MavenService {
     // write the manifest of what it composed. Creation still lands in one pass: ProjectCreator hands this
     // text to Authoring.createProject as a caller file.
 
-    /** Maven coordinate of the BotMaker SDK (published from GitHub tags via JitPack). */
-    public static final String SDK_GROUP_ID = "com.github.BotMakerDev";
-    public static final String SDK_ARTIFACT_ID = "botmaker-sdk";
+    /**
+     * Maven coordinate of the BotMaker SDK's plugin, which brings its library (published from GitHub tags via
+     * JitPack, one module of the {@code botmaker-sdk} repository). It was {@code com.github.BotMakerDev:botmaker-sdk}
+     * until the SDK split (2026-12-19); the plugin's pom names that as its former coordinate, so Studio's upgrade
+     * moves a bot still naming it.
+     */
+    public static final String SDK_GROUP_ID = "com.github.BotMakerDev.botmaker-sdk";
+    public static final String SDK_ARTIFACT_ID = "sdk-plugin";
     /**
      * Version used for the SDK when none is supplied / JitPack is unreachable.
      *
-     * <p><b>Hand-typed, and it must stay that way.</b> {@code release.sh} bumps it with a {@code sed} over
-     * this string literal on every {@code --sdk} release; deriving it from {@link SdkVersion#latest()} would
+     * <p><b>Hand-typed, and it must stay that way.</b> The release (sluice.yml's {@code text-pins}) moves this
+     * string literal on every {@code --sdk} release; deriving it from {@link SdkVersion#latest()} would
      * make that bump silently stop working. What a <em>freshly created</em> pom pins is also a separate
      * question from what this build of the SDK is.
      */

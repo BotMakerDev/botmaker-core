@@ -34,6 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MavenServiceSdkTest {
 
+    private static final String SDK = MavenService.SDK_GROUP_ID + ":" + MavenService.SDK_ARTIFACT_ID;
+
     /** Every pom names bot-api from creation (2026-11-29): a library, not a plugin. */
     private static final String BOT_API = "com.github.BotMakerDev:botmaker-bot-api";
 
@@ -439,7 +441,7 @@ class MavenServiceSdkTest {
                 new UserLibrary("com.example", "shapes", "0.1.0"), List.of());
 
         MavenService.setDependencyVersions(projectDir, java.util.Map.of(
-                "com.github.BotMakerDev:botmaker-sdk", "1.2.0",
+                SDK, "1.2.0",
                 "com.example:shapes", "0.2.0"));
 
         assertEquals("1.2.0", MavenService.readSdkVersion(projectDir).orElse(""));
@@ -463,7 +465,7 @@ class MavenServiceSdkTest {
 
         MavenService.setDependencyVersions(projectDir, java.util.Map.of(
                 "com.example:never-installed", "9.9.9",
-                "com.github.BotMakerDev:botmaker-sdk", "   "));
+                SDK, "   "));
 
         assertEquals(before, groupArtifacts(projectDir));
         assertEquals("1.1.5", MavenService.readSdkVersion(projectDir).orElse(""),
@@ -483,17 +485,17 @@ class MavenServiceSdkTest {
         Model model = readModel(projectDir);
         model.getProperties().setProperty("botmaker.sdk.version", "1.1.14");
         model.getDependencies().stream()
-                .filter(d -> "botmaker-sdk".equals(d.getArtifactId()))
+                .filter(d -> MavenService.SDK_ARTIFACT_ID.equals(d.getArtifactId()))
                 .forEach(d -> d.setVersion("${botmaker.sdk.version}"));
         writeModel(projectDir, model);
 
         assertEquals("1.1.14", MavenService.readSdkVersion(projectDir).orElse(""));
 
-        MavenService.setDependencyVersions(projectDir, java.util.Map.of("com.github.BotMakerDev:botmaker-sdk", "2.0.0"));
+        MavenService.setDependencyVersions(projectDir, java.util.Map.of(SDK, "2.0.0"));
 
         Model after = readModel(projectDir);
         assertEquals("2.0.0", after.getProperties().getProperty("botmaker.sdk.version"));
-        assertTrue(after.getDependencies().stream().anyMatch(d -> "botmaker-sdk".equals(d.getArtifactId())
+        assertTrue(after.getDependencies().stream().anyMatch(d -> MavenService.SDK_ARTIFACT_ID.equals(d.getArtifactId())
                 && "${botmaker.sdk.version}".equals(d.getVersion())), "the placeholder was overwritten");
         assertEquals("2.0.0", MavenService.readSdkVersion(projectDir).orElse(""));
     }
