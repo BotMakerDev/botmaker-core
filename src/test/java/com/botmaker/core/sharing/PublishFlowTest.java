@@ -8,6 +8,7 @@ import com.botmaker.cli.catalog.BotEntry;
 import com.botmaker.cli.catalog.Catalog;
 import com.botmaker.cli.catalog.Entry;
 import com.botmaker.cli.catalog.EntryPath;
+import com.botmaker.cli.catalog.Platform;
 import com.botmaker.cli.publish.CatalogPr;
 import com.botmaker.cli.publish.Checks;
 import com.botmaker.cli.publish.Listener;
@@ -42,6 +43,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PublishFlowTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    // --- A plugin project ------------------------------------------------------------------------------------
+
+    /** A plugin project publishes as a plugin through the same run, and writes no bot's systems into its pom. */
+    @Test
+    void aPluginProjectPublishesAsAPlugin(@TempDir Path dir) throws Exception {
+        Path repo = Files.createDirectories(dir.resolve("greeter-repo"));
+        Files.writeString(repo.resolve("pom.xml"), pom("greeter-parent", "pom",
+                "<modules><module>greeter</module><module>greeter-plugin</module></modules>"));
+        Files.writeString(Files.createDirectories(repo.resolve("greeter")).resolve("pom.xml"),
+                pom("greeter", "jar", ""));
+        Files.writeString(Files.createDirectories(repo.resolve("greeter-plugin")).resolve("pom.xml"),
+                pom("greeter-plugin", "jar",
+                        "<properties><botmaker.plugin>example.GreeterPlugin</botmaker.plugin></properties>"));
+        List<Platform> windows = List.of(Platform.known().getFirst());
+
+        PublishRequest plugin = new PublishRequest(repo, "greeter", "greeter", "", "v1.0.0", List.of(), true, windows);
+        assertEquals(EntryPath.Kind.PLUGIN, plugin.kind());
+        assertTrue(plugin.pomWrites().isEmpty(), "the catalog's systems are a bot's");
+
+        Path bot = Files.createDirectories(dir.resolve("Farm"));
+        Files.writeString(bot.resolve("pom.xml"), pom("farm", "jar", ""));
+        PublishRequest farm = new PublishRequest(bot, "Farm", "farm", "", "v1.0.0", List.of(), true, windows);
+        assertEquals(EntryPath.Kind.BOT, farm.kind());
+        assertEquals(windows, farm.pomWrites());
+    }
+
+    private static String pom(String artifactId, String packaging, String more) {
+        return "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
+                + "<groupId>com.example</groupId><artifactId>" + artifactId + "</artifactId><version>1.0.0</version>"
+                + "<packaging>" + packaging + "</packaging>" + more + "</project>";
+    }
 
     // --- PublishPlan -----------------------------------------------------------------------------------------
 
@@ -225,13 +258,33 @@ class PublishFlowTest {
                 return Optional.empty();
             }
         };
-        Checks.Result result = new StudioChecks(empty, rows::add).folder(
+        List<String> pluginChecked = new ArrayList<>();
+        Checks plugin = new Checks() {
+            @Override
+            public Result folder(PublishTarget target, Listener listener) {
+                pluginChecked.add("folder " + target.repo());
+                return Result.passed();
+            }
+
+            @Override
+            public Result published(String coordinate, Listener listener) {
+                pluginChecked.add("jar " + coordinate);
+                return Result.passed();
+            }
+        };
+        Checks.Result result = new StudioChecks(empty, rows::add, plugin).folder(
                 new PublishTarget(dir, EntryPath.Kind.BOT, "alice/b", false, false), QUIET);
         assertTrue(result.refusal().orElseThrow().contains("declares no plugin the catalog lists"),
                 result.refusal().orElseThrow());
         assertEquals(List.of(PublishPlan.Step.CHECK), rows);
-        assertTrue(new StudioChecks(empty, rows::add).published("a:b:v1", QUIET).refusal().isPresent(),
-                "Studio publishes bots only");
+        assertTrue(pluginChecked.isEmpty(), "a bot meets the catalog's bot rules, not a plugin's");
+
+        // A plugin project (phase 9) is checked as `plugin publish` checks it: its folder, then its published jar.
+        StudioChecks checks = new StudioChecks(empty, rows::add, plugin);
+        assertTrue(checks.folder(new PublishTarget(dir, EntryPath.Kind.PLUGIN, "alice/p", false, false), QUIET)
+                .refusal().isEmpty());
+        assertTrue(checks.published("a:b:v1", QUIET).refusal().isEmpty());
+        assertEquals(List.of("folder alice/p", "jar a:b:v1"), pluginChecked);
     }
 
     private static final Listener QUIET = new Listener() {

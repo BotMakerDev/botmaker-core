@@ -3,8 +3,10 @@
 
 package com.botmaker.core.sharing;
 
+import com.botmaker.cli.catalog.EntryPath;
 import com.botmaker.cli.catalog.Platform;
 import com.botmaker.cli.catalog.PomFacts;
+import com.botmaker.core.project.ProjectKind;
 import com.botmaker.core.project.UserLibrary;
 
 import java.io.IOException;
@@ -48,6 +50,19 @@ public record PublishRequest(Path projectDir, String botName, String repoName, S
         } catch (IOException e) {
             return Platform.known();
         }
+    }
+
+    /**
+     * What the catalog lists this as (plan {@code 2026-12-19-plugin-project.md} phase 9): a plugin project publishes
+     * as a plugin, through the same library run as a bot ({@link BotPublisher}), else a bot.
+     */
+    public EntryPath.Kind kind() {
+        return ProjectKind.of(projectDir) == ProjectKind.PLUGIN ? EntryPath.Kind.PLUGIN : EntryPath.Kind.BOT;
+    }
+
+    /** The systems written to the pom before the tag: a plugin names none, the catalog's systems being a bot's. */
+    public List<Platform> pomWrites() {
+        return kind() == EntryPath.Kind.PLUGIN ? List.of() : platforms;
     }
 
     /** A publish that leaves the pom's systems as they are. */

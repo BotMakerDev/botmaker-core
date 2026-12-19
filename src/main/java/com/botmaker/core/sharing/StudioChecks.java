@@ -22,21 +22,30 @@ import java.util.function.Consumer;
  * The checks Studio's Publish runs on the saved version before it is tagged (2026-10-24): the catalog's rule 6 on the
  * pom (a catalog plugin, each at a released version), and rule 8 (a class holds {@code main}) on Studio's own build in
  * {@code target/classes}. Rule 7, the compile, is Studio's own and the catalog's: Studio resolves with Maven Resolver,
- * not a {@code mvn} it could shell to, and the catalog's check compiles the tag anyway. Studio publishes bots only.
+ * not a {@code mvn} it could shell to, and the catalog's check compiles the tag anyway. A plugin project's checks are
+ * the cli's {@code plugin publish}'s, on its folder and on its published jar.
  */
 final class StudioChecks implements Checks {
 
     private final CatalogPr.Reader catalog;
     private final Consumer<PublishPlan.Step> begin;
 
-    StudioChecks(CatalogPr.Reader catalog, Consumer<PublishPlan.Step> begin) {
+    private final Checks plugin;
+
+    /**
+     * @param plugin a plugin project's checks, the cli's {@code plugin publish}'s ({@code PluginChecks}): a plugin
+     *               project publishes from Studio since plan {@code 2026-12-19-plugin-project.md} phase 9
+     */
+    StudioChecks(CatalogPr.Reader catalog, Consumer<PublishPlan.Step> begin, Checks plugin) {
         this.catalog = catalog;
         this.begin = begin;
+        this.plugin = plugin;
     }
 
     @Override
     public Result folder(PublishTarget target, Listener listener) {
         begin.accept(PublishPlan.Step.CHECK);
+        if (target.kind() == EntryPath.Kind.PLUGIN) return plugin.folder(target, listener);
         String path = EntryPath.bot(target.repo());
         try {
             List<Finding> findings = BotChecks.checkPom(target.dir().resolve("pom.xml"), path,
@@ -62,6 +71,6 @@ final class StudioChecks implements Checks {
 
     @Override
     public Result published(String coordinate, Listener listener) {
-        return Result.refused("Studio publishes bots; publish a plugin with `botmaker plugin publish` in its folder.");
+        return plugin.published(coordinate, listener);
     }
 }

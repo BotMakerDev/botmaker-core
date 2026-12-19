@@ -3,6 +3,7 @@
 
 package com.botmaker.core.sharing;
 
+import com.botmaker.cli.PluginChecks;
 import com.botmaker.cli.catalog.BotEntry;
 import com.botmaker.cli.catalog.EntryPath;
 import com.botmaker.cli.catalog.GitHubFacts;
@@ -201,14 +202,16 @@ public final class BotPublisher {
                     isFork(vcs, owner), branch, this::begin);
             GitHubFacts facts = GitHubFacts.withToken(token);
             CatalogPr.Reader reader = CatalogPr.Reader.of(facts);
-            Publish publish = new Publish(facts, reader, new StudioChecks(reader, this::begin), Jitpack.Probe.real(),
+            Publish publish = new Publish(facts, reader, new StudioChecks(reader, this::begin, PluginChecks.onThisComputer()),
+Jitpack.Probe.real(),
                     Jitpack.Sleeper.real());
-            // The cli's own request: a bot, the version the sheet names exactly, in the repository just made sure of.
+            // The cli's own request: a bot or a plugin project as the folder is, the version the sheet names exactly,
+            // in the repository just made sure of.
             Publish.Outcome outcome;
             try {
                 outcome = publish.run(new com.botmaker.cli.publish.PublishRequest(request.projectDir(),
-                        EntryPath.Kind.BOT, Level.DEFAULT, Optional.of(request.version()), Optional.of(fullName),
-                        false, COMMAND, request.platforms()), QUIET, host);
+                        request.kind(), Level.DEFAULT, Optional.of(request.version()), Optional.of(fullName),
+                        false, COMMAND, request.pomWrites()), QUIET, host);
             } catch (RuntimeException e) {
                 // GitHub answering with an error the library does not expect (a rate limit, a 5xx): the row it was
                 // on fails, never stays running.

@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A plugin project publishes as a plugin** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 9):
+  `PublishRequest.kind()` reads the folder (`ProjectKind`), and `BotPublisher`'s run hands the cli's publish library
+  `EntryPath.Kind.PLUGIN` for a plugin project, with no systems written to its pom (`pomWrites()`). `StudioChecks`
+  checks a plugin as `plugin publish` does (the cli's `PluginChecks`, on the folder and on the published jar), where it
+  refused every plugin before.
 - **A plugin project is tried in a bot** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 8):
   `Request.PluginTry` (`CoreClient.pluginTry`) installs the plugin repository into `~/.m2`, turns the bot's dev mode
   on and pins its plugin module at the local `-SNAPSHOT` (`server.PluginTry`; a `${property}` pin moves its
