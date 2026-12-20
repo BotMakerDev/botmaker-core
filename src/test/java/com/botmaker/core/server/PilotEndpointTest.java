@@ -116,6 +116,27 @@ class PilotEndpointTest {
         }
     }
 
+    /** The account asks travel the channel: with the pilot off, each that needs the relay says so, none hangs. */
+    @Test
+    void accountAsksWithThePilotOffAreRefusedWithWhy() throws Exception {
+        try (Projects projects = new Projects(OpenProject.Libraries.MAVEN);
+             CoreServer server = serve(projects)) {
+            CoreLauncher.Address at = new CoreLauncher.Address(server.port(), TOKEN);
+            try (CoreClient client = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                assertInstanceOf(EditResult.Accepted.class, client.watchAccount(request -> { }));
+                EditResult claim = client.claimPc("id-token", "Desk PC");
+                assertTrue(((EditResult.Refused) claim).reason().contains("over BotMaker's relay"), claim.toString());
+                assertInstanceOf(EditResult.Refused.class, client.releasePc());
+                assertInstanceOf(EditResult.Refused.class, client.approveJoin("r1"));
+                assertInstanceOf(EditResult.Refused.class, client.refuseJoin("r1"));
+                java.util.concurrent.ExecutionException open = org.junit.jupiter.api.Assertions.assertThrows(
+                        java.util.concurrent.ExecutionException.class,
+                        () -> client.openJoin("r1").get(5, TimeUnit.SECONDS));
+                assertTrue(open.getCause().getMessage().contains("over BotMaker's relay"));
+            }
+        }
+    }
+
     @Test
     void theStatePairsAPhoneButItsTextHoldsNoLink() {
         PilotState state = new PilotState(PilotState.Phase.ON, TransportKind.LAN, TransportKind.LAN,

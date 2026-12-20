@@ -12,6 +12,9 @@ import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.edit.HistoryStep;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PilotState;
+import com.botmaker.core.pilot.account.AccountDevice;
+import com.botmaker.core.pilot.account.AccountNote;
+import com.botmaker.core.pilot.account.PcAccount;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.PluginWrite;
 import com.botmaker.core.run.claims.SeveralAsk;
@@ -62,6 +65,11 @@ public final class CoreClient implements AutoCloseable {
     private final Map<String, Optional<CoreEvent.RunsStarted>> several = new ConcurrentHashMap<>();
     private final CoreLauncher.Address at;
     private volatile Consumer<PilotState> pilotWatcher;
+    private volatile Consumer<PcAccount.JoinRequest> joinWatcher;
+    /** Join requests this client opened, by request id, until their check code or failure is told. */
+    private final Map<String, CompletableFuture<String>> opening = new ConcurrentHashMap<>();
+    /** Device lists this client asked for, by ask id, until the answer is read. */
+    private final Map<Long, CompletableFuture<List<AccountDevice>>> listing = new ConcurrentHashMap<>();
     private volatile ChannelClient channel;
     private volatile boolean ended;
 
@@ -390,6 +398,83 @@ public final class CoreClient implements AutoCloseable {
         return ask(new Request.PilotDisconnect(ids.incrementAndGet(), phone), ANSWER_TIMEOUT);
     }
 
+    // ---- The BotMaker account (Request.ForAccount) ------------------------------------------------------------
+
+    /**
+     * Hears each join request of the account, on the reader thread, following the pilot across restarts, until this
+     * client closes; one watcher per client.
+     */
+    public EditResult watchAccount(Consumer<PcAccount.JoinRequest> watcher) throws IOException {
+        joinWatcher = watcher;
+        return ask(new Request.AccountWatch(ids.incrementAndGet()), ANSWER_TIMEOUT);
+    }
+
+    /** Claims this PC for the account of {@code idToken} under {@code pcName}; refused with the relay's why not. */
+    public EditResult claimPc(String idToken, String pcName) throws IOException {
+        return ask(new Request.AccountClaim(ids.incrementAndGet(), idToken, pcName), ANSWER_TIMEOUT);
+    }
+
+    /** Takes this PC out of its account. */
+    public EditResult releasePc() throws IOException {
+        return ask(new Request.AccountRelease(ids.incrementAndGet()), ANSWER_TIMEOUT);
+    }
+
+    /**
+     * Opens join request {@code requestId}: completes with the 6-digit check code once the phone's reveal matched its
+     * commit, or fails with the sentence to show (another device answers it, the reveal did not match, it is gone).
+     */
+    public CompletableFuture<String> openJoin(String requestId) throws IOException {
+        CompletableFuture<String> code = new CompletableFuture<>();
+        opening.put(requestId, code);
+        EditResult answer;
+        try {
+            answer = ask(new Request.AccountOpen(ids.incrementAndGet(), requestId), ANSWER_TIMEOUT);
+        } catch (IOException e) {
+            opening.remove(requestId, code);
+            throw e;
+        }
+        if (answer instanceof EditResult.Refused refused) {
+            opening.remove(requestId, code);
+            code.completeExceptionally(new IllegalStateException(refused.reason()));
+        }
+        return code;
+    }
+
+    /** Approves an opened, checked join request; refused when it was not checked or is gone. */
+    public EditResult approveJoin(String requestId) throws IOException {
+        return ask(new Request.AccountApprove(ids.incrementAndGet(), requestId), ANSWER_TIMEOUT);
+    }
+
+    /** Refuses a join request. */
+    public EditResult refuseJoin(String requestId) throws IOException {
+        opening.remove(requestId);
+        return ask(new Request.AccountRefuse(ids.incrementAndGet(), requestId), ANSWER_TIMEOUT);
+    }
+
+    /** The account's devices. @throws IOException with the sentence to show when the relay could not list them */
+    public List<AccountDevice> devices(String idToken) throws IOException {
+        return listed(new Request.AccountDevices(ids.incrementAndGet(), idToken));
+    }
+
+    /** Removes a device from the account; answers the devices left. */
+    public List<AccountDevice> removeDevice(String idToken, String deviceId) throws IOException {
+        return listed(new Request.AccountRemoveDevice(ids.incrementAndGet(), idToken, deviceId));
+    }
+
+    private List<AccountDevice> listed(Request request) throws IOException {
+        CompletableFuture<List<AccountDevice>> list = new CompletableFuture<>();
+        listing.put(request.id(), list);
+        try {
+            // The list is told before the answer, on the one reader thread: there by now when it was given.
+            if (ask(request, ANSWER_TIMEOUT) instanceof EditResult.Refused refused) throw new IOException(refused.reason());
+            List<AccountDevice> given = list.getNow(null);
+            if (given == null) throw new IOException("The core gave no device list.");
+            return given;
+        } finally {
+            listing.remove(request.id());
+        }
+    }
+
     public boolean isOpen() {
         return !ended && channel.isOpen();
     }
@@ -436,10 +521,34 @@ public final class CoreClient implements AutoCloseable {
                 Consumer<PilotState> watching = pilotWatcher;
                 if (watching != null) watching.accept(pilot.state());
             }
+            case Reply.Account account -> heard(account.note());
+        }
+    }
+
+    private void heard(AccountNote note) {
+        switch (note) {
+            case AccountNote.JoinAsked asked -> {
+                Consumer<PcAccount.JoinRequest> watching = joinWatcher;
+                if (watching != null) watching.accept(new PcAccount.JoinRequest(asked.requestId(), asked.deviceName()));
+            }
+            case AccountNote.CheckCode code -> {
+                CompletableFuture<String> waiting = opening.remove(code.requestId());
+                if (waiting != null) waiting.complete(code.code());
+            }
+            case AccountNote.OpenFailed failed -> {
+                CompletableFuture<String> waiting = opening.remove(failed.requestId());
+                if (waiting != null) waiting.completeExceptionally(new IllegalStateException(failed.reason()));
+            }
+            case AccountNote.Devices list -> {
+                CompletableFuture<List<AccountDevice>> waiting = listing.get(list.asked());
+                if (waiting != null) waiting.complete(list.devices());
+            }
         }
     }
 
     private void failWaiting() {
         waiting.values().forEach(asked -> asked.completeExceptionally(new IOException("The core stopped.")));
+        opening.values().forEach(code -> code.completeExceptionally(new IllegalStateException("The core stopped.")));
+        opening.clear();
     }
 }

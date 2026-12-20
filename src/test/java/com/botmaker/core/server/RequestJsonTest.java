@@ -16,6 +16,8 @@ import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.edit.HistoryStep;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PilotServer;
+import com.botmaker.core.pilot.account.AccountDevice;
+import com.botmaker.core.pilot.account.AccountNote;
 import com.botmaker.core.pilot.PilotState;
 import com.botmaker.core.pilot.transport.FunnelTransport;
 import com.botmaker.core.pilot.transport.TransportKind;
@@ -31,6 +33,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Every message of the channel's protocol reads back equal to what was written. */
@@ -93,10 +96,38 @@ class RequestJsonTest {
                 new Request.PilotReset(44),
                 new Request.PilotDisconnect(45, "ab12cd34"),
                 new Request.PilotBackgroundStart(46),
-                new Request.PilotBackgroundStop(47));
+                new Request.PilotBackgroundStop(47),
+                new Request.AccountWatch(53),
+                new Request.AccountClaim(54, "id-token", "Desk PC"),
+                new Request.AccountRelease(55),
+                new Request.AccountOpen(56, "r1"),
+                new Request.AccountApprove(57, "r1"),
+                new Request.AccountRefuse(58, "r1"),
+                new Request.AccountDevices(59, "id-token"),
+                new Request.AccountRemoveDevice(60, "id-token", "dev-a"));
         for (Request request : requests) {
             assertEquals(request, CoreJson.read(CoreJson.write(request), Request.class));
         }
+    }
+
+    /** Every account note reads back equal; an ask's ID token is never in its text form. */
+    @Test
+    void accountRepliesRoundTripAndTokensStayOutOfText() {
+        List<Reply> replies = List.of(
+                new Reply.Account(new AccountNote.JoinAsked("r1", "Pixel 8")),
+                new Reply.Account(new AccountNote.CheckCode("r1", "042137")),
+                new Reply.Account(new AccountNote.OpenFailed("r1", "Another device is already answering this request.")),
+                new Reply.Account(new AccountNote.Devices(59, List.of(
+                        new AccountDevice("dev-a", "Pixel 8", "2026-12-20T09:00:00Z")))));
+        for (Reply reply : replies) {
+            assertEquals(reply, CoreJson.read(CoreJson.write(reply), Reply.class));
+        }
+        for (Request asked : List.of(new Request.AccountClaim(1, "secret-id-token", "PC"),
+                new Request.AccountDevices(2, "secret-id-token"),
+                new Request.AccountRemoveDevice(3, "secret-id-token", "dev-a"))) {
+            assertFalse(asked.toString().contains("secret-id-token"), asked.toString());
+        }
+        assertFalse(new AccountNote.CheckCode("r1", "042137").toString().contains("042137"));
     }
 
     /** One edit of each kind the plugin window sends (plan {@code 2026-12-19-plugin-project.md} phase 4). */

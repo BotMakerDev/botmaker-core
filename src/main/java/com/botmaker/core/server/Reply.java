@@ -6,6 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PilotState;
+import com.botmaker.core.pilot.account.AccountNote;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
@@ -15,8 +16,19 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = Reply.Answer.class, name = "answer"),
         @JsonSubTypes.Type(value = Reply.Told.class, name = "told"),
         @JsonSubTypes.Type(value = Reply.Call.class, name = "call"),
-        @JsonSubTypes.Type(value = Reply.Pilot.class, name = "pilot")})
+        @JsonSubTypes.Type(value = Reply.Pilot.class, name = "pilot"),
+        @JsonSubTypes.Type(value = Reply.Account.class, name = "account")})
 public sealed interface Reply {
+
+    /**
+     * What the core tells only the client that asked about the BotMaker account ({@link Request.ForAccount}): a join
+     * request, a check code, the device list. Like {@link Pilot}, no other path carries it.
+     */
+    record Account(AccountNote note) implements Reply {
+        public Account {
+            if (note == null) throw new IllegalArgumentException("an account reply carries its note");
+        }
+    }
 
     /**
      * The Remote Pilot's state, sent to a channel that sent {@link Request.PilotWatch}: first as it is, then at each

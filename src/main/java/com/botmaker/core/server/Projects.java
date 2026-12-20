@@ -15,6 +15,7 @@ import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.Pilot;
 import com.botmaker.core.pilot.PilotPreferences;
 import com.botmaker.core.pilot.PilotState;
+import com.botmaker.core.pilot.account.AccountNote;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.HomePlugins;
 import com.botmaker.core.plugin.HomeServices;
@@ -58,6 +59,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
 
@@ -88,6 +90,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private final ServedTools tools;
     /** The Remote Pilot of one open project ({@link #piloted}): it stops with that project. */
     private final Pilot pilot;
+    /** The BotMaker account's asks, through {@link #pilot}'s account and the relay's account socket. */
+    private final AccountAsks accounts;
     private final Map<Channel, OpenProject> attached = new ConcurrentHashMap<>();
     private final ExecutorService opener = Executors.newSingleThreadExecutor(work -> {
         Thread thread = new Thread(work, "core-open");
@@ -147,6 +151,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         this.libraries = libraries;
         this.tools = tools;
         this.pilot = pilot;
+        this.accounts = AccountAsks.of(pilot::account);
         tools.watch(event -> watch.feed().told(event, "mcp"));
         tools.bySessions(sessions);
         tools.resolveBy(this::resolve, this::resolveBot, this::resolveAny, this::on);
@@ -579,7 +584,50 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 pilot.disconnect(gone.phone());
                 answer(channel, gone.id(), new EditResult.Accepted(List.of()));
             }
+            case Request.ForAccount asked -> accountAsk(channel, asked);
         }
+    }
+
+    /**
+     * A client's ask of the BotMaker account, on a thread of its own as a claim or a device list waits on the relay.
+     * What only that client may see goes to its channel alone as {@link Reply.Account}.
+     */
+    private void accountAsk(Channel channel, Request.ForAccount ask) {
+        Consumer<AccountNote> told = note -> channel.send(CoreJson.write(new Reply.Account(note)));
+        if (ask instanceof Request.AccountWatch watching) {
+            AccountAsks.Follower follower = accounts.follow(told);
+            AutoCloseable stop = pilot.watch(state -> follower.check());
+            channel.onClose(() -> {
+                follower.close();
+                try {
+                    stop.close();
+                } catch (Exception ignored) {
+                    // Nothing to release that the channel's end did not.
+                }
+            });
+            answer(channel, watching.id(), new EditResult.Accepted(List.of()));
+            return;
+        }
+        Thread.ofVirtual().name("core-account-ask").start(() -> {
+            EditResult result;
+            try {
+                result = switch (ask) {
+                    case Request.AccountWatch ignored -> new EditResult.Accepted(List.of());
+                    case Request.AccountClaim claim -> accounts.claim(claim.idToken(), claim.pcName());
+                    case Request.AccountRelease ignored -> accounts.release();
+                    case Request.AccountOpen open -> accounts.open(open.requestId(), told);
+                    case Request.AccountApprove approve -> accounts.approve(approve.requestId());
+                    case Request.AccountRefuse refuse -> accounts.refuse(refuse.requestId());
+                    case Request.AccountDevices list -> accounts.devices(list.id(), list.idToken(), told);
+                    case Request.AccountRemoveDevice remove ->
+                            accounts.removeDevice(remove.id(), remove.idToken(), remove.deviceId(), told);
+                };
+            } catch (RuntimeException failed) {
+                // Any failure still answers, or the client waits on this id for good; its class only, no token.
+                result = new EditResult.Refused("The account ask failed: " + failed.getClass().getSimpleName());
+            }
+            answer(channel, ask.id(), result);
+        });
     }
 
     /** A message no request reads as: refused by its id when it has one, so its client does not wait for nothing. */

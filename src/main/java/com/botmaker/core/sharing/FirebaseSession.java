@@ -1,0 +1,286 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.sharing;
+
+import com.botmaker.shared.github.GitHubConfig;
+import com.botmaker.shared.oauth.Credentials;
+import com.botmaker.shared.oauth.DeviceFlow;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+
+/**
+ * The BotMaker account on this PC: a Firebase session (project {@code botmaker-pilot}) made from a Google or GitHub
+ * sign-in through the Identity Toolkit REST call {@code accounts:signInWithIdp}, then kept alive with its refresh token
+ * ({@code securetoken} {@code grant_type=refresh_token}). The ID token it hands out is what the relay verifies.
+ *
+ * <p>The refresh token sits in {@link Credentials} under {@value #REFRESH_KEY}; the GitHub token of the account's own
+ * sign-in under {@value #GITHUB_KEY}, apart from the publishing sign-in's {@code github_token}, which this never reads
+ * or changes: signing in to one does not sign in to the other.
+ *
+ * <p>The Firebase web API key is configuration, read at runtime: the system property {@value #API_KEY_PROPERTY}, else
+ * the environment variable {@value #API_KEY_ENV}. With neither, {@link #configured()} is empty and nothing is shown.
+ *
+ * <p>No token is ever logged or put in an exception's message.
+ */
+public final class FirebaseSession {
+
+    /** Where the Firebase refresh token is kept in {@link Credentials}. */
+    public static final String REFRESH_KEY = "firebase_refresh";
+    /** Where the BotMaker account's own GitHub token is kept, apart from the publishing {@code github_token}. */
+    public static final String GITHUB_KEY = "botmaker_account_github_token";
+    /** The signed-in email, shown in the account bar; not a secret. */
+    static final String EMAIL_KEY = "firebase_email";
+    /** The system property holding the Firebase web API key. */
+    public static final String API_KEY_PROPERTY = "botmaker.firebase.apiKey";
+    /** The environment variable holding it when the property is not set. */
+    public static final String API_KEY_ENV = "BOTMAKER_FIREBASE_API_KEY";
+    /** The system property naming the GitHub OAuth app of the account sign-in; the publishing app when unset. */
+    public static final String GITHUB_CLIENT_PROPERTY = "botmaker.account.githubClientId";
+
+    static final String SIGN_IN_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=";
+    static final String REFRESH_URL = "https://securetoken.googleapis.com/v1/token?key=";
+    /** An ID token this close to its expiry is refreshed before it is handed out. */
+    static final Duration EARLY = Duration.ofMinutes(5);
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** One HTTP post; a test stubs it. */
+    @FunctionalInterface
+    public interface Http {
+        /** An answer: its status and body. */
+        record Response(int status, String body) {
+        }
+
+        CompletableFuture<Response> post(URI uri, String contentType, String body);
+
+        /** The JDK client. */
+        static Http jdk() {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+            return (uri, contentType, body) -> client.sendAsync(HttpRequest.newBuilder(uri)
+                            .timeout(Duration.ofSeconds(20))
+                            .header("Content-Type", contentType)
+                            .header("Accept", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(body))
+                            .build(), HttpResponse.BodyHandlers.ofString())
+                    .thenApply(r -> new Response(r.statusCode(), r.body()));
+        }
+    }
+
+    /** Where the tokens are kept; {@link Credentials} outside tests. */
+    public interface Store {
+        String read(String key);
+
+        void store(String key, String value);
+
+        void remove(String key);
+
+        static Store credentials() {
+            return new Store() {
+                @Override
+                public String read(String key) {
+                    return Credentials.read(key);
+                }
+
+                @Override
+                public void store(String key, String value) {
+                    Credentials.store(key, value);
+                }
+
+                @Override
+                public void remove(String key) {
+                    Credentials.remove(key);
+                }
+            };
+        }
+    }
+
+    private final String apiKey;
+    private final Http http;
+    private final Store store;
+    private final Clock clock;
+
+    // Guarded by this.
+    private String idToken;
+    private Instant expires = Instant.EPOCH;
+    private CompletableFuture<String> refreshing;
+
+    public FirebaseSession(String apiKey, Http http, Store store, Clock clock) {
+        if (apiKey == null || apiKey.isBlank()) throw new IllegalArgumentException("a Firebase session needs an API key");
+        this.apiKey = apiKey.strip();
+        this.http = http;
+        this.store = store;
+        this.clock = clock;
+    }
+
+    /** The session of this PC when a Firebase API key is configured; empty otherwise. */
+    public static Optional<FirebaseSession> configured() {
+        Map<String, String> properties = new java.util.HashMap<>();
+        String set = System.getProperty(API_KEY_PROPERTY);
+        if (set != null) properties.put(API_KEY_PROPERTY, set);
+        String key = apiKey(properties, System.getenv());
+        return key.isEmpty() ? Optional.empty()
+                : Optional.of(new FirebaseSession(key, Http.jdk(), Store.credentials(), Clock.systemUTC()));
+    }
+
+    /** The API key {@code properties} or else {@code env} hold; {@code ""} when neither does. */
+    static String apiKey(Map<String, String> properties, Map<String, String> env) {
+        String set = properties.get(API_KEY_PROPERTY);
+        if (set != null && !set.isBlank()) return set.strip();
+        String from = env.get(API_KEY_ENV);
+        return from == null ? "" : from.strip();
+    }
+
+    /**
+     * The device flow of the account's GitHub sign-in: the OAuth app {@value #GITHUB_CLIENT_PROPERTY} names (the one
+     * whose client id and secret are entered in the Firebase console), else the publishing app's; read-only scopes.
+     */
+    public static DeviceFlow gitHubFlow() {
+        String set = System.getProperty(GITHUB_CLIENT_PROPERTY);
+        String client = set == null || set.isBlank() ? GitHubConfig.OAUTH_CLIENT_ID : set.strip();
+        return new DeviceFlow("GitHub", GitHubConfig.DEVICE_CODE_URL, GitHubConfig.ACCESS_TOKEN_URL,
+                Map.of("client_id", client, "scope", "read:user user:email"), Map.of("client_id", client), 900);
+    }
+
+    /** Whether a refresh token is kept: the account is signed in on this PC. */
+    public boolean isSignedIn() {
+        return !store.read(REFRESH_KEY).isBlank();
+    }
+
+    /** The signed-in email when Firebase gave one; {@code ""} otherwise. */
+    public String email() {
+        return store.read(EMAIL_KEY);
+    }
+
+    /** Exchanges a Google ID token for a Firebase session; completes with the Firebase ID token. */
+    public CompletableFuture<String> signInWithGoogle(String googleIdToken) {
+        return signIn("id_token=" + encode(googleIdToken) + "&providerId=google.com");
+    }
+
+    /**
+     * Exchanges a GitHub access token of the account's own sign-in for a Firebase session, keeping that token under
+     * {@value #GITHUB_KEY}; completes with the Firebase ID token.
+     */
+    public CompletableFuture<String> signInWithGitHub(String githubAccessToken) {
+        return signIn("access_token=" + encode(githubAccessToken) + "&providerId=github.com")
+                .thenApply(id -> {
+                    store.store(GITHUB_KEY, githubAccessToken);
+                    return id;
+                });
+    }
+
+    /** A Firebase ID token with more than five minutes left, refreshed first when needed; fails when signed out. */
+    public CompletableFuture<String> idToken() {
+        synchronized (this) {
+            if (idToken != null && clock.instant().plus(EARLY).isBefore(expires)) {
+                return CompletableFuture.completedFuture(idToken);
+            }
+            if (refreshing != null) return refreshing;
+            String refresh = store.read(REFRESH_KEY);
+            if (refresh.isBlank()) {
+                return CompletableFuture.failedFuture(new IllegalStateException("Not signed in to BotMaker."));
+            }
+            String form = "grant_type=refresh_token&refresh_token=" + encode(refresh);
+            CompletableFuture<String> next = http.post(URI.create(REFRESH_URL + apiKey),
+                            "application/x-www-form-urlencoded", form)
+                    .thenApply(response -> {
+                        JsonNode body = answer(response, true);
+                        return held(body.path("id_token").asText(""), body.path("refresh_token").asText(""),
+                                body.path("expires_in").asText(""));
+                    });
+            refreshing = next;
+            next.whenComplete((id, failed) -> {
+                synchronized (this) {
+                    if (refreshing == next) refreshing = null;
+                }
+            });
+            return next;
+        }
+    }
+
+    /** Forgets the session: the refresh token, the ID token and the account's GitHub token. */
+    public void signOut() {
+        synchronized (this) {
+            idToken = null;
+            expires = Instant.EPOCH;
+            refreshing = null;
+        }
+        store.remove(REFRESH_KEY);
+        store.remove(GITHUB_KEY);
+        store.remove(EMAIL_KEY);
+    }
+
+    private CompletableFuture<String> signIn(String postBody) {
+        ObjectNode request = JSON.createObjectNode();
+        request.put("postBody", postBody);
+        request.put("requestUri", "http://localhost");
+        request.put("returnSecureToken", true);
+        request.put("returnIdpCredential", true);
+        return http.post(URI.create(SIGN_IN_URL + apiKey), "application/json", request.toString())
+                .thenApply(response -> {
+                    JsonNode body = answer(response, false);
+                    String id = held(body.path("idToken").asText(""), body.path("refreshToken").asText(""),
+                            body.path("expiresIn").asText(""));
+                    String email = body.path("email").asText("");
+                    if (email.isBlank()) store.remove(EMAIL_KEY);
+                    else store.store(EMAIL_KEY, email);
+                    return id;
+                });
+    }
+
+    /** Keeps a new ID token and refresh token; completes with the ID token. */
+    private String held(String id, String refresh, String expiresIn) {
+        if (id.isBlank() || refresh.isBlank()) throw new IllegalStateException("Firebase gave no session.");
+        long seconds;
+        try {
+            seconds = Long.parseLong(expiresIn.strip());
+        } catch (NumberFormatException e) {
+            seconds = 3600;
+        }
+        store.store(REFRESH_KEY, refresh);
+        synchronized (this) {
+            idToken = id;
+            expires = clock.instant().plusSeconds(seconds);
+        }
+        return id;
+    }
+
+    /**
+     * The body of a 200 answer. Any other is failed with Firebase's error code only (it names no token); a refused
+     * refresh forgets the refresh token, as the account then has to sign in again.
+     */
+    private JsonNode answer(Http.Response response, boolean refresh) {
+        JsonNode body;
+        try {
+            body = JSON.readTree(response.body() == null ? "" : response.body());
+        } catch (Exception e) {
+            throw new CompletionException(new IllegalStateException("Firebase's answer could not be read."));
+        }
+        if (response.status() == 200 && body != null && body.isObject()) return body;
+        String code = body == null ? "" : body.path("error").path("message").asText("");
+        if (!code.matches("[A-Z_:a-z0-9 ]{0,80}")) code = "";
+        if (refresh && response.status() >= 400 && response.status() < 500) signOut();
+        throw new CompletionException(new IllegalStateException(code.isBlank()
+                ? "Firebase refused the sign-in (HTTP " + response.status() + ")."
+                : "Firebase refused the sign-in: " + code + "."));
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
+    }
+}

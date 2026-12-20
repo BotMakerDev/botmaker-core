@@ -67,7 +67,15 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.PilotReset.class, name = "pilotReset"),
         @JsonSubTypes.Type(value = Request.PilotDisconnect.class, name = "pilotDisconnect"),
         @JsonSubTypes.Type(value = Request.PilotBackgroundStart.class, name = "pilotBackgroundStart"),
-        @JsonSubTypes.Type(value = Request.PilotBackgroundStop.class, name = "pilotBackgroundStop")})
+        @JsonSubTypes.Type(value = Request.PilotBackgroundStop.class, name = "pilotBackgroundStop"),
+        @JsonSubTypes.Type(value = Request.AccountWatch.class, name = "accountWatch"),
+        @JsonSubTypes.Type(value = Request.AccountClaim.class, name = "accountClaim"),
+        @JsonSubTypes.Type(value = Request.AccountRelease.class, name = "accountRelease"),
+        @JsonSubTypes.Type(value = Request.AccountOpen.class, name = "accountOpen"),
+        @JsonSubTypes.Type(value = Request.AccountApprove.class, name = "accountApprove"),
+        @JsonSubTypes.Type(value = Request.AccountRefuse.class, name = "accountRefuse"),
+        @JsonSubTypes.Type(value = Request.AccountDevices.class, name = "accountDevices"),
+        @JsonSubTypes.Type(value = Request.AccountRemoveDevice.class, name = "accountRemoveDevice")})
 public sealed interface Request {
 
     /** Which ask this is; the answer carries it back. */
@@ -477,6 +485,87 @@ public sealed interface Request {
     record PilotDisconnect(long id, String phone) implements ForPilot {
         public PilotDisconnect {
             if (phone == null || phone.isBlank()) throw new IllegalArgumentException("a disconnect names its phone");
+        }
+    }
+
+    /**
+     * What a client asks of the BotMaker account (plan 2026-12-20-botmaker-accounts, task 7), answered by the core as
+     * the pilot's asks are. What only the asking client may see (a check code, the device list, join requests) reaches
+     * it as {@link Reply.Account}. An ask that carries an ID token never prints it.
+     */
+    sealed interface ForAccount extends ForPilot {
+    }
+
+    /**
+     * Tells this client each join request of the account as {@code AccountNote.JoinAsked}, following the pilot across
+     * restarts, until its channel ends.
+     */
+    record AccountWatch(long id) implements ForAccount {
+    }
+
+    /** Claims this PC for the account of {@code idToken} under {@code pcName}; refused with the relay's why not. */
+    record AccountClaim(long id, String idToken, String pcName) implements ForAccount {
+        public AccountClaim {
+            if (idToken == null || idToken.isBlank()) throw new IllegalArgumentException("a claim carries an ID token");
+            pcName = pcName == null ? "" : pcName;
+        }
+
+        @Override
+        public String toString() {
+            return "AccountClaim[id=" + id + ", pcName=" + pcName + "]";
+        }
+    }
+
+    /** Takes this PC out of its account. */
+    record AccountRelease(long id) implements ForAccount {
+    }
+
+    /**
+     * Opens join request {@code requestId}: answered at once; the check code follows as {@code AccountNote.CheckCode},
+     * or why it could not be checked as {@code AccountNote.OpenFailed}.
+     */
+    record AccountOpen(long id, String requestId) implements ForAccount {
+        public AccountOpen {
+            if (requestId == null || requestId.isBlank()) throw new IllegalArgumentException("an open names its request");
+        }
+    }
+
+    /** Approves an opened, checked join request; refused when it was not checked or is gone. */
+    record AccountApprove(long id, String requestId) implements ForAccount {
+        public AccountApprove {
+            if (requestId == null || requestId.isBlank()) throw new IllegalArgumentException("an approval names its request");
+        }
+    }
+
+    /** Refuses a join request. */
+    record AccountRefuse(long id, String requestId) implements ForAccount {
+        public AccountRefuse {
+            if (requestId == null || requestId.isBlank()) throw new IllegalArgumentException("a refusal names its request");
+        }
+    }
+
+    /** The account's devices, told as {@code AccountNote.Devices} just before the answer. */
+    record AccountDevices(long id, String idToken) implements ForAccount {
+        public AccountDevices {
+            if (idToken == null || idToken.isBlank()) throw new IllegalArgumentException("a device list needs an ID token");
+        }
+
+        @Override
+        public String toString() {
+            return "AccountDevices[id=" + id + "]";
+        }
+    }
+
+    /** Removes {@code deviceId} from the account; the devices left told as {@code AccountNote.Devices}. */
+    record AccountRemoveDevice(long id, String idToken, String deviceId) implements ForAccount {
+        public AccountRemoveDevice {
+            if (idToken == null || idToken.isBlank()) throw new IllegalArgumentException("a removal needs an ID token");
+            if (deviceId == null || deviceId.isBlank()) throw new IllegalArgumentException("a removal names its device");
+        }
+
+        @Override
+        public String toString() {
+            return "AccountRemoveDevice[id=" + id + ", deviceId=" + deviceId + "]";
         }
     }
 }
