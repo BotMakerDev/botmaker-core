@@ -473,6 +473,77 @@ class PcAccountTest {
         assertTrue(store.trustedDevices().containsKey(a.deviceId()));
     }
 
+    // ---- the pipe cannot rewrite trust; a re-key prunes the record (fix round 2, S2, S3) ----
+
+    private RelayAccount relayAccount() {
+        return (RelayAccount) transport.account();
+    }
+
+    @Test
+    void pipeDeviceDoesNotOverwriteRecordedKey() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        byte[] other = Seal.rawPublic(Seal.deviceKeys().getPublic());
+
+        relayAccount().deviceOverPipe(a.deviceId(), other, "tok");
+
+        assertArrayEquals(a.pub(), store.trustedDevices().get(a.deviceId()), "a pairing holder cannot swap a key");
+    }
+
+    @Test
+    void pipeDeviceRefusedWhenRecordFull() throws Exception {
+        java.util.Map<String, byte[]> full = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < RelayAccount.MAX_TRUSTED; i++) full.put(id(), random32());
+        store.trustedDevices(full);
+        String newcomer = id();
+
+        relayAccount().deviceOverPipe(newcomer, random32(), "tok");
+
+        java.util.Map<String, byte[]> after = store.trustedDevices();
+        assertEquals(10, RelayAccount.MAX_TRUSTED, "the account's device cap");
+        assertFalse(after.containsKey(newcomer), "a full record takes no device from the pipe");
+        assertEquals(full.keySet(), after.keySet(), "and evicts none");
+    }
+
+    @Test
+    void pipeDeviceRecordedWhenNew() throws Exception {
+        String deviceId = id();
+        byte[] key = random32();
+
+        relayAccount().deviceOverPipe(deviceId, key, "tok");
+
+        assertArrayEquals(key, store.trustedDevices().get(deviceId));
+    }
+
+    @Test
+    void approveMayOverwriteRecordedKey() throws Exception {
+        Joiner a = Joiner.make();
+        relayAccount().deviceOverPipe(a.deviceId(), random32(), "tok");
+
+        approveJoin(a); // verified against its commit and approved by a person
+
+        assertArrayEquals(a.pub(), store.trustedDevices().get(a.deviceId()));
+    }
+
+    @Test
+    void rekeyReplacesRecordWithSealedSet() throws Exception {
+        transport.rekeyWith(() -> store.token("token-nine"));
+        Joiner kept = Joiner.make();
+        Joiner leftOut = Joiner.make();     // the relay no longer lists it
+        Joiner swapped = Joiner.make();     // listed under another key
+        approveJoin(kept);
+        approveJoin(leftOut);
+        approveJoin(swapped);
+
+        tellRekeyDue(kept.deviceId(), B64.encodeToString(kept.pub()),
+                swapped.deviceId(), B64.encodeToString(random32()));
+
+        String rekeyed = relay.nextAccount("rekeyed");
+        assertEquals(List.of(kept.deviceId()), sealedTo(rekeyed));
+        assertEquals(java.util.Set.of(kept.deviceId()), store.trustedDevices().keySet(),
+                "the record is exactly what was sealed to");
+    }
+
     // ---- join-open error attribution (fix round 1, I1) ----
 
     @Test

@@ -39,8 +39,10 @@ import java.util.regex.Pattern;
  * <p>Re-key ({@code rekey-due}): the pairing token and relay key are reset through the reset path the Pilot gives
  * ({@link #rekeyWith}), always, so a removal revokes. The new pairing is then sealed only to the listed devices that are
  * in this PC's trusted record ({@link PairingStore#trustedDevices}) with a byte-equal key, and sent as
- * {@code rekeyed} (possibly empty). The record holds what the PC learned itself: a join it verified and approved, or a
- * {@code device} message over the encrypted pipe. A relay that lists its own key gets nothing. A
+ * {@code rekeyed} (possibly empty). The record holds what the PC learned itself: a join it verified and approved (which
+ * may replace a key), or a {@code device} message over the encrypted pipe (a new id only, never a changed key, never
+ * past {@link #MAX_TRUSTED}). After a re-key the record is exactly the devices sealed to. A relay that lists its own
+ * key gets nothing. A
  * {@code rekey-due} that arrives before that path is set (the control socket opens before the Pilot holds the server)
  * waits for it: sealing the old pairing would let the removed device in.
  *
@@ -83,7 +85,7 @@ final class RelayAccount implements PcAccount, AutoCloseable {
     }
 
     /** Devices kept in the trusted record at most; the oldest goes first. */
-    static final int MAX_TRUSTED = 64;
+    static final int MAX_TRUSTED = 10;
 
     /** A device a re-key seals to. */
     private record Device(String id, byte[] publicKey) {}
@@ -236,18 +238,42 @@ final class RelayAccount implements PcAccount, AutoCloseable {
     }
 
     /**
-     * A paired phone sent {@code device} over the encrypted pipe, which only a holder of the pairing can: its key is
-     * trusted for a later re-key (claimed or not), and the relay is told when this PC is claimed. False when nothing
-     * went to the relay.
+     * A paired phone sent {@code device} over the encrypted pipe, which only a holder of the pairing can: a device id
+     * new to the record is trusted for a later re-key (claimed or not), and the relay is told when this PC is claimed.
+     * A pairing holder proves no identity, so the pipe never changes a recorded id's key and never evicts: a full
+     * record takes nothing from it. False when nothing went to the relay.
      */
     boolean deviceOverPipe(String deviceId, byte[] publicKey, String idToken) {
         if (!RelayMessages.isId(deviceId)) return false;
-        if (publicKey != null && publicKey.length == Seal.KEY_BYTES) trust(deviceId, publicKey);
+        if (publicKey != null && publicKey.length == Seal.KEY_BYTES) trustNew(deviceId, publicKey);
         if (!claimed || idToken == null || idToken.isEmpty() || idToken.length() > MAX_ID_TOKEN) return false;
         return client.sendControl(RelayMessages.deviceApproved(deviceId, idToken));
     }
 
-    /** Keeps {@code deviceId}'s key in the trusted record (persisted with the pairing), the newest last. */
+    /** The pipe's way in: only an id the record lacks, and only while it has room. */
+    private void trustNew(String deviceId, byte[] publicKey) {
+        synchronized (store) {
+            Map<String, byte[]> record = store.trustedDevices();
+            byte[] known = record.get(deviceId);
+            if (known != null) {
+                if (!MessageDigest.isEqual(known, publicKey)) {
+                    Diag.warn(RelayClient.TAG, "relay: device " + deviceId + " sent another key over the pipe; ignored");
+                }
+                return;
+            }
+            if (record.size() >= MAX_TRUSTED) {
+                Diag.info(RelayClient.TAG, "relay: device " + deviceId + " not trusted (record full)");
+                return;
+            }
+            record.put(deviceId, publicKey.clone());
+            store.trustedDevices(record);
+        }
+    }
+
+    /**
+     * A verified join a person approved: kept with its key, replacing a recorded one; when the record is full the oldest
+     * entry makes room.
+     */
     private void trust(String deviceId, byte[] publicKey) {
         synchronized (store) {
             Map<String, byte[]> record = store.trustedDevices();
@@ -461,19 +487,26 @@ final class RelayAccount implements PcAccount, AutoCloseable {
             return;
         }
         // Only to a device the PC learned itself, with the very same key: the relay's list alone could add its own.
-        Map<String, byte[]> trusted = store.trustedDevices();
+        // The record then becomes exactly the devices sealed to, kept before rekeyed goes: one the relay left out is
+        // forgotten, and comes back only by a new verified join or a device message made with the new pairing.
         List<Map.Entry<String, byte[]>> sealed = new ArrayList<>();
-        for (Device device : devices) {
-            byte[] known = trusted.get(device.id());
-            if (known == null || !MessageDigest.isEqual(known, device.publicKey())) {
-                Diag.info(RelayClient.TAG, "relay: re-key skips device " + device.id() + " (not trusted by this PC)");
-                continue;
+        synchronized (store) {
+            Map<String, byte[]> trusted = store.trustedDevices();
+            Map<String, byte[]> kept = new LinkedHashMap<>();
+            for (Device device : devices) {
+                byte[] known = trusted.get(device.id());
+                if (known == null || !MessageDigest.isEqual(known, device.publicKey())) {
+                    Diag.info(RelayClient.TAG, "relay: re-key skips device " + device.id() + " (not trusted by this PC)");
+                    continue;
+                }
+                try {
+                    sealed.add(Map.entry(device.id(), Seal.seal(device.publicKey(), pairing)));
+                    kept.put(device.id(), known);
+                } catch (IllegalArgumentException unusable) {
+                    Diag.info(RelayClient.TAG, "relay: re-key skips device " + device.id() + " (unusable key)");
+                }
             }
-            try {
-                sealed.add(Map.entry(device.id(), Seal.seal(device.publicKey(), pairing)));
-            } catch (IllegalArgumentException unusable) {
-                Diag.info(RelayClient.TAG, "relay: re-key skips device " + device.id() + " (unusable key)");
-            }
+            store.trustedDevices(kept);
         }
         if (client.sendControl(RelayMessages.rekeyed(sealed))) {
             Diag.info(RelayClient.TAG, "relay: re-keyed, sealed to " + sealed.size() + " device(s)");
