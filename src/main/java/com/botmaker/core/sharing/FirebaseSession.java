@@ -19,8 +19,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
@@ -59,6 +62,9 @@ public final class FirebaseSession {
     static final Duration EARLY = Duration.ofMinutes(5);
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** The securetoken error codes of a refresh token that will never work again. */
+    static final Set<String> DEAD_TOKEN = Set.of("INVALID_REFRESH_TOKEN", "TOKEN_EXPIRED", "USER_DISABLED",
+            "USER_NOT_FOUND");
 
     /** One HTTP post; a test stubs it. */
     @FunctionalInterface
@@ -119,6 +125,10 @@ public final class FirebaseSession {
     private String idToken;
     private Instant expires = Instant.EPOCH;
     private CompletableFuture<String> refreshing;
+    /** Sign-ins under way, failed by a sign-out. */
+    private final List<CompletableFuture<String>> inFlight = new ArrayList<>();
+    /** Moves on at each sign-out: a refresh or sign-in started before it stores nothing. */
+    private long generation;
 
     public FirebaseSession(String apiKey, Http http, Store store, Clock clock) {
         if (apiKey == null || apiKey.isBlank()) throw new IllegalArgumentException("a Firebase session needs an API key");
@@ -169,7 +179,7 @@ public final class FirebaseSession {
 
     /** Exchanges a Google ID token for a Firebase session; completes with the Firebase ID token. */
     public CompletableFuture<String> signInWithGoogle(String googleIdToken) {
-        return signIn("id_token=" + encode(googleIdToken) + "&providerId=google.com");
+        return signIn("id_token=" + encode(googleIdToken) + "&providerId=google.com", null);
     }
 
     /**
@@ -177,11 +187,7 @@ public final class FirebaseSession {
      * {@value #GITHUB_KEY}; completes with the Firebase ID token.
      */
     public CompletableFuture<String> signInWithGitHub(String githubAccessToken) {
-        return signIn("access_token=" + encode(githubAccessToken) + "&providerId=github.com")
-                .thenApply(id -> {
-                    store.store(GITHUB_KEY, githubAccessToken);
-                    return id;
-                });
+        return signIn("access_token=" + encode(githubAccessToken) + "&providerId=github.com", githubAccessToken);
     }
 
     /** A Firebase ID token with more than five minutes left, refreshed first when needed; fails when signed out. */
@@ -195,13 +201,14 @@ public final class FirebaseSession {
             if (refresh.isBlank()) {
                 return CompletableFuture.failedFuture(new IllegalStateException("Not signed in to BotMaker."));
             }
+            long started = generation;
             String form = "grant_type=refresh_token&refresh_token=" + encode(refresh);
             CompletableFuture<String> next = http.post(URI.create(REFRESH_URL + apiKey),
                             "application/x-www-form-urlencoded", form)
                     .thenApply(response -> {
-                        JsonNode body = answer(response, true);
-                        return held(body.path("id_token").asText(""), body.path("refresh_token").asText(""),
-                                body.path("expires_in").asText(""));
+                        JsonNode body = answer(response, true, started);
+                        return held(started, body.path("id_token").asText(""), body.path("refresh_token").asText(""),
+                                body.path("expires_in").asText(""), null, null);
                     });
             refreshing = next;
             next.whenComplete((id, failed) -> {
@@ -213,38 +220,65 @@ public final class FirebaseSession {
         }
     }
 
-    /** Forgets the session: the refresh token, the ID token and the account's GitHub token. */
+    /**
+     * Forgets the session: the refresh token, the ID token and the account's GitHub token. A refresh or sign-in still
+     * under way when it runs is failed, and what it brings back later is dropped, never stored.
+     */
     public void signOut() {
+        List<CompletableFuture<String>> cut;
         synchronized (this) {
+            generation++;
             idToken = null;
             expires = Instant.EPOCH;
+            cut = new ArrayList<>(inFlight);
+            if (refreshing != null) cut.add(refreshing);
+            inFlight.clear();
             refreshing = null;
+            store.remove(REFRESH_KEY);
+            store.remove(GITHUB_KEY);
+            store.remove(EMAIL_KEY);
         }
-        store.remove(REFRESH_KEY);
-        store.remove(GITHUB_KEY);
-        store.remove(EMAIL_KEY);
+        IllegalStateException out = new IllegalStateException("Signed out of BotMaker.");
+        cut.forEach(f -> f.completeExceptionally(out));
     }
 
-    private CompletableFuture<String> signIn(String postBody) {
+    private CompletableFuture<String> signIn(String postBody, String githubToken) {
         ObjectNode request = JSON.createObjectNode();
         request.put("postBody", postBody);
         request.put("requestUri", "http://localhost");
         request.put("returnSecureToken", true);
         request.put("returnIdpCredential", true);
-        return http.post(URI.create(SIGN_IN_URL + apiKey), "application/json", request.toString())
-                .thenApply(response -> {
-                    JsonNode body = answer(response, false);
-                    String id = held(body.path("idToken").asText(""), body.path("refreshToken").asText(""),
-                            body.path("expiresIn").asText(""));
-                    String email = body.path("email").asText("");
-                    if (email.isBlank()) store.remove(EMAIL_KEY);
-                    else store.store(EMAIL_KEY, email);
-                    return id;
-                });
+        CompletableFuture<String> next;
+        synchronized (this) {
+            long started = generation;
+            next = http.post(URI.create(SIGN_IN_URL + apiKey), "application/json", request.toString())
+                    .thenApply(response -> {
+                        JsonNode body = answer(response, false, started);
+                        if (body.path("needConfirmation").asBoolean(false)) {
+                            throw new IllegalStateException("This email already has a BotMaker account through another "
+                                    + "sign-in (for example Google). Sign in with that one.");
+                        }
+                        return held(started, body.path("idToken").asText(""), body.path("refreshToken").asText(""),
+                                body.path("expiresIn").asText(""), body.path("email").asText(""), githubToken);
+                    });
+            inFlight.add(next);
+        }
+        next.whenComplete((id, failed) -> {
+            synchronized (this) {
+                inFlight.remove(next);
+            }
+        });
+        return next;
     }
 
-    /** Keeps a new ID token and refresh token; completes with the ID token. */
-    private String held(String id, String refresh, String expiresIn) {
+    /**
+     * Keeps a new session (ID token, refresh token, and for a sign-in its email and the account's GitHub token) when no
+     * sign-out ran since generation {@code started}; completes with the ID token. After a sign-out it stores nothing.
+     *
+     * @param email       {@code null} for a refresh, which leaves the email as it is
+     * @param githubToken the account's GitHub token to keep, or {@code null}
+     */
+    private String held(long started, String id, String refresh, String expiresIn, String email, String githubToken) {
         if (id.isBlank() || refresh.isBlank()) throw new IllegalStateException("Firebase gave no session.");
         long seconds;
         try {
@@ -252,8 +286,14 @@ public final class FirebaseSession {
         } catch (NumberFormatException e) {
             seconds = 3600;
         }
-        store.store(REFRESH_KEY, refresh);
         synchronized (this) {
+            if (generation != started) throw new IllegalStateException("Signed out of BotMaker.");
+            store.store(REFRESH_KEY, refresh);
+            if (email != null) {
+                if (email.isBlank()) store.remove(EMAIL_KEY);
+                else store.store(EMAIL_KEY, email);
+            }
+            if (githubToken != null) store.store(GITHUB_KEY, githubToken);
             idToken = id;
             expires = clock.instant().plusSeconds(seconds);
         }
@@ -261,20 +301,31 @@ public final class FirebaseSession {
     }
 
     /**
-     * The body of a 200 answer. Any other is failed with Firebase's error code only (it names no token); a refused
-     * refresh forgets the refresh token, as the account then has to sign in again.
+     * The body of a 200 answer. Any other is failed with Firebase's error code only (it names no token). A refresh
+     * refused because the token is dead (HTTP 400 with {@link #DEAD_TOKEN} codes, or 401/403) forgets the session, as
+     * the account then has to sign in again; any other failure (429, 5xx) keeps it for a later try.
      */
-    private JsonNode answer(Http.Response response, boolean refresh) {
+    private JsonNode answer(Http.Response response, boolean refresh, long started) {
         JsonNode body;
         try {
             body = JSON.readTree(response.body() == null ? "" : response.body());
         } catch (Exception e) {
-            throw new CompletionException(new IllegalStateException("Firebase's answer could not be read."));
+            body = null;
         }
         if (response.status() == 200 && body != null && body.isObject()) return body;
+        if (response.status() == 200) {
+            throw new CompletionException(new IllegalStateException("Firebase's answer could not be read."));
+        }
         String code = body == null ? "" : body.path("error").path("message").asText("");
         if (!code.matches("[A-Z_:a-z0-9 ]{0,80}")) code = "";
-        if (refresh && response.status() >= 400 && response.status() < 500) signOut();
+        String bare = code.contains(" ") ? code.substring(0, code.indexOf(' ')) : code;
+        boolean dead = response.status() == 401 || response.status() == 403
+                || (response.status() == 400 && DEAD_TOKEN.contains(bare.strip()));
+        if (refresh && dead) {
+            synchronized (this) {
+                if (generation == started) signOut();
+            }
+        }
         throw new CompletionException(new IllegalStateException(code.isBlank()
                 ? "Firebase refused the sign-in (HTTP " + response.status() + ")."
                 : "Firebase refused the sign-in: " + code + "."));

@@ -42,6 +42,8 @@ class FirebaseSessionTest {
     private static final class StubHttp implements FirebaseSession.Http {
         final List<Sent> sent = new ArrayList<>();
         final Deque<FirebaseSession.Http.Response> answers = new ArrayDeque<>();
+        /** When set, the next post answers with it, completed by the test later; then it is cleared. */
+        CompletableFuture<Response> blocked;
 
         void answer(String body) {
             answers.add(new FirebaseSession.Http.Response(200, body));
@@ -50,6 +52,11 @@ class FirebaseSessionTest {
         @Override
         public CompletableFuture<Response> post(URI uri, String contentType, String body) {
             sent.add(new Sent(uri, contentType, body));
+            if (blocked != null) {
+                CompletableFuture<Response> held = blocked;
+                blocked = null;
+                return held;
+            }
             Response next = answers.poll();
             return next == null ? CompletableFuture.failedFuture(new IllegalStateException("no answer queued"))
                     : CompletableFuture.completedFuture(next);
@@ -220,6 +227,68 @@ class FirebaseSessionTest {
         assertFalse(e.getCause().getMessage().contains("revoked-refresh"));
         assertFalse(later.isSignedIn());
         assertEquals("", store.read(FirebaseSession.REFRESH_KEY));
+    }
+
+    @Test
+    void signOutDuringRefreshStoresNothing() throws Exception {
+        store.store(FirebaseSession.REFRESH_KEY, "kept-refresh");
+        FirebaseSession later = new FirebaseSession(KEY, http, store, clock);
+        CompletableFuture<FirebaseSession.Http.Response> held = new CompletableFuture<>();
+        http.blocked = held;
+
+        CompletableFuture<String> refreshing = later.idToken();
+        later.signOut();
+        held.complete(new FirebaseSession.Http.Response(200,
+                "{\"id_token\":\"late-id\",\"refresh_token\":\"late-refresh\",\"expires_in\":\"3600\"}"));
+
+        assertThrows(Exception.class, () -> refreshing.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals("", store.read(FirebaseSession.REFRESH_KEY));
+        assertFalse(later.isSignedIn());
+        ExecutionException again = assertThrows(ExecutionException.class, () -> later.idToken().get());
+        assertTrue(again.getCause() instanceof IllegalStateException);
+    }
+
+    @Test
+    void signOutDuringGitHubSignInStoresNothing() throws Exception {
+        CompletableFuture<FirebaseSession.Http.Response> held = new CompletableFuture<>();
+        http.blocked = held;
+
+        CompletableFuture<String> signingIn = session.signInWithGitHub("gho_account");
+        session.signOut();
+        held.complete(new FirebaseSession.Http.Response(200, signedIn("fb-id-2", "fb-refresh-2")));
+
+        assertThrows(Exception.class, () -> signingIn.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals("", store.read(FirebaseSession.REFRESH_KEY));
+        assertEquals("", store.read(FirebaseSession.GITHUB_KEY));
+        assertEquals("", store.read("firebase_email"));
+    }
+
+    @Test
+    void needConfirmationGivesClearMessage() {
+        http.answer("{\"federatedId\":\"https://github.com/1\",\"providerId\":\"github.com\",\"email\":\"me@example.com\","
+                + "\"needConfirmation\":true,\"verifiedProvider\":[\"google.com\"]}");
+
+        ExecutionException e = assertThrows(ExecutionException.class, () -> session.signInWithGitHub("gho_account").get());
+
+        assertEquals("This email already has a BotMaker account through another sign-in (for example Google). "
+                + "Sign in with that one.", e.getCause().getMessage());
+        assertFalse(session.isSignedIn());
+        assertEquals("", store.read(FirebaseSession.GITHUB_KEY));
+    }
+
+    @Test
+    void rateLimitedRefreshKeepsSession() {
+        store.store(FirebaseSession.REFRESH_KEY, "kept-refresh");
+        FirebaseSession later = new FirebaseSession(KEY, http, store, clock);
+        http.answers.add(new FirebaseSession.Http.Response(429,
+                "{\"error\":{\"code\":429,\"message\":\"TOO_MANY_ATTEMPTS_TRY_LATER\"}}"));
+        http.answers.add(new FirebaseSession.Http.Response(503, "{}"));
+
+        assertThrows(ExecutionException.class, () -> later.idToken().get());
+        assertThrows(ExecutionException.class, () -> later.idToken().get());
+
+        assertTrue(later.isSignedIn());
+        assertEquals("kept-refresh", store.read(FirebaseSession.REFRESH_KEY));
     }
 
     @Test
