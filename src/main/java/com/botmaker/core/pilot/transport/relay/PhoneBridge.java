@@ -43,8 +43,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Accounts: the token frame may carry {@code "statusOnly":true} (the account home's look at the runs), passed to
  * the local server as {@code &statusOnly=1}. A later text frame {@code {"type":"device","deviceId":…,"publicKey":…,
- * "idToken":…}} is the bridge's own, never the server's: once the server took the token, and only while this PC is
- * claimed, it goes to the relay as {@code device-approved}.
+ * "idToken":…}} is the bridge's own, never the server's: once the server took the token, its device key joins the PC's
+ * trusted record (a re-key may seal to it), and only while this PC is claimed it goes to the relay as
+ * {@code device-approved}.
  * Nothing the phone sent, nor the token, the key or an ID token, is logged.
  */
 final class PhoneBridge {
@@ -251,7 +252,8 @@ final class PhoneBridge {
 
     /**
      * {@code {"type":"device","deviceId":…,"publicKey":…,"idToken":…}}: a QR-paired phone, signed in, proves it holds
-     * this PC's pairing. Returns {deviceId, idToken}, or null when the frame is anything else (it goes to the server).
+     * this PC's pairing. Returns {deviceId, idToken, publicKey (base64url)}, or null when the frame is anything else (it
+     * goes to the server).
      */
     static String[] device(RelayCrypto.Opened frame) {
         byte[] payload = frame.payload();
@@ -263,8 +265,10 @@ final class PhoneBridge {
             if (node == null || !node.isObject() || !"device".equals(node.path("type").asText(null))) return null;
             JsonNode deviceId = node.get("deviceId");
             JsonNode idToken = node.get("idToken");
+            JsonNode publicKey = node.get("publicKey");
             return new String[]{deviceId != null && deviceId.isTextual() ? deviceId.textValue() : "",
-                    idToken != null && idToken.isTextual() ? idToken.textValue() : ""};
+                    idToken != null && idToken.isTextual() ? idToken.textValue() : "",
+                    publicKey != null && publicKey.isTextual() ? publicKey.textValue() : ""};
         } catch (IOException e) {
             return null;
         }
@@ -290,7 +294,15 @@ final class PhoneBridge {
             if (paired.get()) sendOwedDevice();
             return;
         }
-        if (!relay.deviceApproved(device[0], device[1])) {
+        byte[] publicKey = null;
+        if (device[2].length() == 43 && !device[2].contains("=")) {
+            try {
+                publicKey = java.util.Base64.getUrlDecoder().decode(device[2]);
+            } catch (IllegalArgumentException notAKey) {
+                // Not trusted; still told to the relay, which holds the device's key itself.
+            }
+        }
+        if (!relay.deviceOverPipe(device[0], publicKey, device[1])) {
             Diag.info(RelayClient.TAG, "relay: phone " + connId + " device message not forwarded");
         }
     }

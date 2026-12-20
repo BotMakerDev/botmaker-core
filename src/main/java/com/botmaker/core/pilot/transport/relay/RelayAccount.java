@@ -37,7 +37,10 @@ import java.util.regex.Pattern;
  * the request. The PC always opens before it answers, a refusal included: the relay takes answers from the opener only.
  *
  * <p>Re-key ({@code rekey-due}): the pairing token and relay key are reset through the reset path the Pilot gives
- * ({@link #rekeyWith}), then the new pairing is sealed to every listed device and sent as {@code rekeyed}. A
+ * ({@link #rekeyWith}), always, so a removal revokes. The new pairing is then sealed only to the listed devices that are
+ * in this PC's trusted record ({@link PairingStore#trustedDevices}) with a byte-equal key, and sent as
+ * {@code rekeyed} (possibly empty). The record holds what the PC learned itself: a join it verified and approved, or a
+ * {@code device} message over the encrypted pipe. A relay that lists its own key gets nothing. A
  * {@code rekey-due} that arrives before that path is set (the control socket opens before the Pilot holds the server)
  * waits for it: sealing the old pairing would let the removed device in.
  *
@@ -61,22 +64,26 @@ final class RelayAccount implements PcAccount, AutoCloseable {
     /** One join request the relay passed on. Fields after the finals are guarded by the account's lock. */
     private static final class Request {
         final String id;
+        /** The joining device, recorded as trusted once its join is verified and approved. */
+        final String deviceId;
         final byte[] publicKey;
         final byte[] commit;
         final CompletableFuture<String> code = new CompletableFuture<>();
         /** This PC's nonce, once it opened the request. */
         byte[] nonce;
-        /** When it was opened, in open order: an error of {@code join-open} names no request. */
-        long openedAs;
         /** The phone's reveal matched its commit: approving it may seal. */
         boolean verified;
 
-        Request(String id, byte[] publicKey, byte[] commit) {
+        Request(String id, String deviceId, byte[] publicKey, byte[] commit) {
             this.id = id;
+            this.deviceId = deviceId;
             this.publicKey = publicKey;
             this.commit = commit;
         }
     }
+
+    /** Devices kept in the trusted record at most; the oldest goes first. */
+    static final int MAX_TRUSTED = 64;
 
     /** A device a re-key seals to. */
     private record Device(String id, byte[] publicKey) {}
@@ -89,7 +96,12 @@ final class RelayAccount implements PcAccount, AutoCloseable {
     // Guarded by lock.
     private final Map<String, Request> pending = new LinkedHashMap<>();
     private final Deque<CompletableFuture<ClaimResult>> claims = new ArrayDeque<>();
-    private long opens;
+    /**
+     * The request of the last {@code join-open} this PC sent, a refusal's included. The relay's error of a
+     * {@code join-open} names no request; it answers the PC's messages in order, so an error is taken to answer this
+     * one, and only while it still waits for its reveal.
+     */
+    private Request lastOpen;
     private Runnable reset;
     private List<Device> rekeyOwed;
     private boolean closed;
@@ -154,14 +166,12 @@ final class RelayAccount implements PcAccount, AutoCloseable {
                 return CompletableFuture.failedFuture(new IllegalStateException("This join request is no longer open."));
             }
             if (request.nonce != null) return request.code;
-            request.nonce = nonce;
-            request.openedAs = ++opens;
-        }
-        if (!client.sendControl(RelayMessages.joinOpen(requestId, nonce))) {
-            synchronized (lock) {
-                if (request.nonce == nonce) request.nonce = null;
+            // Sent under the lock, so lastOpen names the join-open that went last.
+            if (!client.sendControl(RelayMessages.joinOpen(requestId, nonce))) {
+                return CompletableFuture.failedFuture(new IllegalStateException(RelayClient.UNREACHABLE));
             }
-            return CompletableFuture.failedFuture(new IllegalStateException(RelayClient.UNREACHABLE));
+            request.nonce = nonce;
+            lastOpen = request;
         }
         return request.code;
     }
@@ -182,24 +192,25 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         if (!client.sendControl(RelayMessages.approve(requestId, sealed))) {
             throw new IllegalStateException(RelayClient.UNREACHABLE);
         }
+        // Verified against its commit and approved here: a device a later re-key may seal to.
+        trust(request.deviceId, request.publicKey);
         Diag.info(RelayClient.TAG, "relay: join request " + requestId + " approved");
     }
 
     @Override
     public void refuse(String requestId) {
         Request request;
-        byte[] nonce = null;
         synchronized (lock) {
             request = pending.remove(requestId);
             if (request == null) return;
+            // Only the opener may answer: a request this PC never opened is opened first, in order on the socket.
             if (request.nonce == null) {
-                nonce = random32();
-                request.nonce = nonce;
+                request.nonce = random32();
+                lastOpen = request;
+                client.sendControl(RelayMessages.joinOpen(requestId, request.nonce));
             }
+            client.sendControl(RelayMessages.refuse(requestId));
         }
-        // Only the opener may answer: a request this PC never opened is opened first, in the same order on the socket.
-        if (nonce != null) client.sendControl(RelayMessages.joinOpen(requestId, nonce));
-        client.sendControl(RelayMessages.refuse(requestId));
         request.code.completeExceptionally(new IllegalStateException("The join request was refused."));
         Diag.info(RelayClient.TAG, "relay: join request " + requestId + " refused");
     }
@@ -224,13 +235,27 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         return claimed;
     }
 
-    /** A QR-paired phone proved itself over the pipe: told to the relay when this PC is claimed; false otherwise. */
-    boolean deviceApproved(String deviceId, String idToken) {
-        if (!claimed || !RelayMessages.isId(deviceId) || idToken == null || idToken.isEmpty()
-                || idToken.length() > MAX_ID_TOKEN) {
-            return false;
-        }
+    /**
+     * A paired phone sent {@code device} over the encrypted pipe, which only a holder of the pairing can: its key is
+     * trusted for a later re-key (claimed or not), and the relay is told when this PC is claimed. False when nothing
+     * went to the relay.
+     */
+    boolean deviceOverPipe(String deviceId, byte[] publicKey, String idToken) {
+        if (!RelayMessages.isId(deviceId)) return false;
+        if (publicKey != null && publicKey.length == Seal.KEY_BYTES) trust(deviceId, publicKey);
+        if (!claimed || idToken == null || idToken.isEmpty() || idToken.length() > MAX_ID_TOKEN) return false;
         return client.sendControl(RelayMessages.deviceApproved(deviceId, idToken));
+    }
+
+    /** Keeps {@code deviceId}'s key in the trusted record (persisted with the pairing), the newest last. */
+    private void trust(String deviceId, byte[] publicKey) {
+        synchronized (store) {
+            Map<String, byte[]> record = store.trustedDevices();
+            record.remove(deviceId);
+            record.put(deviceId, publicKey.clone());
+            while (record.size() > MAX_TRUSTED) record.remove(record.keySet().iterator().next());
+            store.trustedDevices(record);
+        }
     }
 
     /** A relay message of {@code type} on the control socket. */
@@ -300,12 +325,13 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         String deviceName = text(node, "deviceName");
         byte[] publicKey = RelayMessages.bytes(node, "publicKey", Seal.KEY_BYTES);
         byte[] commit = RelayMessages.bytes(node, "commit", Seal.KEY_BYTES);
-        if (!RelayMessages.isId(requestId) || publicKey == null || commit == null || !isName(deviceName)
-                || (pcId != null && store.relayId() != null && !pcId.equals(store.relayId()))) {
+        String deviceId = text(node, "deviceId");
+        if (!RelayMessages.isId(requestId) || !RelayMessages.isId(deviceId) || publicKey == null || commit == null
+                || !isName(deviceName) || (pcId != null && store.relayId() != null && !pcId.equals(store.relayId()))) {
             Diag.info(RelayClient.TAG, "relay: a join request was malformed and ignored");
             return;
         }
-        Request request = new Request(requestId, publicKey, commit);
+        Request request = new Request(requestId, deviceId, publicKey, commit);
         synchronized (lock) {
             if (closed || pending.containsKey(requestId)) return;
             if (pending.size() >= MAX_PENDING) {
@@ -367,16 +393,15 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         if (!"join-open".equals(of)) return;
         Request failed;
         synchronized (lock) {
-            failed = RelayMessages.isId(requestId) ? pending.get(requestId) : null;
-            if (failed == null) {
-                // The relay's error names no request: it answers the PC's messages in order and a successful open has
-                // no answer, so the failed one is taken to be the latest open still waiting for its reveal.
-                for (Request r : pending.values()) {
-                    if (r.nonce != null && !r.verified && !r.code.isDone()
-                            && (failed == null || r.openedAs > failed.openedAs)) {
-                        failed = r;
-                    }
-                }
+            if (RelayMessages.isId(requestId)) {
+                failed = pending.get(requestId);
+            } else {
+                // No request named: the relay answers the PC's messages in order and a good open has no answer, so the
+                // error is the last join-open's, and fails it only while that request still waits for its reveal (a
+                // refusal's own open is no longer pending, and leaves every other open alone).
+                Request last = lastOpen;
+                failed = last != null && pending.get(last.id) == last && !last.verified && !last.code.isDone()
+                        ? last : null;
             }
             if (failed == null) return;
             pending.remove(failed.id);
@@ -435,8 +460,15 @@ final class RelayAccount implements PcAccount, AutoCloseable {
             Diag.warn(RelayClient.TAG, "relay: re-key has no pairing token to seal; not sent");
             return;
         }
+        // Only to a device the PC learned itself, with the very same key: the relay's list alone could add its own.
+        Map<String, byte[]> trusted = store.trustedDevices();
         List<Map.Entry<String, byte[]>> sealed = new ArrayList<>();
         for (Device device : devices) {
+            byte[] known = trusted.get(device.id());
+            if (known == null || !MessageDigest.isEqual(known, device.publicKey())) {
+                Diag.info(RelayClient.TAG, "relay: re-key skips device " + device.id() + " (not trusted by this PC)");
+                continue;
+            }
             try {
                 sealed.add(Map.entry(device.id(), Seal.seal(device.publicKey(), pairing)));
             } catch (IllegalArgumentException unusable) {

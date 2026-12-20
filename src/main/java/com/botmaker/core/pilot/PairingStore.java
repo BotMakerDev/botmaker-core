@@ -42,9 +42,36 @@ public interface PairingStore {
 
     void relayForgetPush(boolean owed);
 
+    /**
+     * The account devices this PC trusts, by device id, each with its raw 32-byte X25519 public key: learned only from
+     * a join this PC verified and approved, or from a {@code device} message over the encrypted pipe. A re-key seals
+     * the new pairing to a device the relay lists only when it is here with the same key, so a relay cannot add its
+     * own. Not a secret; survives a token reset and a restart. A copy: changing it changes nothing kept.
+     */
+    java.util.Map<String, byte[]> trustedDevices();
+
+    /** Keeps {@code devices} as {@link #trustedDevices}, replacing what was kept. */
+    void trustedDevices(java.util.Map<String, byte[]> devices);
+
     /** A store that forgets with the process. */
     static PairingStore inMemory() {
         return new PairingStore() {
+            private volatile java.util.Map<String, byte[]> trusted = java.util.Map.of();
+
+            @Override
+            public java.util.Map<String, byte[]> trustedDevices() {
+                java.util.Map<String, byte[]> copy = new java.util.LinkedHashMap<>();
+                trusted.forEach((id, key) -> copy.put(id, key.clone()));
+                return copy;
+            }
+
+            @Override
+            public void trustedDevices(java.util.Map<String, byte[]> devices) {
+                java.util.Map<String, byte[]> copy = new java.util.LinkedHashMap<>();
+                devices.forEach((id, key) -> copy.put(id, key.clone()));
+                trusted = copy;
+            }
+
             private volatile String token;
             private volatile int port;
             private volatile String relayId;

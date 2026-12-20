@@ -26,6 +26,7 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -55,16 +56,29 @@ class PcAccountTest {
     private PcAccount account;
     private final BlockingQueue<PcAccount.JoinRequest> heard = new LinkedBlockingQueue<>();
 
+    @org.junit.jupiter.api.io.TempDir
+    java.nio.file.Path dir;
+
+    /** The kept preferences, a file as on a real PC, so a restart reads what the last run wrote. */
+    private java.nio.file.Path file() {
+        return dir.resolve(com.botmaker.core.pilot.PilotPreferences.NAME);
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         relay = FakeRelay.start();
         pilot = new EchoPilot();
-        store = PairingStore.inMemory();
+        store = com.botmaker.core.pilot.PilotPreferences.in(file());
         store.token("token-one");
+        openTransport();
+    }
+
+    /** A relay transport on {@link #store}, open, with its account listened to. */
+    private void openTransport() {
         transport = new RelayTransport(relay.base(), store, FAST);
         assertTrue(transport.open(pilot.port()).ok());
         pcId = store.relayId();
-        transport.pairingLink("", "token-one"); // mints the relay key, as the shown pairing link does
+        transport.pairingLink("", store.token()); // mints the relay key, as the shown pairing link does
         account = transport.account();
         account.joinRequests().subscribe(new Flow.Subscriber<>() {
             @Override public void onSubscribe(Flow.Subscription s) { s.request(Long.MAX_VALUE); }
@@ -132,6 +146,36 @@ class PcAccountTest {
         nonceOut[0] = UNB64.decode(node.path("nonce").asText());
         assertEquals(32, nonceOut[0].length);
         return code;
+    }
+
+    /** The whole trusted join: request, open, a matching reveal, approve. Returns the approve message. */
+    private String approveJoin(Joiner j) throws Exception {
+        tellJoinRequest(j, j.commit());
+        byte[][] nonce = new byte[1][];
+        CompletableFuture<String> code = open(j, nonce);
+        tellReveal(j, j.salt());
+        code.get(10, TimeUnit.SECONDS);
+        account.approve(j.requestId());
+        String approve = relay.nextAccount("approve");
+        assertNotNull(approve);
+        return approve;
+    }
+
+    private void tellRekeyDue(String... idAndKey) {
+        StringBuilder devices = new StringBuilder();
+        for (int i = 0; i < idAndKey.length; i += 2) {
+            if (i > 0) devices.append(',');
+            devices.append("{\"deviceId\":\"").append(idAndKey[i]).append("\",\"publicKey\":\"").append(idAndKey[i + 1])
+                    .append("\"}");
+        }
+        relay.tell(pcId, "{\"type\":\"rekey-due\",\"v\":1,\"devices\":[" + devices + "]}");
+    }
+
+    /** The device ids a {@code rekeyed} sealed to. */
+    private static List<String> sealedTo(String rekeyed) throws Exception {
+        List<String> ids = new ArrayList<>();
+        for (JsonNode entry : JSON.readTree(rekeyed).path("sealed")) ids.add(entry.path("deviceId").asText());
+        return ids;
     }
 
     private static JsonNode opened(KeyPair keys, String sealedB64) throws Exception {
@@ -293,10 +337,10 @@ class PcAccountTest {
         });
         Joiner a = Joiner.make();
         Joiner b = Joiner.make();
+        approveJoin(a);
+        approveJoin(b);
 
-        relay.tell(pcId, "{\"type\":\"rekey-due\",\"v\":1,\"devices\":[{\"deviceId\":\"" + a.deviceId()
-                + "\",\"publicKey\":\"" + B64.encodeToString(a.pub()) + "\"},{\"deviceId\":\"" + b.deviceId()
-                + "\",\"publicKey\":\"" + B64.encodeToString(b.pub()) + "\"}]}");
+        tellRekeyDue(a.deviceId(), B64.encodeToString(a.pub()), b.deviceId(), B64.encodeToString(b.pub()));
 
         String rekeyed = relay.nextAccount("rekeyed");
         assertNotNull(rekeyed, "rekeyed sent");
@@ -322,8 +366,8 @@ class PcAccountTest {
     @Test
     void rekeyDueBeforeTheResetIsReadyWaitsForIt() throws Exception {
         Joiner a = Joiner.make();
-        relay.tell(pcId, "{\"type\":\"rekey-due\",\"v\":1,\"devices\":[{\"deviceId\":\"" + a.deviceId()
-                + "\",\"publicKey\":\"" + B64.encodeToString(a.pub()) + "\"}]}");
+        approveJoin(a);
+        tellRekeyDue(a.deviceId(), B64.encodeToString(a.pub()));
         Thread.sleep(300);
         assertNull(relay.nextAccountNow("rekeyed"), "no reset path yet: nothing sealed with the old pairing");
 
@@ -344,5 +388,126 @@ class PcAccountTest {
 
         JsonNode rekeyed = JSON.readTree(relay.nextAccount("rekeyed"));
         assertEquals(0, rekeyed.path("sealed").size(), "the relay's gate opens on rekeyed, even for no device");
+    }
+
+    // ---- re-key seals only to devices the PC trusts (fix round 1, S1) ----
+
+    @Test
+    void approvedJoinIsRecorded() throws Exception {
+        Joiner a = Joiner.make();
+
+        approveJoin(a);
+
+        assertArrayEquals(a.pub(), store.trustedDevices().get(a.deviceId()), "a verified, approved join is trusted");
+    }
+
+    @Test
+    void refusedOrMismatchedJoinIsNotRecorded() throws Exception {
+        Joiner a = Joiner.make();
+        tellJoinRequest(a, a.commit());
+        byte[][] nonce = new byte[1][];
+        CompletableFuture<String> code = open(a, nonce);
+        tellReveal(a, random32());
+        assertThrows(ExecutionException.class, () -> code.get(10, TimeUnit.SECONDS));
+
+        assertFalse(store.trustedDevices().containsKey(a.deviceId()));
+    }
+
+    @Test
+    void rekeySealsOnlyToRecordedDevices() throws Exception {
+        transport.rekeyWith(() -> store.token("token-five"));
+        Joiner known = Joiner.make();
+        Joiner stranger = Joiner.make(); // the relay's own key, slipped into the list
+        approveJoin(known);
+
+        tellRekeyDue(known.deviceId(), B64.encodeToString(known.pub()),
+                stranger.deviceId(), B64.encodeToString(stranger.pub()));
+
+        String rekeyed = relay.nextAccount("rekeyed");
+        assertNotNull(rekeyed, "rekeyed is sent, with what could be sealed");
+        assertEquals(List.of(known.deviceId()), sealedTo(rekeyed), "a device the PC never trusted gets nothing");
+    }
+
+    @Test
+    void rekeySkipsRecordedIdWithDifferentKey() throws Exception {
+        transport.rekeyWith(() -> store.token("token-six"));
+        Joiner known = Joiner.make();
+        Joiner swapped = Joiner.make();
+        approveJoin(known);
+
+        tellRekeyDue(known.deviceId(), B64.encodeToString(swapped.pub())); // the trusted id, another key
+
+        String rekeyed = relay.nextAccount("rekeyed");
+        assertNotNull(rekeyed);
+        assertEquals(List.of(), sealedTo(rekeyed), "a trusted id under another key is not sealed to");
+        assertEquals("token-six", store.token(), "the reset still ran: a removal always revokes");
+    }
+
+    @Test
+    void recordSurvivesRestart() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        transport.close();
+
+        store = com.botmaker.core.pilot.PilotPreferences.in(file()); // a new core reads the same file
+        assertArrayEquals(a.pub(), store.trustedDevices().get(a.deviceId()));
+        openTransport();
+        transport.rekeyWith(() -> store.token("token-seven"));
+        tellRekeyDue(a.deviceId(), B64.encodeToString(a.pub()));
+
+        String rekeyed = relay.nextAccount("rekeyed");
+        assertEquals(List.of(a.deviceId()), sealedTo(rekeyed));
+        JsonNode entry = JSON.readTree(rekeyed).path("sealed").get(0);
+        assertEquals("token-seven", opened(a.keys(), entry.path("blob").asText()).path("t").asText());
+    }
+
+    @Test
+    void tokenResetKeepsTheRecord() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+
+        store.relayKey(null);
+        store.token("token-eight");
+        transport.tokenReset();
+
+        assertTrue(store.trustedDevices().containsKey(a.deviceId()));
+    }
+
+    // ---- join-open error attribution (fix round 1, I1) ----
+
+    @Test
+    void refuseThenJoinOpenErrorDoesNotFailOtherOpen() throws Exception {
+        Joiner healthy = Joiner.make();
+        Joiner other = Joiner.make();
+        tellJoinRequest(healthy, healthy.commit());
+        tellJoinRequest(other, other.commit());
+        byte[][] nonce = new byte[1][];
+        CompletableFuture<String> code = open(healthy, nonce);
+
+        account.refuse(other.requestId()); // join-open, then refuse: the relay may answer that join-open with an error
+        assertNotNull(relay.nextAccount("refuse"));
+        relay.tell(pcId, "{\"type\":\"error\",\"v\":1,\"of\":\"join-open\",\"reason\":\"taken\"}");
+        Thread.sleep(300);
+
+        assertFalse(code.isDone(), "the error answered the refused request's open, not the healthy one");
+        tellReveal(healthy, healthy.salt());
+        assertEquals(Seal.checkCode(healthy.pub(), healthy.salt(), nonce[0]), code.get(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void joinOpenErrorWithRequestIdFailsThatRequest() throws Exception {
+        Joiner first = Joiner.make();
+        Joiner second = Joiner.make();
+        tellJoinRequest(first, first.commit());
+        tellJoinRequest(second, second.commit());
+        byte[][] nonce = new byte[1][];
+        CompletableFuture<String> firstCode = open(first, nonce);
+        CompletableFuture<String> secondCode = open(second, nonce);
+
+        relay.tell(pcId, "{\"type\":\"error\",\"v\":1,\"of\":\"join-open\",\"reason\":\"taken\",\"requestId\":\""
+                + first.requestId() + "\"}");
+
+        assertThrows(ExecutionException.class, () -> firstCode.get(10, TimeUnit.SECONDS));
+        assertFalse(secondCode.isDone());
     }
 }

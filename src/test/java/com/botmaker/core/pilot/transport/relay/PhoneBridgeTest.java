@@ -125,6 +125,29 @@ class PhoneBridgeTest {
         phone.close();
     }
 
+    /** The pipe proves the phone holds the pairing: its device key is trusted for a later re-key, claimed or not. */
+    @Test
+    void deviceMessageOverPipeIsRecorded() throws Exception {
+        echo = new EchoPilot();
+        PairingStore store = PairingStore.inMemory();
+        transport = new RelayTransport(relay.base(), store, FAST);
+        assertTrue(transport.open(echo.port()).ok());
+        String link = transport.pairingLink("", "any");
+        byte[] key = Base64.getUrlDecoder().decode(link.substring(link.indexOf("&k=") + 3));
+        TestPhone phone = TestPhone.connect(phones, relay.base(), store.relayId(), key);
+        phone.sendToken("any");
+        assertEquals("{\"type\":\"paired\",\"v\":1}", phone.relayTexts.poll(10, TimeUnit.SECONDS));
+        byte[] devicePub = Seal.rawPublic(Seal.deviceKeys().getPublic());
+
+        phone.sendText("{\"type\":\"device\",\"deviceId\":\"" + DEVICE_ID + "\",\"publicKey\":\""
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(devicePub) + "\",\"idToken\":\"t\"}");
+        phone.sendText("{\"type\":\"marker\"}");
+        assertNotNull(phone.nextText("marker"));
+
+        org.junit.jupiter.api.Assertions.assertArrayEquals(devicePub, store.trustedDevices().get(DEVICE_ID));
+        phone.close();
+    }
+
     @Test
     void statusOnlyPhoneGetsTheRunsAndIsClosed() throws Exception {
         PairingStore store = PairingStore.inMemory();

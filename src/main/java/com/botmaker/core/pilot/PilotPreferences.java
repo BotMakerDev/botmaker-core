@@ -37,6 +37,7 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     private static final String RELAY_SECRET = "relaySecret";
     private static final String RELAY_KEY = "relayKey";
     private static final String RELAY_FORGET_PUSH = "relayForgetPush";
+    private static final String RELAY_DEVICES = "relayDevices";
 
     /** The file, or {@code null} for a store that forgets with the process. */
     private final Path file;
@@ -120,6 +121,39 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     @Override
     public void relayForgetPush(boolean owed) {
         put(RELAY_FORGET_PUSH, owed ? "true" : null);
+    }
+
+    /**
+     * {@link PairingStore#trustedDevices} as one property: {@code <deviceId>=<base64url key>} pairs joined by
+     * {@code ;}, in the order kept. An entry that does not read back (not an id, not 32 bytes) is dropped.
+     */
+    @Override
+    public java.util.Map<String, byte[]> trustedDevices() {
+        java.util.Map<String, byte[]> out = new java.util.LinkedHashMap<>();
+        String kept = get(RELAY_DEVICES);
+        if (kept == null) return out;
+        for (String entry : kept.split(";")) {
+            int at = entry.indexOf('=');
+            if (at <= 0) continue;
+            String id = entry.substring(0, at).strip();
+            try {
+                byte[] key = java.util.Base64.getUrlDecoder().decode(entry.substring(at + 1).strip());
+                if (key.length == 32 && id.matches("[a-z2-7]{26}")) out.put(id, key);
+            } catch (IllegalArgumentException skipped) {
+                // Not a key: dropped.
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public void trustedDevices(java.util.Map<String, byte[]> devices) {
+        StringBuilder kept = new StringBuilder();
+        devices.forEach((id, key) -> {
+            if (!kept.isEmpty()) kept.append(';');
+            kept.append(id).append('=').append(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(key));
+        });
+        put(RELAY_DEVICES, kept.toString());
     }
 
     private String text(String key) {

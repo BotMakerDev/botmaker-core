@@ -162,9 +162,12 @@ public final class RelayClient implements AutoCloseable {
         account.rekeyWith(reset);
     }
 
-    /** A bridged phone proved itself with a {@code device} message: told to the relay when this PC is claimed. */
-    boolean deviceApproved(String deviceId, String idToken) {
-        return account.deviceApproved(deviceId, idToken);
+    /**
+     * A bridged phone proved itself with a {@code device} message: its key is trusted for a re-key, and the relay is
+     * told when this PC is claimed.
+     */
+    boolean deviceOverPipe(String deviceId, byte[] publicKey, String idToken) {
+        return account.deviceOverPipe(deviceId, publicKey, idToken);
     }
 
     /**
