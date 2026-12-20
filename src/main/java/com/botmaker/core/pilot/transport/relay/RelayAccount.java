@@ -10,12 +10,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -475,13 +479,16 @@ final class RelayAccount implements PcAccount, AutoCloseable {
             if (devices == null || path == null || closed) return;
             rekeyOwed = null;
         }
+        // The key every trusted phone holds now: the new pairing carries proof under it, so a phone takes the new one
+        // from this PC only, never from the relay.
+        String oldKey = client.key();
         try {
             path.run();
         } catch (RuntimeException broken) {
             Diag.warn(RelayClient.TAG, "relay: re-key reset failed (" + broken.getClass().getSimpleName() + ")");
             return;
         }
-        byte[] pairing = pairing();
+        byte[] pairing = pairing(oldKey);
         if (pairing == null) {
             Diag.warn(RelayClient.TAG, "relay: re-key has no pairing token to seal; not sent");
             return;
@@ -519,14 +526,48 @@ final class RelayAccount implements PcAccount, AutoCloseable {
 
     /** {@code {"pcId":…,"t":…,"k":…}}: the pairing a QR carries, now; null when there is no token or id. */
     private byte[] pairing() {
+        return pairing(null);
+    }
+
+    /**
+     * The pairing, plus {@code auth} when {@code oldKey} is given: the proof, under the key the phone already holds,
+     * that this new pairing comes from this PC (a re-key). A join pairing carries none.
+     */
+    private byte[] pairing(String oldKey) {
         String pcId = store.relayId();
         String token = store.token();
         if (pcId == null || token == null || token.isBlank()) return null;
+        String key = client.key();
         ObjectNode out = JSON.createObjectNode();
         out.put("pcId", pcId);
         out.put("t", token);
-        out.put("k", client.key());
+        out.put("k", key);
+        if (oldKey != null) {
+            try {
+                out.put("auth", rekeyAuth(oldKey, pcId, token, key));
+            } catch (IllegalArgumentException unusable) {
+                // Not this PC's own base64url key: no proof can be made, and phones ignore the re-key.
+                Diag.warn(RelayClient.TAG, "relay: re-key old key unusable; pairing sent without proof");
+            }
+        }
         return out.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * {@code base64url(HMAC-SHA256(HKDF-SHA256(raw(oldKey), salt empty, "botmaker-rekey-v1", 32),
+     * pcId ‖ 0x00 ‖ t ‖ 0x00 ‖ k))}: {@code rekey-auth-golden.json} is the contract with the phone.
+     */
+    static String rekeyAuth(String oldKey, String pcId, String token, String key) {
+        byte[] raw = Base64.getUrlDecoder().decode(oldKey);
+        byte[] macKey = RelayCrypto.hkdf(raw, new byte[0], "botmaker-rekey-v1".getBytes(StandardCharsets.UTF_8), 32);
+        byte[] message = (pcId + '\0' + token + '\0' + key).getBytes(StandardCharsets.UTF_8);
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(macKey, "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(message));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HMAC-SHA256 is missing from this JDK", e);
+        }
     }
 
     /** {@code name} as the relay takes it: no control characters, trimmed, at most {@value #MAX_NAME} characters. */

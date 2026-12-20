@@ -244,6 +244,7 @@ class PcAccountTest {
         assertEquals(pcId, pairing.path("pcId").asText());
         assertEquals("token-one", pairing.path("t").asText());
         assertEquals(store.relayKey(), pairing.path("k").asText());
+        assertTrue(pairing.path("auth").isMissingNode(), "a join pairing carries no re-key proof");
     }
 
     @Test
@@ -361,6 +362,39 @@ class PcAccountTest {
         }
         assertTrue(seen.containsAll(List.of(a.deviceId(), b.deviceId())));
         assertTrue(relay.forgetPushes(pcId) >= 1, "the token reset path ran: the relay forgets the push registrations");
+    }
+
+    @Test
+    void rekeyAuthMatchesGolden() throws Exception {
+        JsonNode golden;
+        try (var in = PcAccountTest.class.getResourceAsStream("/rekey-auth-golden.json")) {
+            golden = JSON.readTree(in);
+        }
+        assertEquals(golden.path("auth").asText(), RelayAccount.rekeyAuth(golden.path("oldK").asText(),
+                golden.path("pcId").asText(), golden.path("t").asText(), golden.path("k").asText()));
+    }
+
+    @Test
+    void rekeyPairingCarriesAuth() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        String oldKey = store.relayKey();
+        assertNotNull(oldKey, "the phone holds this key from its join");
+        transport.rekeyWith(() -> {
+            store.relayKey(null);
+            store.token("token-auth");
+        });
+
+        tellRekeyDue(a.deviceId(), B64.encodeToString(a.pub()));
+
+        JsonNode entry = JSON.readTree(relay.nextAccount("rekeyed")).path("sealed").get(0);
+        JsonNode pairing = opened(a.keys(), entry.path("blob").asText());
+        String newKey = store.relayKey();
+        assertNotEquals(oldKey, newKey);
+        assertEquals("token-auth", pairing.path("t").asText());
+        assertEquals(newKey, pairing.path("k").asText());
+        assertEquals(RelayAccount.rekeyAuth(oldKey, pcId, "token-auth", newKey), pairing.path("auth").asText(),
+                "proof under the old key the phone holds");
     }
 
     @Test
