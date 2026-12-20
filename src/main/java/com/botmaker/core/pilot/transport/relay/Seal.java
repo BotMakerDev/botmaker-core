@@ -33,6 +33,10 @@ import java.util.Objects;
  * info = "botmaker-seal-v1", 32 bytes)}; AES-256-GCM (128-bit tag, no AAD) with a 12-byte zero nonce, which is safe
  * because the key is single-use (a new ephemeral key per seal). {@code blob = ePub (32) ‖ ciphertext ‖ tag (16)}.
  *
+ * <p>Check code, commit then reveal: the phone sends {@link #commit} of its key and a random salt, the PC answers with
+ * a random nonce, then the phone reveals key and salt and both sides show {@link #checkCode}. Computed from the key
+ * alone, the code could be ground by a relay that swaps in its own key.
+ *
  * <p>Public keys travel as the raw 32 bytes of RFC 7748 (the little-endian u-coordinate), which is what WebCrypto
  * and noble give the phone. Nothing here logs or puts key or plaintext bytes in a message.
  */
@@ -41,6 +45,8 @@ final class Seal {
     static final int KEY_BYTES = 32;
     private static final int TAG_BYTES = 16;
     private static final byte[] INFO = "botmaker-seal-v1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] COMMIT_TAG = "botmaker-commit-v1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CHECK_TAG = "botmaker-check-v1".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ZERO_NONCE = new byte[12];
     /** The X25519 base point: u = 9. */
     private static final byte[] BASE_POINT = new byte[KEY_BYTES];
@@ -86,7 +92,7 @@ final class Seal {
         try {
             shared = agree(ephemeral.getPrivate(), devicePublicRaw32);
         } catch (RelayCryptoException e) {
-            throw new IllegalArgumentException("device public key has no usable shared secret");
+            throw new IllegalArgumentException("device public key has no usable shared secret", e);
         }
         byte[] key = deriveKey(shared, ephemeralPublic, devicePublicRaw32);
         byte[] ciphertext;
@@ -124,15 +130,26 @@ final class Seal {
         }
     }
 
-    /** 6 digits both screens show: {@code uint32_be(SHA-256(devicePub)[0..4]) mod 1_000_000}, zero-padded. */
-    static String checkCode(byte[] devicePublicRaw32) {
+    /**
+     * The phone's commitment, sent before it sees the PC's nonce: {@code SHA-256("botmaker-commit-v1" ‖ devicePub ‖
+     * salt)}. A relay that swaps the device key must commit before it knows the nonce, so it cannot grind a key that
+     * gives the same {@link #checkCode}.
+     */
+    static byte[] commit(byte[] devicePublicRaw32, byte[] salt32) {
         requireRaw(devicePublicRaw32, "device public key");
-        byte[] hash;
-        try {
-            hash = MessageDigest.getInstance("SHA-256").digest(devicePublicRaw32);
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("SHA-256 is missing from this JDK", e);
-        }
+        requireRaw(salt32, "salt");
+        return sha256(COMMIT_TAG, devicePublicRaw32, salt32);
+    }
+
+    /**
+     * The 6 digits both screens show once the phone has revealed key and salt:
+     * {@code uint32_be(SHA-256("botmaker-check-v1" ‖ devicePub ‖ salt ‖ nonce)[0..4]) mod 1_000_000}, zero-padded.
+     */
+    static String checkCode(byte[] devicePublicRaw32, byte[] salt32, byte[] nonce32) {
+        requireRaw(devicePublicRaw32, "device public key");
+        requireRaw(salt32, "salt");
+        requireRaw(nonce32, "nonce");
+        byte[] hash = sha256(CHECK_TAG, devicePublicRaw32, salt32, nonce32);
         long value = ((hash[0] & 0xFFL) << 24) | ((hash[1] & 0xFFL) << 16) | ((hash[2] & 0xFFL) << 8) | (hash[3] & 0xFFL);
         return String.format("%06d", value % 1_000_000L);
     }
@@ -200,6 +217,16 @@ final class Seal {
         System.arraycopy(ephemeralPublic, 0, salt, 0, KEY_BYTES);
         System.arraycopy(devicePublic, 0, salt, KEY_BYTES, KEY_BYTES);
         return RelayCrypto.hkdf(shared, salt, INFO, KEY_BYTES);
+    }
+
+    private static byte[] sha256(byte[]... parts) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (byte[] part : parts) digest.update(part);
+            return digest.digest();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("SHA-256 is missing from this JDK", e);
+        }
     }
 
     private static void requireRaw(byte[] raw, String what) {
