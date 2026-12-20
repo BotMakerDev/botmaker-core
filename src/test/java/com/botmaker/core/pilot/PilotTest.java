@@ -278,6 +278,6 @@ class PilotTest {
     void preferencesNeverThrowOnAnUnwritableFolder() {
         PilotPreferences broken = PilotPreferences.in(dir.resolve("no/such/dir").resolve(PilotPreferences.NAME));
         broken.token("a");
-        assertEquals(TransportKind.TAILNET, broken.transport());
+        assertEquals(TransportKind.RELAY, broken.transport());
     }
 }

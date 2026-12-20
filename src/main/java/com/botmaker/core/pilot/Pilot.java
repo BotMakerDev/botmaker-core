@@ -74,6 +74,8 @@ public final class Pilot implements AutoCloseable {
     private PilotState base;
     /** The server of a pilot that is on. */
     private PilotServer server;
+    /** The way {@link #server} is reached by, which says what its pairing link looks like. */
+    private PilotTransport way;
     /** The server of a bring-up whose way to it is still opening. */
     private PilotServer pending;
     /** Servers no longer the pilot's that are not closed yet, which a stop closes itself rather than leave open. */
@@ -102,14 +104,16 @@ public final class Pilot implements AutoCloseable {
     public PilotState state() {
         PilotState now;
         PilotServer on;
+        PilotTransport via;
         synchronized (lock) {
             now = base;
             on = server;
+            via = way;
         }
         PilotBackground modes = background;
         PilotState.Background mode = modes == null ? PilotState.Background.NONE : modes.status();
-        if (on == null || now.phase() != PilotState.Phase.ON) return now.with(mode);
-        String url = now.baseUrl() + "/?token=" + on.token();
+        if (on == null || via == null || now.phase() != PilotState.Phase.ON) return now.with(mode);
+        String url = via.pairingLink(now.baseUrl(), on.token());
         return new PilotState(now.phase(), now.asked(), now.kind(), now.baseUrl(), url, PilotQr.rows(url),
                 now.problem(), now.fix(), now.funnel(), now.options(), on.connected(), now.tailnet(), mode);
     }
@@ -203,6 +207,8 @@ public final class Pilot implements AutoCloseable {
 
     /** Revokes the pairing token: every phone is disconnected and has to scan the new code. */
     public void resetToken() {
+        // The end-to-end key goes with the token; the PC's id and secret at the relay are its identity and stay.
+        preferences.relayKey(null);
         PilotServer on = current();
         if (on == null) {
             preferences.token(null); // minted afresh by the next start
@@ -326,6 +332,7 @@ public final class Pilot implements AutoCloseable {
                 if (generation == mine && opened != null && opened.ok() && built.attach(transport)) {
                     live = true;
                     server = built;
+                    way = transport;
                     base = new PilotState(PilotState.Phase.ON, asked, kind, opened.baseUrl(), null, null,
                             found.problem(), found.fix(), found.funnel(), found.options(), null, found.tailnet());
                     done = drain();
@@ -381,6 +388,7 @@ public final class Pilot implements AutoCloseable {
         if (server != null) retiring.add(server);
         if (pending != null) retiring.add(pending);
         server = null;
+        way = null;
         pending = null;
         return List.copyOf(retiring);
     }

@@ -27,7 +27,23 @@ class TransportsTest {
         assertFalse(TransportKind.offered().contains(TransportKind.UNKNOWN));
     }
 
-    /** Wording from cloudflared 2025.x: the address sits in a box, and its own API host must not be taken for it. */
+    @Test
+    void offeredListsRelayFirst() {
+        assertEquals(TransportKind.RELAY, TransportKind.offered().getFirst());
+        assertEquals(List.of(TransportKind.RELAY, TransportKind.TAILNET, TransportKind.FUNNEL,
+                TransportKind.QUICK_TUNNEL, TransportKind.LAN), TransportKind.offered());
+        assertEquals("relay", TransportKind.RELAY.id());
+        assertEquals("BotMaker relay", TransportKind.RELAY.displayName());
+        assertTrue(TransportKind.RELAY.publicInternet());
+    }
+
+    @Test
+    void directTransportLinkUnchanged() {
+        assertEquals("http://h:1/?token=x", new DirectTransport(TransportKind.LAN).pairingLink("http://h:1", "x"));
+        assertEquals("http://h:1/?token=x", new DirectTransport(TransportKind.TAILNET).pairingLink("http://h:1", "x"));
+    }
+
+    /** Wording from cloudflared 2025.x:the address sits in a box, and its own API host must not be taken for it. */
     @Test
     void reads_the_quick_tunnel_address_from_cloudflareds_log() {
         String log = """

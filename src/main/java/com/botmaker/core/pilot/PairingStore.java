@@ -19,11 +19,59 @@ public interface PairingStore {
 
     void port(int port);
 
+    /** This PC's id at the relay, or {@code null} before it registered. Not secret; survives a token reset. */
+    String relayId();
+
+    void relayId(String id);
+
+    /** The secret this PC proves its id with at the relay, or {@code null}. A secret; survives a token reset. */
+    String relaySecret();
+
+    void relaySecret(String secret);
+
+    /** The end-to-end key in the pairing link, or {@code null}. A secret; a token reset clears it. */
+    String relayKey();
+
+    void relayKey(String key);
+
     /** A store that forgets with the process. */
     static PairingStore inMemory() {
         return new PairingStore() {
             private volatile String token;
             private volatile int port;
+            private volatile String relayId;
+            private volatile String relaySecret;
+            private volatile String relayKey;
+
+            @Override
+            public String relayId() {
+                return relayId;
+            }
+
+            @Override
+            public void relayId(String id) {
+                relayId = id;
+            }
+
+            @Override
+            public String relaySecret() {
+                return relaySecret;
+            }
+
+            @Override
+            public void relaySecret(String secret) {
+                relaySecret = secret;
+            }
+
+            @Override
+            public String relayKey() {
+                return relayKey;
+            }
+
+            @Override
+            public void relayKey(String key) {
+                relayKey = key;
+            }
 
             @Override
             public String token() {

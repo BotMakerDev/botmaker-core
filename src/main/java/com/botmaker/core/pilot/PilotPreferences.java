@@ -33,6 +33,9 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     private static final String PORT = "port";
     private static final String TRANSPORT = "transport";
     private static final String FUNNEL_OWNER = "funnelOwner";
+    private static final String RELAY_ID = "relayId";
+    private static final String RELAY_SECRET = "relaySecret";
+    private static final String RELAY_KEY = "relayKey";
 
     /** The file, or {@code null} for a store that forgets with the process. */
     private final Path file;
@@ -53,10 +56,13 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
         return new PilotPreferences(null);
     }
 
-    /** The way to reach the pilot the user last picked, {@link TransportKind#TAILNET} until they pick one. */
+    /**
+     * The way to reach the pilot the user last picked, {@link TransportKind#RELAY} until they pick one. A saved
+     * choice is kept whatever it is; only an unset or unrecognised id becomes the relay.
+     */
     public TransportKind transport() {
         TransportKind kind = TransportKind.fromId(get(TRANSPORT));
-        return kind == TransportKind.UNKNOWN ? TransportKind.TAILNET : kind;
+        return kind == TransportKind.UNKNOWN ? TransportKind.RELAY : kind;
     }
 
     /** Remembers the way to reach the pilot the user picked. */
@@ -73,6 +79,41 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     @Override
     public void token(String token) {
         put(TOKEN, token);
+    }
+
+    @Override
+    public String relayId() {
+        return text(RELAY_ID);
+    }
+
+    @Override
+    public void relayId(String id) {
+        put(RELAY_ID, id);
+    }
+
+    @Override
+    public String relaySecret() {
+        return text(RELAY_SECRET);
+    }
+
+    @Override
+    public void relaySecret(String secret) {
+        put(RELAY_SECRET, secret);
+    }
+
+    @Override
+    public String relayKey() {
+        return text(RELAY_KEY);
+    }
+
+    @Override
+    public void relayKey(String key) {
+        put(RELAY_KEY, key);
+    }
+
+    private String text(String key) {
+        String value = get(key);
+        return value == null || value.isBlank() ? null : value;
     }
 
     @Override

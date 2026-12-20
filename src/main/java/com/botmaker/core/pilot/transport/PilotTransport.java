@@ -34,6 +34,14 @@ public interface PilotTransport extends AutoCloseable {
     Opened open(int port);
 
     /**
+     * The link a phone opens (or a QR code carries) to pair: {@code baseUrl}, which {@link #open} returned, and the
+     * pairing {@code token}. A transport whose link has another shape overrides it.
+     */
+    default String pairingLink(String baseUrl, String token) {
+        return baseUrl + "/?token=" + token;
+    }
+
+    /**
      * Completes when what {@link #open} made stops by itself, and the address no longer answers. Never for a
      * {@link #close}, and never for a transport with nothing of its own running.
      */
@@ -81,7 +89,8 @@ public interface PilotTransport extends AutoCloseable {
             case FUNNEL -> new FunnelTransport(marker);
             case QUICK_TUNNEL -> new QuickTunnelTransport();
             case LAN -> new DirectTransport(TransportKind.LAN);
-            case TAILNET, UNKNOWN -> new DirectTransport(TransportKind.TAILNET);
+            // Task 10: RELAY and UNKNOWN become a RelayTransport; until then both stay the tailnet.
+            case TAILNET, RELAY, UNKNOWN -> new DirectTransport(TransportKind.TAILNET);
         };
     }
 }

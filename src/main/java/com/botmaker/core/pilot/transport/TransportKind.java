@@ -13,6 +13,11 @@ import java.util.List;
  */
 public enum TransportKind {
 
+    /**
+     * BotMaker's own relay ({@code pilot.botmakerhub.com}): the PC and the phone both dial out to it, and what passes
+     * is end-to-end encrypted, so the relay reads none of it. The default; the phone needs nothing installed.
+     */
+    RELAY("relay", "BotMaker relay", true),
     /** A direct bind on this computer's Tailscale address; the phone runs Tailscale on the same account. */
     TAILNET("tailnet", "Tailscale", false),
     /** Tailscale Funnel: public HTTPS on the machine's {@code ts.net} name; the phone needs nothing. */
@@ -57,6 +62,6 @@ public enum TransportKind {
 
     /** The kinds a user can pick, in the order a client lists them. */
     public static List<TransportKind> offered() {
-        return List.of(TAILNET, FUNNEL, QUICK_TUNNEL, LAN);
+        return List.of(RELAY, TAILNET, FUNNEL, QUICK_TUNNEL, LAN);
     }
 }

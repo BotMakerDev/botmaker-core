@@ -398,7 +398,7 @@ public final class CoreServer implements AutoCloseable {
             TransportKind kind = TransportKind.fromId(id);
             if (kind == TransportKind.UNKNOWN) {
                 throw new IllegalArgumentException("Unknown transport '" + id
-                        + "': tailnet, funnel, quick-tunnel or lan.");
+                        + "': relay, tailnet, funnel, quick-tunnel or lan.");
             }
             return kind;
         }
