@@ -69,6 +69,89 @@ final class RelayMessages {
         return write("wake", null, null);
     }
 
+    // ---- accounts (PC control socket) ----
+
+    /** {@code claim{idToken,name}}: this PC for the account of the ID token, under its display name. */
+    static String claim(String idToken, String name) {
+        ObjectNode out = start("claim");
+        out.put("idToken", idToken);
+        out.put("name", name);
+        return out.toString();
+    }
+
+    static String release() {
+        return write("release", null, null);
+    }
+
+    /** {@code join-open{requestId,nonce}}: this PC opens a join request with its 32-byte nonce. */
+    static String joinOpen(String requestId, byte[] nonce) {
+        ObjectNode out = start("join-open");
+        out.put("requestId", requestId);
+        out.put("nonce", base64(nonce));
+        return out.toString();
+    }
+
+    /** {@code approve{requestId,sealed}}: the pairing sealed to the joiner's key. */
+    static String approve(String requestId, byte[] sealed) {
+        ObjectNode out = start("approve");
+        out.put("requestId", requestId);
+        out.put("sealed", base64(sealed));
+        return out.toString();
+    }
+
+    static String refuse(String requestId) {
+        return write("refuse", "requestId", requestId);
+    }
+
+    /** {@code device-approved{deviceId,idToken}}: a QR-paired phone of the owner proved itself over the pipe. */
+    static String deviceApproved(String deviceId, String idToken) {
+        ObjectNode out = start("device-approved");
+        out.put("deviceId", deviceId);
+        out.put("idToken", idToken);
+        return out.toString();
+    }
+
+    /** {@code rekeyed{sealed:[{deviceId,blob}]}}: the new pairing sealed to each device, in the given order. */
+    static String rekeyed(java.util.List<java.util.Map.Entry<String, byte[]>> sealed) {
+        ObjectNode out = start("rekeyed");
+        var array = out.putArray("sealed");
+        for (var entry : sealed) array.addObject().put("deviceId", entry.getKey()).put("blob", base64(entry.getValue()));
+        return out.toString();
+    }
+
+    /** A version-1 message as JSON, or null. */
+    static JsonNode node(String text) {
+        return read(text);
+    }
+
+    /** The bytes of base64url (no padding) field {@code name} of {@code node} when they are exactly {@code n}; else null. */
+    static byte[] bytes(JsonNode node, String name, int n) {
+        JsonNode value = node == null ? null : node.get(name);
+        if (value == null || !value.isTextual() || value.textValue().contains("=")) return null;
+        try {
+            byte[] out = Base64.getUrlDecoder().decode(value.textValue());
+            return out.length == n ? out : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Whether {@code id} is a relay id: 26 characters of lowercase base32. */
+    static boolean isId(String id) {
+        return id != null && id.length() == 26 && id.chars().allMatch(c -> c >= 'a' && c <= 'z' || c >= '2' && c <= '7');
+    }
+
+    private static String base64(byte[] bytes) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static ObjectNode start(String type) {
+        ObjectNode out = JSON.createObjectNode();
+        out.put("type", type);
+        out.put("v", 1);
+        return out;
+    }
+
     private static JsonNode read(String text) {
         if (text == null) return null;
         try {

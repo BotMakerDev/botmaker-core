@@ -76,6 +76,10 @@ final class FakeRelay implements AutoCloseable {
     volatile boolean stallData;
     /** This many forget-push are answered push-nack (the relay could not store them), the rest push-ack. */
     final AtomicInteger nackForgets = new AtomicInteger();
+    /** What a {@code claim} is answered with; null answers nothing. */
+    volatile String claimAnswer = message("claimed", null, null);
+    /** Every account message a control socket sent ({@code claim}, {@code join-open}, …), as its exact text, in order. */
+    final java.util.concurrent.BlockingQueue<String> accountTexts = new java.util.concurrent.LinkedBlockingQueue<>();
 
     // Guarded by this.
     private final Map<String, Control> controls = new HashMap<>();
@@ -176,6 +180,31 @@ final class FakeRelay implements AutoCloseable {
             control = controls.get(pcId);
         }
         if (control != null) control.session.close(StatusCode.SHUTDOWN, "Restarting", Callback.NOOP);
+    }
+
+    /** Sends {@code text} on {@code pcId}'s control socket, as the relay's account messages come. */
+    void tell(String pcId, String text) {
+        Control control;
+        synchronized (this) {
+            control = controls.get(pcId);
+        }
+        if (control == null) throw new IllegalStateException("no control socket for " + pcId);
+        control.session.sendText(text, Callback.NOOP);
+    }
+
+    /** The next account message of {@code type} a control socket sent, skipping others, waiting up to 10 s; or null. */
+    String nextAccount(String type) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < end) {
+            String text = accountTexts.poll(100, TimeUnit.MILLISECONDS);
+            if (text != null && text.contains("\"type\":\"" + type + "\"")) return text;
+        }
+        return null;
+    }
+
+    /** An account message of {@code type} already sent, without waiting; or null. Removes nothing. */
+    String nextAccountNow(String type) {
+        return accountTexts.stream().filter(t -> t.contains("\"type\":\"" + type + "\"")).findFirst().orElse(null);
     }
 
     int registrations() {
@@ -320,6 +349,12 @@ final class FakeRelay implements AutoCloseable {
                     session.sendText(message(refuse ? "push-nack" : "push-ack", "of", "forget-push"), Callback.NOOP);
                 }
                 case "wake" -> wakes.add(text);
+                case "claim" -> {
+                    accountTexts.add(text);
+                    String answer = claimAnswer;
+                    if (answer != null) session.sendText(answer, Callback.NOOP);
+                }
+                case "release", "join-open", "approve", "refuse", "device-approved", "rekeyed" -> accountTexts.add(text);
                 default -> {
                 }
             }

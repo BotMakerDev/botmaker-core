@@ -136,6 +136,16 @@ public final class RelayTransport implements PilotTransport {
         client.tokenReset();
     }
 
+    /** This PC's BotMaker-account side over the relay: claim, join requests, re-key. */
+    public com.botmaker.core.pilot.account.PcAccount account() {
+        return client.account();
+    }
+
+    /** The token reset a relay's {@code rekey-due} runs before it seals the new pairing to the account's devices. */
+    public void rekeyWith(Runnable reset) {
+        client.rekeyWith(reset);
+    }
+
     @Override
     public void close() {
         client.close();

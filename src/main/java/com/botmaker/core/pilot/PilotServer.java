@@ -51,6 +51,8 @@ import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.Optional;
 import java.util.Set;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -372,8 +374,10 @@ public final class PilotServer implements AutoCloseable {
         bound.setPort(port);
         built.addConnector(bound);
         WebSocketUpgradeHandler sockets = WebSocketUpgradeHandler.from(built, container ->
-                container.addMapping("/ws", (request, response, callback) ->
-                        new Phone(Request.extractQueryParameters(request, StandardCharsets.UTF_8).getValue("token"))));
+                container.addMapping("/ws", (request, response, callback) -> {
+                    var query = Request.extractQueryParameters(request, StandardCharsets.UTF_8);
+                    return new Phone(query.getValue("token"), "1".equals(query.getValue("statusOnly")));
+                }));
         ResourceHandler files = new ResourceHandler();
         files.setDirAllowed(false);
         // A build that carries no web app serves the socket alone.
@@ -534,19 +538,44 @@ public final class PilotServer implements AutoCloseable {
         if (was) phonesChanged.run();
     }
 
-    /** One phone's socket, with the token it asked with. Public because Jetty calls it. */
+    /**
+     * How long a status-only phone may stay at most: it is closed once its status went, and at the latest this long
+     * after it opened, so it never keeps one of the PC's phone places.
+     */
+    static final Duration STATUS_ONLY_LIMIT = Duration.ofSeconds(4);
+
+    /** The reason a status-only phone is closed with (1000). */
+    static final String STATUS_ONLY_REASON = "status sent";
+
+    /**
+     * One phone's socket, with the token it asked with. Public because Jetty calls it. A {@code statusOnly} phone
+     * (the account home's look at the runs) is sent the runs and their statuses once and closed: it is never one of
+     * {@link #connected}, so it does not count as watching and never holds back a wake.
+     */
     public final class Phone implements Session.Listener.AutoDemanding {
 
         private final String provided;
+        private final boolean statusOnly;
         private volatile Session session;
 
-        private Phone(String provided) {
+        private Phone(String provided, boolean statusOnly) {
             this.provided = provided;
+            this.statusOnly = statusOnly;
         }
 
         @Override
         public void onWebSocketOpen(Session opened) {
             session = opened;
+            if (statusOnly) {
+                synchronized (pairingLock) {
+                    if (!authorized(provided)) {
+                        opened.close(BAD_TOKEN, BAD_TOKEN_REASON, Callback.NOOP);
+                        return;
+                    }
+                }
+                sendStatusOnce(opened);
+                return;
+            }
             Client client = new Client(new SendQueue(linkTo(opened)), addressOf(opened));
             client.session = opened;
             synchronized (pairingLock) {
@@ -587,6 +616,43 @@ public final class PilotServer implements AutoCloseable {
         @Override
         public void onWebSocketError(Throwable cause) {
             if (session != null) drop(session);
+        }
+    }
+
+    /**
+     * The runs and each run's status, one after the other, then a close (1000); closed by {@link #STATUS_ONLY_LIMIT}
+     * whatever happens to the sends.
+     */
+    private void sendStatusOnce(Session opened) {
+        CompletableFuture.delayedExecutor(STATUS_ONLY_LIMIT.toMillis(), TimeUnit.MILLISECONDS)
+                .execute(() -> closeStatusOnly(opened));
+        List<String> messages = new ArrayList<>();
+        refreshRuns();
+        synchronized (runsLock) {
+            Snapshot now = snapshot;
+            messages.add(PilotMessages.runsJson(null, now.live().stream()
+                    .map(run -> new PilotMessages.Listed(run.id(), run.bot(), run.instance(),
+                            now.stateOf(run.id()), run.startedMillis()))
+                    .toList()));
+            messages.addAll(statusSent.values());
+        }
+        sendInTurn(opened, messages, 0);
+    }
+
+    private void sendInTurn(Session to, List<String> messages, int next) {
+        if (next >= messages.size() || !to.isOpen()) {
+            closeStatusOnly(to);
+            return;
+        }
+        to.sendText(messages.get(next), Callback.from(() -> sendInTurn(to, messages, next + 1),
+                failure -> closeStatusOnly(to)));
+    }
+
+    private static void closeStatusOnly(Session session) {
+        try {
+            if (session.isOpen()) session.close(1000, STATUS_ONLY_REASON, Callback.NOOP);
+        } catch (Exception ignored) {
+            // Already gone.
         }
     }
 

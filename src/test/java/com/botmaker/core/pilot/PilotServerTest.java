@@ -461,4 +461,76 @@ class PilotServerTest {
         runs.state.forEach(l -> l.accept(true));
         assertEquals(List.of(), server.traceBacklog(), "a new run starts the drawer empty");
     }
+
+    /** A status-only phone (the account home's refresh): what it heard, and when the server closed it. */
+    private record StatusOnly(WebSocket socket, BlockingQueue<String> heard, CountDownLatch closed, AtomicInteger code) {}
+
+    private static StatusOnly connectStatusOnly(PilotServer.Endpoint ep) throws Exception {
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        CountDownLatch closed = new CountDownLatch(1);
+        AtomicInteger code = new AtomicInteger();
+        WebSocket socket = HttpClient.newHttpClient().newWebSocketBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .buildAsync(URI.create("ws://127.0.0.1:" + ep.port() + "/ws?token=" + ep.token() + "&statusOnly=1"),
+                        new WebSocket.Listener() {
+                            private final StringBuilder part = new StringBuilder();
+
+                            @Override public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                                part.append(data);
+                                if (last) {
+                                    heard.add(part.toString());
+                                    part.setLength(0);
+                                }
+                                w.request(1);
+                                return null;
+                            }
+
+                            @Override public CompletionStage<?> onClose(WebSocket w, int status, String reason) {
+                                code.set(status);
+                                closed.countDown();
+                                return null;
+                            }
+                        })
+                .get(5, TimeUnit.SECONDS);
+        return new StatusOnly(socket, heard, closed, code);
+    }
+
+    @Test
+    void statusOnlyClosesWithinFiveSeconds() throws Exception {
+        PilotServer.Endpoint ep = start(listed("a", "a", "b"));
+
+        StatusOnly phone = connectStatusOnly(ep);
+
+        String runsMessage = next(phone.heard(), "runs");
+        assertTrue(runsMessage.contains("\"a\"") && runsMessage.contains("\"b\""), runsMessage);
+        assertTrue(phone.closed().await(5, TimeUnit.SECONDS), "the server closes a status-only phone itself");
+        assertEquals(1000, phone.code().get());
+        assertTrue(server.connected().isEmpty(), "a status-only phone is never a connected phone");
+    }
+
+    @Test
+    void statusOnlyClientDoesNotHoldBackWake() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<List<com.botmaker.core.event.CoreEvent.InputAsked>> asks =
+                new java.util.concurrent.atomic.AtomicReference<>(List.of());
+        PilotServer.Endpoint ep = start(new PilotRuns() {
+            @Override public List<Listed> live() { return List.of(); }
+            @Override public Optional<String> viewed() { return Optional.empty(); }
+            @Override public List<com.botmaker.core.event.CoreEvent.InputAsked> asks() { return asks.get(); }
+        });
+        PilotWakeTest.CountingTransport transport =
+                new PilotWakeTest.CountingTransport(com.botmaker.core.pilot.transport.TransportKind.RELAY);
+        server.attach(transport);
+        // A client that, unlike a phone, never closes: only the server's own close ends it.
+        AtomicBoolean seen = new AtomicBoolean();
+        server.onPhonesChanged(() -> seen.set(true));
+
+        StatusOnly phone = connectStatusOnly(ep);
+        next(phone.heard(), "runs");
+        asks.set(List.of(new com.botmaker.core.event.CoreEvent.InputAsked(1, "text", "Code?", List.of(), 0, "", "", null)));
+
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (transport.wakes.get() == 0 && System.nanoTime() < end) Thread.sleep(10);
+        assertEquals(1, transport.wakes.get(), "a status-only phone is not watching: the ask wakes the phones");
+        assertFalse(seen.get(), "a status-only phone never shows as a connected phone");
+    }
 }

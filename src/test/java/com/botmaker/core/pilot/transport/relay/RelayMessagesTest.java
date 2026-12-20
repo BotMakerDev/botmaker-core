@@ -22,6 +22,24 @@ class RelayMessagesTest {
         assertEquals("{\"type\":\"hello\",\"v\":1,\"salt\":\"AAECAwQFBgcICQoLDA0ODw\"}", RelayMessages.hello(salt));
     }
 
+    /** The account messages the PC sends, field for field as the relay's {@code RelayMessage} records write them. */
+    @Test
+    void writesTheAccountMessagesAsTheRelayDoes() {
+        String id = "abcdefghijklmnopqrstuvwxyz";
+        byte[] two = {1, 2};
+        assertEquals("{\"type\":\"claim\",\"v\":1,\"idToken\":\"tok\",\"name\":\"Desk\"}", RelayMessages.claim("tok", "Desk"));
+        assertEquals("{\"type\":\"release\",\"v\":1}", RelayMessages.release());
+        assertEquals("{\"type\":\"join-open\",\"v\":1,\"requestId\":\"" + id + "\",\"nonce\":\"AQI\"}",
+                RelayMessages.joinOpen(id, two));
+        assertEquals("{\"type\":\"approve\",\"v\":1,\"requestId\":\"" + id + "\",\"sealed\":\"AQI\"}",
+                RelayMessages.approve(id, two));
+        assertEquals("{\"type\":\"refuse\",\"v\":1,\"requestId\":\"" + id + "\"}", RelayMessages.refuse(id));
+        assertEquals("{\"type\":\"device-approved\",\"v\":1,\"deviceId\":\"" + id + "\",\"idToken\":\"tok\"}",
+                RelayMessages.deviceApproved(id, "tok"));
+        assertEquals("{\"type\":\"rekeyed\",\"v\":1,\"sealed\":[{\"deviceId\":\"" + id + "\",\"blob\":\"AQI\"}]}",
+                RelayMessages.rekeyed(java.util.List.of(java.util.Map.entry(id, two))));
+    }
+
     @Test
     void readsTheGoldenTextAndRefusesTheRejected() {
         assertEquals("incoming", RelayMessages.type("{\"type\":\"incoming\",\"v\":1,\"connId\":\"c1a2b3\"}"));

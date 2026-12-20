@@ -5,7 +5,9 @@ package com.botmaker.core.pilot;
 
 import com.botmaker.core.runview.RunViews;
 import com.botmaker.core.pilot.transport.FunnelTransport;
+import com.botmaker.core.pilot.account.PcAccount;
 import com.botmaker.core.pilot.transport.PilotTransport;
+import com.botmaker.core.pilot.transport.RelayTransport;
 import com.botmaker.core.pilot.transport.TailnetPhones;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.plugin.api.Runs;
@@ -205,6 +207,13 @@ public final class Pilot implements AutoCloseable {
         if (on != null) on.disconnect(id);
     }
 
+    /** The BotMaker-account side of this PC while the pilot is on over the relay; empty otherwise. */
+    public Optional<PcAccount> account() {
+        synchronized (lock) {
+            return way instanceof RelayTransport relay ? Optional.of(relay.account()) : Optional.empty();
+        }
+    }
+
     /** Revokes the pairing token: every phone is disconnected and has to scan the new code. */
     public void resetToken() {
         // The end-to-end key goes with the token; the PC's id and secret at the relay are its identity and stay.
@@ -350,6 +359,9 @@ public final class Pilot implements AutoCloseable {
                 transport.close();
                 retire(List.of(built));
             } else {
+                // A removed device re-keys the PC through the same reset as the button: a new token and relay key. Set
+                // only now, with the server held: one the relay asked for while the way opened waits for this.
+                if (transport instanceof RelayTransport relay) relay.rekeyWith(this::resetToken);
                 // A way that stops by itself leaves an address that is dead.
                 transport.lost().thenRun(() -> later(bringUps,
                         () -> halt(kind.displayName() + " stopped. Start the Remote Pilot again.", mine)));

@@ -40,7 +40,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * Any other close of the local socket that the bridge did not cause itself reaches the phone first as a sealed
  * {@link RelayCrypto#CLOSE} frame (ruling R15), {@code {"code":<int>,"reason":"<text>"}}, then the pipe ends: the
  * phone tells "disconnected on the computer" (1008) from a dropped link.
- * Nothing the phone sent, nor the token or the key, is logged.
+ *
+ * <p>Accounts: the token frame may carry {@code "statusOnly":true} (the account home's look at the runs), passed to
+ * the local server as {@code &statusOnly=1}. A later text frame {@code {"type":"device","deviceId":…,"publicKey":…,
+ * "idToken":…}} is the bridge's own, never the server's: once the server took the token, and only while this PC is
+ * claimed, it goes to the relay as {@code device-approved}.
+ * Nothing the phone sent, nor the token, the key or an ID token, is logged.
  */
 final class PhoneBridge {
 
@@ -221,21 +226,89 @@ final class PhoneBridge {
         if (open != null && !ended.get() && !refused.get()) open.demand();
     }
 
-    /** The token in the phone's first frame, or null when it is not {@code {"token":"…"}} as text. */
-    private static String token(RelayCrypto.Opened first) {
+    /**
+     * The phone's first frame: {@code {"token":"…"}} as text, with {@code "statusOnly":true} for the account home's
+     * short look at the runs; null when it is no such frame.
+     */
+    private static First first(RelayCrypto.Opened first) {
         if (first.kind() != RelayCrypto.TEXT) return null;
         try {
             JsonNode node = JSON.readTree(first.payload());
             JsonNode token = node == null ? null : node.get("token");
-            return token != null && token.isTextual() && !token.textValue().isEmpty() ? token.textValue() : null;
+            if (token == null || !token.isTextual() || token.textValue().isEmpty()) return null;
+            return new First(token.textValue(), node.path("statusOnly").asBoolean(false));
         } catch (IOException e) {
             return null;
         }
     }
 
-    private void openLocal(String token) {
+    private record First(String token, boolean statusOnly) {}
+
+    /** The bytes {@code "device"} must hold for a frame to be read as a {@code device} message at all. */
+    private static final byte[] DEVICE_MARK = "\"device\"".getBytes(StandardCharsets.UTF_8);
+    /** Longer than any {@code device} message (an ID token is about 1 KB). */
+    private static final int DEVICE_MAX = 32 * 1024;
+
+    /**
+     * {@code {"type":"device","deviceId":…,"publicKey":…,"idToken":…}}: a QR-paired phone, signed in, proves it holds
+     * this PC's pairing. Returns {deviceId, idToken}, or null when the frame is anything else (it goes to the server).
+     */
+    static String[] device(RelayCrypto.Opened frame) {
+        byte[] payload = frame.payload();
+        if (frame.kind() != RelayCrypto.TEXT || payload.length > DEVICE_MAX || !contains(payload, DEVICE_MARK)) {
+            return null;
+        }
+        try {
+            JsonNode node = JSON.readTree(payload);
+            if (node == null || !node.isObject() || !"device".equals(node.path("type").asText(null))) return null;
+            JsonNode deviceId = node.get("deviceId");
+            JsonNode idToken = node.get("idToken");
+            return new String[]{deviceId != null && deviceId.isTextual() ? deviceId.textValue() : "",
+                    idToken != null && idToken.isTextual() ? idToken.textValue() : ""};
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static boolean contains(byte[] in, byte[] part) {
+        outer:
+        for (int i = 0; i + part.length <= in.length; i++) {
+            for (int j = 0; j < part.length; j++) if (in[i + j] != part[j]) continue outer;
+            return true;
+        }
+        return false;
+    }
+
+    /** A {@code device} message that came before the server took the token: sent once it has. */
+    private volatile String[] deviceOwed;
+
+    /** The phone's {@code device} message: to the relay once the pairing holds; never to the local server. */
+    private void device(String[] device) {
+        if (!paired.get()) {
+            deviceOwed = device;
+            // Paired meanwhile: the owed one is taken here or by the pairing, never twice.
+            if (paired.get()) sendOwedDevice();
+            return;
+        }
+        if (!relay.deviceApproved(device[0], device[1])) {
+            Diag.info(RelayClient.TAG, "relay: phone " + connId + " device message not forwarded");
+        }
+    }
+
+    private void sendOwedDevice() {
+        String[] owed = deviceOwed;
+        if (owed == null) return;
+        synchronized (this) {
+            if (deviceOwed != owed) return;
+            deviceOwed = null;
+        }
+        device(owed);
+    }
+
+    private void openLocal(String token, boolean statusOnly) {
         WebSocketClient sockets = relay.sockets();
-        URI uri = URI.create("ws://127.0.0.1:" + port + "/ws?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8));
+        URI uri = URI.create("ws://127.0.0.1:" + port + "/ws?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8)
+                + (statusOnly ? "&statusOnly=1" : ""));
         if (sockets == null) {
             end();
             return;
@@ -313,13 +386,19 @@ final class PhoneBridge {
             }
             if (!tokenSeen) {
                 tokenSeen = true;
-                String token = token(opened);
-                if (token == null) {
+                First first = first(opened);
+                if (first == null) {
                     refuse("no token first"); // refuse() reads on, for the relay's close
                 } else {
                     // The next phone frame is read once the local socket is open.
-                    openLocal(token);
+                    openLocal(first.token(), first.statusOnly());
                 }
+                return;
+            }
+            String[] device = device(opened);
+            if (device != null) {
+                device(device);
+                demandData();
                 return;
             }
             Session to = local;
@@ -367,7 +446,10 @@ final class PhoneBridge {
         @Override
         public void onWebSocketText(String message) {
             // The server speaks only to a phone whose token it took: its first message means the pairing holds.
-            if (paired.compareAndSet(false, true)) relay.sendControl(RelayMessages.paired(connId));
+            if (paired.compareAndSet(false, true)) {
+                relay.sendControl(RelayMessages.paired(connId));
+                sendOwedDevice();
+            }
             forward(RelayCrypto.TEXT, message.getBytes(StandardCharsets.UTF_8));
         }
 

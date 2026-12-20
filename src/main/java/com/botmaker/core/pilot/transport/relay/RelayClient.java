@@ -124,6 +124,7 @@ public final class RelayClient implements AutoCloseable {
     private Long wokenAt;
     private final CompletableFuture<Void> lost = new CompletableFuture<>();
     private final Set<PhoneBridge> bridges = ConcurrentHashMap.newKeySet();
+    private final RelayAccount account;
 
     private final Object lock = new Object();
     // Guarded by lock.
@@ -145,6 +146,25 @@ public final class RelayClient implements AutoCloseable {
         this.store = store;
         this.timing = timing;
         this.nanos = nanos;
+        this.account = new RelayAccount(this, store);
+    }
+
+    /** This PC's account side: claim, join requests, re-key. */
+    public com.botmaker.core.pilot.account.PcAccount account() {
+        return account;
+    }
+
+    /**
+     * The reset a {@code rekey-due} runs before it seals the new pairing: the Pilot's token reset (a new pairing token
+     * and relay key). A re-key the relay asked for earlier runs now.
+     */
+    public void rekeyWith(Runnable reset) {
+        account.rekeyWith(reset);
+    }
+
+    /** A bridged phone proved itself with a {@code device} message: told to the relay when this PC is claimed. */
+    boolean deviceApproved(String deviceId, String idToken) {
+        return account.deviceApproved(deviceId, idToken);
     }
 
     /**
@@ -292,6 +312,7 @@ public final class RelayClient implements AutoCloseable {
             clock = timer;
         }
         shut(was, clock);
+        account.close();
         if (client != null) {
             try {
                 client.stop();
@@ -723,6 +744,8 @@ public final class RelayClient implements AutoCloseable {
                 case "push-nack" -> {
                     if ("forget-push".equals(RelayMessages.field(text, "of"))) forgetRefused();
                 }
+                case "claimed", "claim-refused", "join-request", "join-reveal", "rekey-due", "error" ->
+                        account.handle(RelayMessages.type(text), text);
                 default -> {
                 }
             }
