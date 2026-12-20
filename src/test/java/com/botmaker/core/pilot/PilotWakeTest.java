@@ -38,10 +38,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * The pilot wakes sleeping phones, through its transport, when a run asks a question a phone could answer and no phone
  * is connected: a phone with its app hidden closes its socket, so "watching" is a connected client (ruling R19).
+ *
+ * <p>Absence is shown by a marker, not a sleep: the server reads the registry once a second, and each test waits for
+ * the read of the asks to be seen again after the ask was set before it asserts that nothing was sent.
  */
 class PilotWakeTest {
 
-    private static final class IdleRuns implements Runs {
+    static final class IdleRuns implements Runs {
         @Override public void start() { }
         @Override public void stop() { }
         @Override public boolean isRunning() { return false; }
@@ -51,11 +54,16 @@ class PilotWakeTest {
         @Override public AutoCloseable onTrace(Consumer<TraceLine> l) { return () -> { }; }
     }
 
-    /** A relay-kind transport that only counts the wakes it is asked for. */
-    private static final class CountingTransport implements PilotTransport {
+    /** A transport of {@code kind} that only counts the wakes it is asked for. */
+    static final class CountingTransport implements PilotTransport {
+        final TransportKind kind;
         final AtomicInteger wakes = new AtomicInteger();
 
-        @Override public TransportKind kind() { return TransportKind.RELAY; }
+        CountingTransport(TransportKind kind) {
+            this.kind = kind;
+        }
+
+        @Override public TransportKind kind() { return kind; }
         @Override public Availability available() { return Availability.yes(); }
         @Override public String bindHost() { return "127.0.0.1"; }
         @Override public Opened open(int port) { return Opened.at("http://127.0.0.1:" + port); }
@@ -65,7 +73,9 @@ class PilotWakeTest {
 
     /** The asks the open project holds, which a test changes. */
     private final AtomicReference<List<CoreEvent.InputAsked>> asks = new AtomicReference<>(List.of());
-    private final CountingTransport transport = new CountingTransport();
+    /** How often the server read the asks and the live runs: the marker that it looked. */
+    private final AtomicInteger asksRead = new AtomicInteger();
+    private final AtomicInteger liveRead = new AtomicInteger();
     private PilotServer server;
     private PilotServer.Endpoint endpoint;
     private WebSocket phone;
@@ -78,14 +88,13 @@ class PilotWakeTest {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
         PilotRuns listing = new PilotRuns() {
-            @Override public List<Listed> live() { return List.of(); }
+            @Override public List<Listed> live() { liveRead.incrementAndGet(); return List.of(); }
             @Override public Optional<String> viewed() { return Optional.empty(); }
-            @Override public List<CoreEvent.InputAsked> asks() { return asks.get(); }
+            @Override public List<CoreEvent.InputAsked> asks() { asksRead.incrementAndGet(); return asks.get(); }
         };
         server = new PilotServer(runs, views, new RunRoutes(() -> null, views::shown, serial -> null),
                 new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing);
         endpoint = server.start("127.0.0.1");
-        server.attach(transport);
     }
 
     @AfterEach
@@ -94,6 +103,12 @@ class PilotWakeTest {
         server.close();
         NativeControllerFactory.setForTesting(null);
         RunViewsTest.Shows.open = true;
+    }
+
+    private CountingTransport attach(TransportKind kind) {
+        CountingTransport transport = new CountingTransport(kind);
+        server.attach(transport);
+        return transport;
     }
 
     private static CoreEvent.InputAsked ask(long id) {
@@ -106,6 +121,12 @@ class PilotWakeTest {
             if (System.nanoTime() > end) throw new AssertionError("timed out: " + what);
             Thread.sleep(10);
         }
+    }
+
+    /** Waits until the server read the asks twice more: one of the two began after this call, so it saw them as set. */
+    private void awaitTwoReads() throws InterruptedException {
+        int seen = asksRead.get();
+        await(() -> asksRead.get() >= seen + 2, "the server read the asks again");
     }
 
     private void connectPhone() throws Exception {
@@ -125,34 +146,70 @@ class PilotWakeTest {
     /** Attached over the relay, the server frames and encodes for the relay's cap, not the full rate. */
     @Test
     void attachingTheRelayLowersTheServersLimits() {
+        attach(TransportKind.RELAY);
+
         assertEquals(PilotLimits.of(TransportKind.RELAY), server.limits());
     }
 
     @Test
     void askWithNoPhoneWakes() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
         asks.set(List.of(ask(1)));
 
         await(() -> transport.wakes.get() == 1, "the transport is asked to wake the phones");
-        Thread.sleep(2500);   // two more reads of the registry: the same ask wakes nobody again
+        awaitTwoReads();   // the same ask, read again: it wakes nobody twice
         assertEquals(1, transport.wakes.get());
     }
 
     @Test
     void askWhilePhoneWatchingDoesNotWake() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
         connectPhone();
 
         asks.set(List.of(ask(1)));
-        Thread.sleep(2500);   // two reads of the registry at least
+        awaitTwoReads();
 
         assertEquals(0, transport.wakes.get(), "a connected phone sees the question itself");
     }
 
     @Test
     void askOfAValueOnlyThePcCanTypeWakesNobody() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
         asks.set(List.of(new CoreEvent.InputAsked(1, "value", "How long?", List.of(), -1, "", "", null,
                 "java.time.Duration", "")));
-        Thread.sleep(2500);
+        awaitTwoReads();
 
         assertEquals(0, transport.wakes.get(), "a phone is never shown this ask, so it is not woken for it");
+    }
+
+    /** The server asks the transport for each new question; the once-a-minute cap is the transport's. */
+    @Test
+    void aDifferentAskAfterTheFirstWasAnsweredWakesAgain() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
+        asks.set(List.of(ask(1)));
+        await(() -> transport.wakes.get() == 1, "the first ask wakes");
+
+        asks.set(List.of());   // answered
+        awaitTwoReads();
+        asks.set(List.of(ask(2)));
+
+        await(() -> transport.wakes.get() == 2, "the second ask wakes again");
+    }
+
+    /** Only a way that can push reads the registry with no phone there; every other way keeps to its phones. */
+    @Test
+    void aServerOfAnotherWayWithNoPhoneNeitherPollsNorWakes() throws Exception {
+        CountingTransport transport = attach(TransportKind.LAN);
+        asks.set(List.of(ask(1)));
+
+        // Not reading is an absence, so it has no marker; two and a half seconds are two reads that did not happen.
+        Thread.sleep(2500);
+        assertEquals(0, asksRead.get(), "no phone and no push: the registry is not read");
+        assertEquals(0, liveRead.get());
+        assertEquals(0, transport.wakes.get());
+
+        connectPhone();   // control: with a phone the registry is read
+        await(() -> liveRead.get() > 0, "the registry is read for a connected phone");
+        assertEquals(0, transport.wakes.get(), "and the phone sees the question itself");
     }
 }

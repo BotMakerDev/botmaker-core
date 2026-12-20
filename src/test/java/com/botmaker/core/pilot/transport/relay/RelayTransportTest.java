@@ -3,6 +3,7 @@
 
 package com.botmaker.core.pilot.transport.relay;
 
+import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PairingStore;
 import com.botmaker.core.pilot.PilotRuns;
 import com.botmaker.core.pilot.PilotServer;
@@ -29,10 +30,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -105,9 +109,13 @@ class RelayTransportTest {
 
     /** A real Pilot server on loopback, as the relay transport binds it. */
     private PilotServer.Endpoint pilotServer(PairingStore store) {
+        return pilotServer(store, PilotRuns.NONE);
+    }
+
+    private PilotServer.Endpoint pilotServer(PairingStore store, PilotRuns listing) {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
-        server = PilotServer.forProject(runs, views, dir, PilotRuns.NONE, store);
+        server = PilotServer.forProject(runs, views, dir, listing, store);
         return server.start("127.0.0.1");
     }
 
@@ -258,6 +266,12 @@ class RelayTransportTest {
         assertFalse(transport.toString().contains(store.relayKey()));
     }
 
+    /** Waits for two more reads of the asks: one of them began after this call, so it saw what the test just set. */
+    private static void awaitReads(AtomicInteger reads, String what) throws InterruptedException {
+        int seen = reads.get();
+        await(() -> reads.get() >= seen + 2, what);
+    }
+
     /** A transport whose wake cap runs on {@code clock}, a test's own, so no test waits a minute. */
     private RelayTransport transport(PairingStore store, AtomicLong clock) {
         RelayTransport transport = new RelayTransport(relay.base(), store, FAST, clock::get);
@@ -286,6 +300,44 @@ class RelayTransportTest {
         clock.addAndGet(Duration.ofSeconds(2).toNanos());
         transport.wake();
         await(() -> relay.wakes().size() == 2, "a minute after the first wake, the next one goes");
+    }
+
+    /**
+     * The real server over the real transport, no phone: a question wakes, a different one inside the minute is held
+     * back by the cap, and one after the minute wakes again.
+     */
+    @Test
+    void aDifferentAskWakesAgainOnlyOnceTheMinuteHasPassed() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        AtomicLong clock = new AtomicLong(1_000_000_000L);
+        AtomicReference<List<CoreEvent.InputAsked>> asks = new AtomicReference<>(List.of());
+        AtomicInteger reads = new AtomicInteger();
+        PilotRuns listing = new PilotRuns() {
+            @Override public List<Listed> live() { return List.of(); }
+            @Override public Optional<String> viewed() { return Optional.empty(); }
+            @Override public List<CoreEvent.InputAsked> asks() { reads.incrementAndGet(); return asks.get(); }
+        };
+        PilotServer.Endpoint endpoint = pilotServer(store, listing);
+        RelayTransport transport = transport(store, clock);
+        assertTrue(transport.open(endpoint.port()).ok());
+        assertTrue(server.attach(transport));
+        await(() -> relay.connected(store.relayId()), "the control socket is up");
+
+        asks.set(List.of(new CoreEvent.InputAsked(1, "text", "Code?", List.of(), 0, "", "", null)));
+        await(() -> relay.wakes().size() == 1, "the first question wakes");
+
+        asks.set(List.of());   // answered
+        awaitReads(reads, "the server saw the answer");
+        asks.set(List.of(new CoreEvent.InputAsked(2, "text", "Name?", List.of(), 0, "", "", null)));
+        awaitReads(reads, "the server saw the second question");
+        assertEquals(1, relay.wakes().size(), "inside the minute the cap holds the second wake back");
+
+        asks.set(List.of());   // answered
+        awaitReads(reads, "the server saw the second answer");
+        clock.addAndGet(Duration.ofSeconds(61).toNanos());
+        asks.set(List.of(new CoreEvent.InputAsked(3, "text", "Age?", List.of(), 0, "", "", null)));
+
+        await(() -> relay.wakes().size() == 2, "a question after the minute wakes again");
     }
 
     @Test

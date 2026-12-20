@@ -50,6 +50,10 @@ final class PilotStage implements AutoCloseable {
     volatile Pushed pushed = new Pushed(RunRoute.DESKTOP, null, null);
     /** Whether clients have been told a stream is running, so start/stop are each announced exactly once. */
     boolean videoAnnounced;
+    /** When the last JPEG was grabbed for this stage ({@link System#nanoTime}); frame thread only, see {@link PilotLimits}. */
+    long lastJpegAt;
+    /** Whether {@link #lastJpegAt} holds a time yet. */
+    boolean jpegGrabbed;
     /** How many ticks in a row produced no frame. */
     int emptyFrames;
     /** The sentence sent with the {@code state} message while frames are missing, or {@code null} when they aren't. */

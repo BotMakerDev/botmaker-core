@@ -106,10 +106,11 @@ class PilotVideoTest {
 
     /**
      * The relay carries about 3 Mbit/s a phone. The session's {@code openVideoStream(maxEdge, fps, sink)} has no
-     * bitrate (ruling R5: its API stays), so the relay's cap is a smaller picture at a lower rate: 960 px and 15 fps.
+     * bitrate (ruling R5: the session API stays), so the relay's cap is a smaller picture at a lower rate, 960 px and
+     * 15 fps, not a bitrate. This asserts those two numbers, and that a stream opens with them.
      */
     @Test
-    void relayVideoTargetsThreeMbit() {
+    void relayVideoCapsAt960And15fps() {
         PilotLimits relay = PilotLimits.of(TransportKind.RELAY);
         assertEquals(960, relay.videoEdge());
         assertEquals(15, relay.videoFps());
@@ -132,8 +133,8 @@ class PilotVideoTest {
                 TransportKind.QUICK_TUNNEL}) {
             PilotLimits limits = PilotLimits.of(kind);
             assertEquals(Preview.MAX_EDGE, limits.videoEdge(), kind.id());
-            assertEquals(24, limits.videoFps(), kind.id());
-            assertEquals(1000L / 24, limits.framePeriodMs(), kind.id());
+            assertEquals(PilotServer.FRAME_FPS, limits.videoFps(), kind.id());
+            assertEquals(0, limits.framePeriodMs(), kind.id() + ": a JPEG on every round of the loop");
         }
     }
 

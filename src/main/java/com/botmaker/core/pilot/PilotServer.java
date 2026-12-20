@@ -116,7 +116,9 @@ public final class PilotServer implements AutoCloseable {
      * passes ({@link Preview}); a route that can't sustain it simply runs slower, because
      * {@link #tick} never queues a frame behind an unfinished one.
      */
-    private static final int FRAME_FPS = 24;
+    static final int FRAME_FPS = 24;
+
+    private static final long FRAME_PERIOD_MS = 1000L / FRAME_FPS;
 
     /** The floor between frames, so a route slower than the period yields the thread rather than spinning. */
     private static final long MIN_FRAME_GAP_MS = 5;
@@ -243,8 +245,8 @@ public final class PilotServer implements AutoCloseable {
     private volatile RunState runState = RunState.STOPPED;
     /** Guards {@link #runState}'s changes; not {@code this}, which {@link #close} holds while ticks finish. */
     private final Object runStateLock = new Object();
-    /** Ticks since the host was last asked whether the run is paused. Frame thread only. */
-    private int ticksSincePauseCheck;
+    /** When the host was last asked whether the run is paused, by {@link System#nanoTime}. Frame thread only. */
+    private long pauseCheckedAt = System.nanoTime();
     /** When the last heartbeat went, by {@link System#nanoTime}. Frame thread only. */
     private long pingedAt = System.nanoTime();
     /** Builds the stage of a run this core started beside the open bot, from the views that run has. */
@@ -293,6 +295,8 @@ public final class PilotServer implements AutoCloseable {
      * is torn down with the server in {@link #close()}.
      */
     private volatile AutoCloseable front;
+    // One server fronts exactly one way (Pilot builds a server per way), which is why the limits and the waker below are
+    // per server and not per client.
     /** What the way in front sends: the full picture, or less over the relay. */
     private volatile PilotLimits limits = PilotLimits.FULL;
     /** The way in front of this server, which wakes sleeping phones; null until one is attached. */
@@ -908,8 +912,10 @@ public final class PilotServer implements AutoCloseable {
 
     /** The host announces no pause, so it is asked about once a second while somebody watches. */
     private void followHostPause() {
-        if (clients.isEmpty() || ++ticksSincePauseCheck < FRAME_FPS) return;
-        ticksSincePauseCheck = 0;
+        // By the clock, not by ticks, as the heartbeat is: a slow grab stretches a tick far past a frame's length.
+        long now = System.nanoTime();
+        if (clients.isEmpty() || now - pauseCheckedAt < TimeUnit.SECONDS.toNanos(1)) return;
+        pauseCheckedAt = now;
         refreshPausedState();
     }
 
@@ -1488,8 +1494,7 @@ public final class PilotServer implements AutoCloseable {
             Diag.error("[Pilot] frame failed: " + ex);
         }
         long workMs = (System.nanoTime() - started) / 1_000_000L;
-        long period = limits.framePeriodMs();
-        long delay = Math.max(MIN_FRAME_GAP_MS, Math.min(period, period - workMs));
+        long delay = Math.max(MIN_FRAME_GAP_MS, Math.min(FRAME_PERIOD_MS, FRAME_PERIOD_MS - workMs));
         ScheduledExecutorService exec = frameExec;
         if (exec == null || exec.isShutdown()) return;
         try {
@@ -1508,6 +1513,10 @@ public final class PilotServer implements AutoCloseable {
         }
         RunRoute asked = stage.routes.current();
         if (followVideo(stage, asked)) return;   // every client is on video; there is no JPEG left to grab one for
+        // A way that carries less (the relay) gets its JPEGs at most this often; the rest of the round has run already.
+        // The time is taken only from a grab that gave a picture, so a missing one is retried and counted every round.
+        long now = System.nanoTime();
+        if (stage.jpegGrabbed && now - stage.lastJpegAt < TimeUnit.MILLISECONDS.toNanos(limits.framePeriodMs())) return;
         TargetCapture.Resolved resolved = stage.capture.resolve(asked);
         // Already-encoded on the session route: the agent that holds :N produced these bytes, so nothing here
         // decoded a PNG only to re-encode it.
@@ -1521,6 +1530,8 @@ public final class PilotServer implements AutoCloseable {
         TargetCapture.Capture cap = resolved.cap();
         stage.lastImage = cap.img();
         stage.lastImageAt = System.nanoTime();
+        stage.lastJpegAt = stage.lastImageAt;
+        stage.jpegGrabbed = true;
         clearEmptyReport(stage);
         logSurface(stage, resolved.route(), cap.sx(), cap.sy(), cap.sw(), cap.sh());
 
