@@ -230,6 +230,16 @@ class FirebaseSessionTest {
     }
 
     @Test
+    void refusedSignInNamesFirebasesCodeButNotItsFreeText() throws Exception {
+        http.answers.add(new FirebaseSession.Http.Response(400, "{\"error\":{\"code\":400,\"message\":"
+                + "\"INVALID_IDP_RESPONSE : Unsuccessful check authorization response from Github: {not found}\"}}"));
+
+        ExecutionException e = assertThrows(ExecutionException.class, () -> session.signInWithGitHub("gho_x").get());
+
+        assertEquals("Firebase refused the sign-in: INVALID_IDP_RESPONSE.", e.getCause().getMessage());
+    }
+
+    @Test
     void signOutDuringRefreshStoresNothing() throws Exception {
         store.store(FirebaseSession.REFRESH_KEY, "kept-refresh");
         FirebaseSession later = new FirebaseSession(KEY, http, store, clock);

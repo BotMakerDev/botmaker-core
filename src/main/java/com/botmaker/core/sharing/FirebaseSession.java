@@ -317,8 +317,11 @@ public final class FirebaseSession {
             throw new CompletionException(new IllegalStateException("Firebase's answer could not be read."));
         }
         String code = body == null ? "" : body.path("error").path("message").asText("");
-        if (!code.matches("[A-Z_:a-z0-9 ]{0,80}")) code = "";
-        String bare = code.contains(" ") ? code.substring(0, code.indexOf(' ')) : code;
+        // Firebase appends free text after the code ("INVALID_IDP_RESPONSE : ..."): keep the code, never the text.
+        int space = code.indexOf(' ');
+        if (space > 0) code = code.substring(0, space);
+        if (!code.matches("[A-Z_a-z0-9]{0,80}")) code = "";
+        String bare = code;
         boolean dead = response.status() == 401 || response.status() == 403
                 || (response.status() == 400 && DEAD_TOKEN.contains(bare.strip()));
         if (refresh && dead) {
