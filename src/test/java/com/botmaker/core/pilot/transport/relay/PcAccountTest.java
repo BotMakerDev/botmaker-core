@@ -245,6 +245,7 @@ class PcAccountTest {
         assertEquals("token-one", pairing.path("t").asText());
         assertEquals(store.relayKey(), pairing.path("k").asText());
         assertTrue(pairing.path("auth").isMissingNode(), "a join pairing carries no re-key proof");
+        assertTrue(pairing.path("auths").isMissingNode(), "a join pairing carries no re-key proof");
     }
 
     @Test
@@ -393,8 +394,129 @@ class PcAccountTest {
         assertNotEquals(oldKey, newKey);
         assertEquals("token-auth", pairing.path("t").asText());
         assertEquals(newKey, pairing.path("k").asText());
-        assertEquals(RelayAccount.rekeyAuth(oldKey, pcId, "token-auth", newKey), pairing.path("auth").asText(),
+        assertTrue(pairing.path("auth").isMissingNode(), "the single auth field is gone");
+        assertEquals(RelayAccount.rekeyAuth(oldKey, pcId, "token-auth", newKey), pairing.path("auths").path(0).asText(),
                 "proof under the old key the phone holds");
+    }
+
+    /**
+     * Runs one re-key of {@code a} (a new token {@code token-<n>} and a new relay key) and returns the pairing it
+     * sealed to {@code a}.
+     */
+    private JsonNode rekeyOnce(Joiner a, int n) throws Exception {
+        tellRekeyDue(a.deviceId(), B64.encodeToString(a.pub()));
+        JsonNode entry = JSON.readTree(relay.nextAccount("rekeyed")).path("sealed").get(0);
+        JsonNode pairing = opened(a.keys(), entry.path("blob").asText());
+        assertEquals("token-" + n, pairing.path("t").asText());
+        return pairing;
+    }
+
+    /** A reset path that mints a new relay key and the token {@code token-<n>}, n counting from 1. */
+    private void resetWithNewKeys() {
+        int[] n = {0};
+        transport.rekeyWith(() -> {
+            store.relayKey(null);
+            store.token("token-" + (++n[0]));
+        });
+    }
+
+    private static List<String> texts(JsonNode array) {
+        List<String> out = new ArrayList<>();
+        for (JsonNode item : array) out.add(item.asText());
+        return out;
+    }
+
+    @Test
+    void rekeyCarriesAuthsForKeptKeys() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        resetWithNewKeys();
+        List<String> keys = new ArrayList<>(List.of(store.relayKey()));
+        JsonNode pairing = null;
+        for (int n = 1; n <= 3; n++) {
+            pairing = rekeyOnce(a, n);
+            keys.add(store.relayKey());
+        }
+        // keys: k0 (the join's), k1, k2, k3 (current). The third pairing proves under k2, k1, k0, newest first.
+        List<String> auths = texts(pairing.path("auths"));
+        assertEquals(3, auths.size());
+        String k3 = keys.get(3);
+        assertEquals(k3, pairing.path("k").asText());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(RelayAccount.rekeyAuth(keys.get(2 - i), pcId, "token-3", k3), auths.get(i), "entry " + i);
+        }
+    }
+
+    @Test
+    void keptKeysCapAt4() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        resetWithNewKeys();
+        List<String> keys = new ArrayList<>(List.of(store.relayKey()));
+        JsonNode pairing = null;
+        for (int n = 1; n <= 6; n++) {
+            pairing = rekeyOnce(a, n);
+            keys.add(store.relayKey());
+        }
+        List<String> auths = texts(pairing.path("auths"));
+        assertEquals(4, auths.size(), "only the last 4 old keys prove");
+        for (int i = 0; i < 4; i++) {
+            assertEquals(RelayAccount.rekeyAuth(keys.get(5 - i), pcId, "token-6", keys.get(6)), auths.get(i));
+        }
+        assertEquals(List.of(keys.get(5), keys.get(4), keys.get(3), keys.get(2)),
+                store.oldRelayKeys().stream().map(PairingStore.OldKey::key).toList(), "4 kept, newest first");
+    }
+
+    @Test
+    void keptKeysExpireAfter30Days() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        long now = System.currentTimeMillis();
+        String fresh = B64.encodeToString(new byte[32]);
+        byte[] staleRaw = new byte[32];
+        staleRaw[0] = 1;
+        String stale = B64.encodeToString(staleRaw);
+        store.oldRelayKeys(List.of(new PairingStore.OldKey(fresh, now - Duration.ofDays(29).toMillis()),
+                new PairingStore.OldKey(stale, now - Duration.ofDays(31).toMillis())));
+        String held = store.relayKey();
+        resetWithNewKeys();
+
+        JsonNode pairing = rekeyOnce(a, 1);
+
+        String k = store.relayKey();
+        assertEquals(List.of(RelayAccount.rekeyAuth(held, pcId, "token-1", k),
+                RelayAccount.rekeyAuth(fresh, pcId, "token-1", k)), texts(pairing.path("auths")),
+                "the key replaced more than 30 days ago no longer proves");
+        assertEquals(List.of(held, fresh), store.oldRelayKeys().stream().map(PairingStore.OldKey::key).toList());
+    }
+
+    @Test
+    void keptKeysSurviveRestart() throws Exception {
+        Joiner a = Joiner.make();
+        approveJoin(a);
+        String k0 = store.relayKey();
+        resetWithNewKeys();
+        rekeyOnce(a, 1);
+        transport.close();
+
+        store = com.botmaker.core.pilot.PilotPreferences.in(file()); // a new core reads the same file
+        assertEquals(List.of(k0), store.oldRelayKeys().stream().map(PairingStore.OldKey::key).toList());
+        openTransport();
+        String k1 = store.relayKey();
+        transport.rekeyWith(() -> {
+            store.relayKey(null);
+            store.token("token-2");
+        });
+        JsonNode pairing = rekeyOnce(a, 2);
+        String k2 = store.relayKey();
+        assertEquals(List.of(RelayAccount.rekeyAuth(k1, pcId, "token-2", k2),
+                RelayAccount.rekeyAuth(k0, pcId, "token-2", k2)), texts(pairing.path("auths")));
+    }
+
+    @Test
+    void oldKeyNeverPrinted() {
+        String key = B64.encodeToString(new byte[32]);
+        assertFalse(new PairingStore.OldKey(key, 1L).toString().contains(key), "a kept key is a secret");
     }
 
     @Test

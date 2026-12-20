@@ -34,6 +34,30 @@ public interface PairingStore {
 
     void relayKey(String key);
 
+    /** The most old relay keys a store keeps. */
+    int MAX_OLD_KEYS = 4;
+
+    /**
+     * A relay key a re-key replaced, with when ({@code replacedAt}, epoch millis). A secret: {@link #toString} hides
+     * the key.
+     */
+    record OldKey(String key, long replacedAt) {
+        @Override
+        public String toString() {
+            return "OldKey[replacedAt=" + replacedAt + "]";
+        }
+    }
+
+    /**
+     * The last relay keys a re-key replaced, newest first, at most {@link #MAX_OLD_KEYS}: a re-key proves its new
+     * pairing under each, so a phone that missed re-keys still takes the newest. Secrets, kept with
+     * {@link #relayKey}; survive a token reset and a restart. A copy.
+     */
+    java.util.List<OldKey> oldRelayKeys();
+
+    /** Keeps {@code keys} (newest first) as {@link #oldRelayKeys}, replacing what was kept. */
+    void oldRelayKeys(java.util.List<OldKey> keys);
+
     /**
      * Whether the relay still has to be told {@code forget-push}: a token reset happened while no relay link was up,
      * so the next one sends it. Cleared once sent.
@@ -57,6 +81,17 @@ public interface PairingStore {
     static PairingStore inMemory() {
         return new PairingStore() {
             private volatile java.util.Map<String, byte[]> trusted = java.util.Map.of();
+            private volatile java.util.List<OldKey> oldKeys = java.util.List.of();
+
+            @Override
+            public java.util.List<OldKey> oldRelayKeys() {
+                return oldKeys;
+            }
+
+            @Override
+            public void oldRelayKeys(java.util.List<OldKey> keys) {
+                oldKeys = java.util.List.copyOf(keys.subList(0, Math.min(keys.size(), MAX_OLD_KEYS)));
+            }
 
             @Override
             public java.util.Map<String, byte[]> trustedDevices() {

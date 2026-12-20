@@ -479,16 +479,17 @@ final class RelayAccount implements PcAccount, AutoCloseable {
             if (devices == null || path == null || closed) return;
             rekeyOwed = null;
         }
-        // The key every trusted phone holds now: the new pairing carries proof under it, so a phone takes the new one
-        // from this PC only, never from the relay.
-        String oldKey = client.key();
+        // The key every trusted phone holds now, and the ones before it a phone offline through earlier re-keys may
+        // still hold: the new pairing carries proof under each, so a phone takes it from this PC only, never from the
+        // relay (which keeps one waiting pairing per device: a missed one is replaced). Kept before the reset runs.
+        List<String> oldKeys = keepOldKey(client.key());
         try {
             path.run();
         } catch (RuntimeException broken) {
             Diag.warn(RelayClient.TAG, "relay: re-key reset failed (" + broken.getClass().getSimpleName() + ")");
             return;
         }
-        byte[] pairing = pairing(oldKey);
+        byte[] pairing = pairing(oldKeys);
         if (pairing == null) {
             Diag.warn(RelayClient.TAG, "relay: re-key has no pairing token to seal; not sent");
             return;
@@ -529,11 +530,34 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         return pairing(null);
     }
 
+    /** How long an old relay key still proves a re-key: the relay's keep time for a waiting pairing. */
+    static final Duration OLD_KEY_LIFE = Duration.ofDays(30);
+
     /**
-     * The pairing, plus {@code auth} when {@code oldKey} is given: the proof, under the key the phone already holds,
-     * that this new pairing comes from this PC (a re-key). A join pairing carries none.
+     * Keeps {@code current} as the newest old relay key (replaced now), with the kept ones younger than
+     * {@link #OLD_KEY_LIFE}, at most {@link PairingStore#MAX_OLD_KEYS}, no key twice; returns their keys, newest first.
      */
-    private byte[] pairing(String oldKey) {
+    private List<String> keepOldKey(String current) {
+        long now = System.currentTimeMillis();
+        List<PairingStore.OldKey> kept = new ArrayList<>();
+        kept.add(new PairingStore.OldKey(current, now));
+        synchronized (store) {
+            for (PairingStore.OldKey old : store.oldRelayKeys()) {
+                if (kept.size() == PairingStore.MAX_OLD_KEYS) break;
+                if (now - old.replacedAt() > OLD_KEY_LIFE.toMillis()) continue;
+                if (kept.stream().anyMatch(k -> k.key().equals(old.key()))) continue;
+                kept.add(old);
+            }
+            store.oldRelayKeys(kept);
+        }
+        return kept.stream().map(PairingStore.OldKey::key).toList();
+    }
+
+    /**
+     * The pairing, plus {@code auths} when {@code oldKeys} is given: newest first, the proof under each old key a
+     * phone may hold that this new pairing comes from this PC (a re-key). A join pairing carries none.
+     */
+    private byte[] pairing(List<String> oldKeys) {
         String pcId = store.relayId();
         String token = store.token();
         if (pcId == null || token == null || token.isBlank()) return null;
@@ -542,12 +566,15 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         out.put("pcId", pcId);
         out.put("t", token);
         out.put("k", key);
-        if (oldKey != null) {
-            try {
-                out.put("auth", rekeyAuth(oldKey, pcId, token, key));
-            } catch (IllegalArgumentException unusable) {
-                // Not this PC's own base64url key: no proof can be made, and phones ignore the re-key.
-                Diag.warn(RelayClient.TAG, "relay: re-key old key unusable; pairing sent without proof");
+        if (oldKeys != null) {
+            var auths = out.putArray("auths");
+            for (String oldKey : oldKeys) {
+                try {
+                    auths.add(rekeyAuth(oldKey, pcId, token, key));
+                } catch (IllegalArgumentException unusable) {
+                    // Not this PC's own base64url key: no proof under it; a phone holding it joins again.
+                    Diag.warn(RelayClient.TAG, "relay: re-key old key unusable; no proof under it");
+                }
             }
         }
         return out.toString().getBytes(StandardCharsets.UTF_8);

@@ -36,6 +36,7 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     private static final String RELAY_ID = "relayId";
     private static final String RELAY_SECRET = "relaySecret";
     private static final String RELAY_KEY = "relayKey";
+    private static final String RELAY_OLD_KEYS = "relayOldKeys";
     private static final String RELAY_FORGET_PUSH = "relayForgetPush";
     private static final String RELAY_DEVICES = "relayDevices";
 
@@ -111,6 +112,39 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     @Override
     public void relayKey(String key) {
         put(RELAY_KEY, key);
+    }
+
+    /**
+     * {@link PairingStore#oldRelayKeys} as one property beside {@code relayKey}: {@code <key>@<millis>} entries joined
+     * by {@code ;}, newest first. An entry that does not read back is dropped.
+     */
+    @Override
+    public java.util.List<OldKey> oldRelayKeys() {
+        java.util.List<OldKey> out = new java.util.ArrayList<>();
+        String kept = get(RELAY_OLD_KEYS);
+        if (kept == null) return out;
+        for (String entry : kept.split(";")) {
+            int at = entry.lastIndexOf('@');
+            if (at <= 0 || out.size() == MAX_OLD_KEYS) continue;
+            String key = entry.substring(0, at).strip();
+            try {
+                long when = Long.parseLong(entry.substring(at + 1).strip());
+                if (key.matches("[A-Za-z0-9_-]+")) out.add(new OldKey(key, when));
+            } catch (NumberFormatException skipped) {
+                // Not an entry: dropped.
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public void oldRelayKeys(java.util.List<OldKey> keys) {
+        StringBuilder kept = new StringBuilder();
+        for (OldKey old : keys.subList(0, Math.min(keys.size(), MAX_OLD_KEYS))) {
+            if (!kept.isEmpty()) kept.append(';');
+            kept.append(old.key()).append('@').append(old.replacedAt());
+        }
+        put(RELAY_OLD_KEYS, kept.toString());
     }
 
     @Override
