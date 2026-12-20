@@ -146,6 +146,13 @@
             <artifactId>jetty-websocket-jetty-server</artifactId>
             <version>${jetty.version}</version>
         </dependency>
+        <!-- The relay transport's sockets out (pilot relay, 2026-12-20): the PC dials pilot.botmakerhub.com and opens
+             the local Pilot socket for each phone, with explicit demand so neither direction queues. -->
+        <dependency>
+            <groupId>org.eclipse.jetty.websocket</groupId>
+            <artifactId>jetty-websocket-jetty-client</artifactId>
+            <version>${jetty.version}</version>
+        </dependency>
 
         <!-- ZXing core: the Remote Pilot's pairing QR code as modules (pilot), so no client needs a QR library. -->
         <dependency>

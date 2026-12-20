@@ -1,0 +1,671 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.pilot.transport.relay;
+
+import com.botmaker.core.pilot.PairingStore;
+import com.botmaker.shared.Diag;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.util.thread.QueuedThreadPool;
+import org.eclipse.jetty.util.thread.ScheduledExecutorScheduler;
+import org.eclipse.jetty.websocket.api.Callback;
+import org.eclipse.jetty.websocket.api.Session;
+import org.eclipse.jetty.websocket.client.ClientUpgradeRequest;
+import org.eclipse.jetty.websocket.client.WebSocketClient;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
+
+/**
+ * This PC's side of the relay: its identity ({@code POST /relay/register}), its control socket ({@code /relay/pc}),
+ * and one {@link PhoneBridge} per phone the relay announces with {@code incoming}.
+ *
+ * <p>The control socket is pinged every {@link Timing#ping}. When it drops, it is dialled again after a backoff of
+ * {@link Timing#firstBackoff}, doubling to {@link Timing#maxBackoff}, each wait with up to half taken off at random.
+ * {@link #lost} completes on {@code replaced} (another core took this PC's place: it is never dialled again), after
+ * {@link Timing#maxFailures} failed dials in a row (a success resets the count), or when the relay no longer knows
+ * this PC and registering it again fails. A 401 or 403 on the control socket means the identity is gone: it is
+ * cleared and registered once more.
+ *
+ * <p>Nothing secret is logged or put in a message: the PC's secret, the relay key, the token and what phones send stay
+ * out of every log line, exception and {@link #toString}. Ids, close codes and counts only.
+ */
+public final class RelayClient implements AutoCloseable {
+
+    /**
+     * The clocks, injectable so tests run in milliseconds.
+     *
+     * @param ping           how often the control and data sockets are pinged (30 s)
+     * @param firstBackoff   the first wait before dialling a dropped control socket again (1 s)
+     * @param maxBackoff     the longest wait (60 s)
+     * @param maxFailures    failed dials in a row after which the relay is lost (10)
+     * @param connectTimeout how long a dial, a registration or a health check may take (10 s)
+     */
+    public record Timing(Duration ping, Duration firstBackoff, Duration maxBackoff, int maxFailures,
+                         Duration connectTimeout) {
+
+        public static final Timing DEFAULT = new Timing(Duration.ofSeconds(30), Duration.ofSeconds(1),
+                Duration.ofSeconds(60), 10, Duration.ofSeconds(10));
+
+        /**
+         * The wait before dial {@code attempt} (from 1): {@link #firstBackoff} doubled each attempt up to
+         * {@link #maxBackoff}, times {@code 0.5 + random / 2}.
+         *
+         * @param random in {@code [0, 1]}: the jitter
+         */
+        public Duration backoff(int attempt, double random) {
+            long max = maxBackoff.toNanos();
+            long wait = Math.min(firstBackoff.toNanos(), max);
+            for (int i = 1; i < attempt && wait < max; i++) wait = Math.min(max, wait * 2);
+            return Duration.ofNanos(Math.round(wait * (0.5 + 0.5 * random)));
+        }
+    }
+
+    /** Why the relay could not be used; its message is a sentence a client shows, with nothing secret in it. */
+    public static final class Failure extends Exception {
+        private final boolean fatal;
+
+        Failure(String message, boolean fatal) {
+            super(message, null, false, false);
+            this.fatal = fatal;
+        }
+    }
+
+    public static final String UNREACHABLE = "The BotMaker relay cannot be reached.";
+    public static final String UNREACHABLE_FIX = "Check this PC's internet, or pick another way to connect.";
+    static final String REGISTER_LIMITED =
+            "The BotMaker relay takes no new PC from this address for now; try again within the hour.";
+    static final String NOT_ACCEPTED = "The BotMaker relay did not accept this PC.";
+
+    /** The relay's own cap on a message ({@code Pairings.MAX_MESSAGE}); the local socket gets the same. */
+    static final int MAX_MESSAGE = 4 * 1024 * 1024;
+    /** More phones than the relay lets in ({@code Pairings.MAX_PHONES} is 4): a stranger beyond is ignored. */
+    static final int MAX_BRIDGES = 8;
+
+    static final String TAG = "Pilot";
+    private static final Pattern ID = Pattern.compile("[a-z2-7]{26}");
+    private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(5);
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final URI base;
+    private final String root;
+    private final PairingStore store;
+    private final Timing timing;
+    private final CompletableFuture<Void> lost = new CompletableFuture<>();
+    private final Set<PhoneBridge> bridges = ConcurrentHashMap.newKeySet();
+
+    private final Object lock = new Object();
+    // Guarded by lock.
+    private WebSocketClient sockets;
+    private ScheduledExecutorService timer;
+    private Control control;
+    private int failures;
+    private boolean ended;
+    private boolean forgetPending;
+    private int port;
+
+    public RelayClient(URI base, PairingStore store, Timing timing) {
+        this.base = base;
+        this.root = trimmed(base);
+        this.store = store;
+        this.timing = timing;
+    }
+
+    /** {@code base} as text without a trailing slash. */
+    public static String trimmed(URI base) {
+        String text = base.toString();
+        return text.endsWith("/") ? text.substring(0, text.length() - 1) : text;
+    }
+
+    /** {@code path} on the relay as a socket address: {@code ws} for {@code http}, {@code wss} for {@code https}. */
+    public static URI socketUri(URI base, String path) {
+        String text = trimmed(base);
+        if (text.startsWith("https:")) return URI.create("wss:" + text.substring("https:".length()) + path);
+        if (text.startsWith("http:")) return URI.create("ws:" + text.substring("http:".length()) + path);
+        return URI.create(text + path);
+    }
+
+    /** Whether the relay's {@code /health} answers 200. Blocks up to 5 s. */
+    public boolean healthy() {
+        Duration wait = timing.connectTimeout().compareTo(HEALTH_TIMEOUT) < 0 ? timing.connectTimeout() : HEALTH_TIMEOUT;
+        try (java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().connectTimeout(wait).build()) {
+            HttpResponse<Void> answer = http.send(HttpRequest.newBuilder(URI.create(root + "/health")).timeout(wait)
+                    .GET().build(), HttpResponse.BodyHandlers.discarding());
+            return answer.statusCode() == 200;
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Registers this PC if it has no identity, opens the control socket, and keeps it open from now on. Phones are
+     * bridged to {@code ws://127.0.0.1:<port>/ws}.
+     *
+     * @return the PC's id at the relay
+     */
+    public String open(int port) throws Failure {
+        synchronized (lock) {
+            if (ended) throw new Failure(UNREACHABLE, false);
+            this.port = port;
+            start();
+        }
+        Control opened = connectOrRenew();
+        synchronized (lock) {
+            if (ended) {
+                opened.close();
+                throw new Failure(UNREACHABLE, false);
+            }
+            long every = timing.ping().toMillis();
+            timer.scheduleAtFixedRate(this::ping, every, every, TimeUnit.MILLISECONDS);
+        }
+        adopt(opened);
+        Diag.info(TAG, "relay: PC " + store.relayId() + " connected");
+        return store.relayId();
+    }
+
+    /** Completes when the relay is gone for good: see the class. Never for {@link #close}. */
+    public CompletionStage<Void> lost() {
+        return lost;
+    }
+
+    /**
+     * The end-to-end key of the pairing link, minted (32 random bytes, base64url without padding) when the store has
+     * none: at the first link after a start or a token reset.
+     */
+    public String key() {
+        synchronized (lock) {
+            String key = store.relayKey();
+            if (key == null || key.isBlank()) {
+                byte[] fresh = new byte[32];
+                RANDOM.nextBytes(fresh);
+                key = Base64.getUrlEncoder().withoutPadding().encodeToString(fresh);
+                store.relayKey(key);
+            }
+            return key;
+        }
+    }
+
+    /** The token was reset: the relay forgets this PC's push registrations, and every bridged phone is refused. */
+    public void tokenReset() {
+        Control now;
+        synchronized (lock) {
+            now = control;
+            if (now == null) forgetPending = true;
+        }
+        if (now != null && !now.send(RelayMessages.forgetPush())) {
+            synchronized (lock) {
+                forgetPending = true;
+            }
+        }
+        bridges.forEach(bridge -> bridge.refuse("token reset"));
+    }
+
+    @Override
+    public void close() {
+        Control was;
+        WebSocketClient client;
+        ScheduledExecutorService clock;
+        synchronized (lock) {
+            ended = true;
+            was = control;
+            control = null;
+            client = sockets;
+            clock = timer;
+        }
+        shut(was, clock);
+        if (client != null) {
+            try {
+                client.stop();
+            } catch (Exception e) {
+                Diag.warn(TAG, "relay: the socket client did not stop (" + e.getClass().getSimpleName() + ")");
+            }
+        }
+    }
+
+    // --- the control socket ---
+
+    /** Under the lock: the socket client and the timer, once. */
+    private void start() throws Failure {
+        if (sockets != null) return;
+        QueuedThreadPool threads = new QueuedThreadPool();
+        threads.setName("pilot-relay");
+        threads.setDaemon(true);
+        HttpClient http = new HttpClient();
+        http.setExecutor(threads);
+        http.setScheduler(new ScheduledExecutorScheduler("pilot-relay-scheduler", true));
+        http.setConnectTimeout(timing.connectTimeout().toMillis());
+        WebSocketClient client = new WebSocketClient(http);
+        client.setIdleTimeout(Duration.ofMinutes(5));
+        client.setMaxBinaryMessageSize(MAX_MESSAGE);
+        client.setMaxTextMessageSize(MAX_MESSAGE);
+        client.setConnectTimeout(timing.connectTimeout().toMillis());
+        try {
+            client.start();
+        } catch (Exception e) {
+            Diag.warn(TAG, "relay: the socket client did not start (" + e.getClass().getSimpleName() + ")");
+            throw new Failure(UNREACHABLE, false);
+        }
+        sockets = client;
+        timer = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "pilot-relay-timer");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    /**
+     * Dials the control socket with the kept identity, registering one first if there is none. A 401 or 403 means the
+     * relay forgot this PC: it registers once more, and a failure then is fatal.
+     */
+    private Control connectOrRenew() throws Failure {
+        String id = store.relayId();
+        String secret = store.relaySecret();
+        if (id == null || secret == null || !ID.matcher(id).matches()) {
+            register();
+            return connectAsNew();
+        }
+        try {
+            return connect(id, secret);
+        } catch (Gone gone) {
+            Diag.warn(TAG, "relay: the relay no longer knows PC " + id + "; registering again");
+            store.relayId(null);
+            store.relaySecret(null);
+            try {
+                register();
+            } catch (Failure failure) {
+                throw new Failure(failure.getMessage(), true);
+            }
+            return connectAsNew();
+        }
+    }
+
+    private Control connectAsNew() throws Failure {
+        try {
+            return connect(store.relayId(), store.relaySecret());
+        } catch (Gone again) {
+            Diag.warn(TAG, "relay: a new PC " + store.relayId() + " was refused at once");
+            throw new Failure(NOT_ACCEPTED, true);
+        }
+    }
+
+    /** {@code POST /relay/register}; keeps the id and secret it answers. */
+    private void register() throws Failure {
+        HttpResponse<String> answer;
+        try (java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(timing.connectTimeout()).build()) {
+            answer = http.send(HttpRequest.newBuilder(URI.create(root + "/relay/register"))
+                    .timeout(timing.connectTimeout()).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+        } catch (IOException | IllegalArgumentException e) {
+            Diag.warn(TAG, "relay: registering failed (" + e.getClass().getSimpleName() + ")");
+            throw new Failure(UNREACHABLE, false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Failure(UNREACHABLE, false);
+        }
+        if (answer.statusCode() == 429) throw new Failure(REGISTER_LIMITED, false);
+        if (answer.statusCode() != 200) {
+            Diag.warn(TAG, "relay: registering answered " + answer.statusCode());
+            throw new Failure(UNREACHABLE, false);
+        }
+        String id;
+        String secret;
+        try {
+            JsonNode body = JSON.readTree(answer.body());
+            id = body.path("pcId").asText("");
+            secret = body.path("pcSecret").asText("");
+        } catch (IOException e) {
+            id = "";
+            secret = "";
+        }
+        if (!ID.matcher(id).matches() || !SECRET.matcher(secret).matches()) {
+            Diag.warn(TAG, "relay: registering answered no valid identity");
+            throw new Failure(UNREACHABLE, false);
+        }
+        store.relaySecret(secret);
+        store.relayId(id);
+        Diag.info(TAG, "relay: registered as PC " + id);
+    }
+
+    /** The relay refused the PC's identity (401 or 403). */
+    private static final class Gone extends Exception {
+        Gone() {
+            super(null, null, false, false);
+        }
+    }
+
+    private Control connect(String id, String secret) throws Failure, Gone {
+        ClientUpgradeRequest request = new ClientUpgradeRequest(socketUri(base, "/relay/pc"));
+        request.setHeader("Authorization", "Bearer " + secret);
+        request.setHeader("X-Pc-Id", id);
+        request.setTimeout(timing.connectTimeout().toMillis(), TimeUnit.MILLISECONDS);
+        Control dialled = new Control();
+        CompletableFuture<Session> future;
+        WebSocketClient client;
+        synchronized (lock) {
+            client = sockets;
+        }
+        if (client == null) throw new Failure(UNREACHABLE, false);
+        try {
+            future = client.connect(dialled, request);
+        } catch (IOException e) {
+            throw new Failure(UNREACHABLE, false);
+        }
+        try {
+            future.get(timing.connectTimeout().toMillis() + 1_000, TimeUnit.MILLISECONDS);
+            return dialled;
+        } catch (ExecutionException e) {
+            int status = statusOf(e.getCause());
+            if (status == 401 || status == 403) throw new Gone();
+            Diag.info(TAG, "relay: control socket of PC " + id + " not opened ("
+                    + (status > 0 ? "HTTP " + status : e.getCause().getClass().getSimpleName()) + ")");
+            throw new Failure(UNREACHABLE, false);
+        } catch (TimeoutException e) {
+            dialled.abandon();
+            future.cancel(true);
+            throw new Failure(UNREACHABLE, false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            dialled.abandon();
+            future.cancel(true);
+            throw new Failure(UNREACHABLE, false);
+        }
+    }
+
+    /** The HTTP status of a refused upgrade, or 0. */
+    static int statusOf(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            if (t instanceof org.eclipse.jetty.websocket.api.exceptions.UpgradeException up) {
+                return up.getResponseStatusCode();
+            }
+            if (t instanceof org.eclipse.jetty.websocket.core.exception.UpgradeException up) {
+                return up.getResponseStatusCode();
+            }
+        }
+        return 0;
+    }
+
+    /** {@code opened} is the control socket now; a forget-push asked for while none was open goes first. */
+    private void adopt(Control opened) {
+        boolean forget;
+        boolean dropped;
+        synchronized (lock) {
+            if (ended) {
+                dropped = false;
+                forget = false;
+            } else {
+                dropped = opened.gone;
+                if (!dropped) {
+                    control = opened;
+                    failures = 0;
+                }
+                forget = !dropped && forgetPending;
+                if (forget) forgetPending = false;
+            }
+        }
+        if (ended()) {
+            opened.close();
+        } else if (dropped) {
+            redialLater();
+        } else if (forget && !opened.send(RelayMessages.forgetPush())) {
+            synchronized (lock) {
+                forgetPending = true;
+            }
+        }
+    }
+
+    private boolean ended() {
+        synchronized (lock) {
+            return ended;
+        }
+    }
+
+    private void dropped(Control was, int status) {
+        synchronized (lock) {
+            if (was.gone) return;
+            was.gone = true;
+            if (control != was || ended) return;
+            control = null;
+        }
+        Diag.info(TAG, "relay: control socket of PC " + store.relayId() + " closed (" + status + "); dialling again");
+        redialLater();
+    }
+
+    private void redialLater() {
+        synchronized (lock) {
+            if (ended) return;
+            Duration wait = timing.backoff(failures + 1, RANDOM.nextDouble());
+            try {
+                timer.schedule(this::redial, wait.toNanos(), TimeUnit.NANOSECONDS);
+            } catch (RejectedExecutionException stopping) {
+                // Closed meanwhile.
+            }
+        }
+    }
+
+    private void redial() {
+        if (ended()) return;
+        Control opened;
+        try {
+            opened = connectOrRenew();
+        } catch (Failure failure) {
+            if (failure.fatal) {
+                lose("identity refused");
+                return;
+            }
+            int count;
+            synchronized (lock) {
+                count = ++failures;
+            }
+            Diag.info(TAG, "relay: dial " + count + " of PC " + store.relayId() + " failed");
+            if (count >= timing.maxFailures()) {
+                lose(count + " dials failed");
+            } else {
+                redialLater();
+            }
+            return;
+        }
+        adopt(opened);
+        Diag.info(TAG, "relay: PC " + store.relayId() + " connected again");
+    }
+
+    /** {@code was} told this PC another socket took its place: never dial again. */
+    private void replaced(Control was) {
+        synchronized (lock) {
+            if (control != was) return;
+        }
+        lose("replaced by another connection of this PC");
+    }
+
+    /** The relay is gone for good: everything stops and {@link #lost} completes. */
+    private void lose(String why) {
+        Control was;
+        ScheduledExecutorService clock;
+        synchronized (lock) {
+            if (ended) return;
+            ended = true;
+            was = control;
+            control = null;
+            clock = timer;
+        }
+        Diag.warn(TAG, "relay: PC " + store.relayId() + " lost the relay (" + why + ")");
+        shut(was, clock);
+        lost.complete(null);
+    }
+
+    private void shut(Control was, ScheduledExecutorService clock) {
+        if (clock != null) clock.shutdownNow();
+        if (was != null) was.close();
+        bridges.forEach(PhoneBridge::end);
+    }
+
+    private void ping() {
+        Control now;
+        synchronized (lock) {
+            now = control;
+        }
+        if (now != null) now.ping();
+        bridges.forEach(PhoneBridge::ping);
+    }
+
+    // --- phones ---
+
+    /** The relay announced a phone on {@code connId}: bridge it. */
+    private void incoming(String connId) {
+        if (!ID.matcher(connId).matches() || bridges.size() >= MAX_BRIDGES) {
+            Diag.info(TAG, "relay: a phone was ignored (" + bridges.size() + " bridged)");
+            return;
+        }
+        WebSocketClient client;
+        int local;
+        synchronized (lock) {
+            if (ended) return;
+            client = sockets;
+            local = port;
+        }
+        PhoneBridge bridge = new PhoneBridge(this, connId, local);
+        bridges.add(bridge);
+        bridge.start(client, socketUri(base, "/relay/pc/" + connId), store.relayId(), store.relaySecret());
+    }
+
+    /** The relay key as bytes, or null when none is kept or it is not 32 bytes. */
+    byte[] keyBytes() {
+        String key = store.relayKey();
+        if (key == null) return null;
+        try {
+            byte[] bytes = Base64.getUrlDecoder().decode(key);
+            return bytes.length == 32 ? bytes : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Sends {@code text} on the control socket; false when none is open. */
+    boolean sendControl(String text) {
+        Control now;
+        synchronized (lock) {
+            now = control;
+        }
+        return now != null && now.send(text);
+    }
+
+    WebSocketClient sockets() {
+        synchronized (lock) {
+            return sockets;
+        }
+    }
+
+    /** Runs {@code task} after {@code wait}, or now when the client is closing. */
+    void later(Runnable task, Duration wait) {
+        synchronized (lock) {
+            if (timer != null && !ended) {
+                try {
+                    timer.schedule(task, wait.toNanos(), TimeUnit.NANOSECONDS);
+                    return;
+                } catch (RejectedExecutionException stopping) {
+                    // Run below.
+                }
+            }
+        }
+        task.run();
+    }
+
+    void ended(PhoneBridge bridge) {
+        bridges.remove(bridge);
+    }
+
+    @Override
+    public String toString() {
+        boolean connected;
+        synchronized (lock) {
+            connected = control != null;
+        }
+        return "RelayClient[pc=" + store.relayId() + ", " + (connected ? "connected" : "not connected") + ", "
+                + bridges.size() + " phones]";
+    }
+
+    /** The control socket. Small messages only, so it reads as fast as they come. Public because Jetty calls it. */
+    public final class Control implements Session.Listener.AutoDemanding {
+        private volatile Session session;
+        private volatile boolean abandoned;
+        /** Guarded by the client's lock: this socket closed or failed. */
+        boolean gone;
+
+        @Override
+        public void onWebSocketOpen(Session opened) {
+            session = opened;
+            if (abandoned) opened.close();
+        }
+
+        @Override
+        public void onWebSocketText(String text) {
+            switch (RelayMessages.type(text)) {
+                case "incoming" -> {
+                    String connId = RelayMessages.field(text, "connId");
+                    if (connId != null) incoming(connId);
+                }
+                case "replaced" -> replaced(this);
+                default -> {
+                }
+            }
+        }
+
+        @Override
+        public void onWebSocketClose(int status, String reason, Callback callback) {
+            callback.succeed();
+            dropped(this, status);
+        }
+
+        @Override
+        public void onWebSocketError(Throwable cause) {
+            dropped(this, -1);
+        }
+
+        void abandon() {
+            abandoned = true;
+            Session open = session;
+            if (open != null) open.close();
+        }
+
+        boolean send(String text) {
+            Session open = session;
+            if (open == null || !open.isOpen()) return false;
+            open.sendText(text, Callback.NOOP);
+            return true;
+        }
+
+        void ping() {
+            Session open = session;
+            if (open != null && open.isOpen()) open.sendPing(ByteBuffer.allocate(0), Callback.NOOP);
+        }
+
+        void close() {
+            Session open = session;
+            if (open != null && open.isOpen()) open.close(1000, "Closed", Callback.NOOP);
+        }
+    }
+}

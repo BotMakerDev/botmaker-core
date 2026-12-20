@@ -194,7 +194,10 @@ per user.
   stage before queueing `runs`, a frame or packet is queued only while the client is still on the stage it was
   grabbed for (`SendQueue.frame`'s `wanted`), and a command's `run` must be the one the phone is shown (disarming
   Interact excepted). The page a browser gets is the committed build under `resources/com/botmaker/core/pilot/web`,
-  not yet pinned to a pilot release.
+  not yet pinned to a pilot release. The default way is `transport.RelayTransport` (2026-12-20, the relay at
+  `pilot.botmakerhub.com`, system property `botmaker.pilot.relay` for another): `relay.RelayClient` keeps the PC's
+  identity and control socket, `relay.PhoneBridge` joins each phone's encrypted data socket to the local `/ws`, with
+  explicit demand both ways. Its Javadoc is the phone's protocol; `FakeRelay` (tests) mirrors the relay's.
 - JavaFX stays `provided` because the contract's signatures name it: `PluginHost` binds slot editors that return a
   `Node`, and `HostServices` implements `StudioServices`, whose `Theme` and `Dialogs` name `Scene` and `Window`.
   Import no javafx and construct no Node here.

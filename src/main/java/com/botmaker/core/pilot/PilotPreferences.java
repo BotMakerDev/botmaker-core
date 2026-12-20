@@ -186,7 +186,7 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
             Path fresh = Files.createTempFile(dir, "pilot", ".tmp");
             try {
                 try (Writer out = Files.newBufferedWriter(fresh, StandardCharsets.UTF_8)) {
-                    properties.store(out, "BotMaker Remote Pilot. Holds the pairing token: keep it private.");
+                    properties.store(out, "BotMaker Remote Pilot. Holds the pairing token and relay secrets: keep it private.");
                 }
                 Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } finally {

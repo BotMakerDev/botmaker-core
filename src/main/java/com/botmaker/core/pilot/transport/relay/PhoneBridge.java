@@ -1,0 +1,313 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.core.pilot.transport.relay;
+
+import com.botmaker.core.pilot.PilotServer;
+import com.botmaker.shared.Diag;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.eclipse.jetty.websocket.api.Callback;
+import org.eclipse.jetty.websocket.api.Session;
+import org.eclipse.jetty.websocket.client.ClientUpgradeRequest;
+import org.eclipse.jetty.websocket.client.WebSocketClient;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * One phone, bridged: the PC's data socket at the relay ({@code /relay/pc/{connId}}) on one side, the local Pilot
+ * server's {@code /ws} on the other. It sends its {@code hello}, derives the keys from both salts, opens the phone's
+ * first frame for the token (ruling R14: kind 0, {@code {"token":"…"}}), and connects the local socket with it. From then
+ * on each phone frame is one local message, and each local message one sealed frame, of the same kind.
+ *
+ * <p>Flow control: neither socket demands on its own. A frame read from one side is passed on, and the next one is read
+ * only once that send completed, so at most one frame per direction is in the bridge. The relay paces what the PC
+ * sends by reading slowly, which holds back the local server's socket in turn.
+ *
+ * <p>A frame that does not open, a first frame that is no token, a token the server refuses
+ * ({@link PilotServer#BAD_TOKEN} with {@link PilotServer#BAD_TOKEN_REASON}), or a token reset: the PC sends
+ * {@code refused}, and the relay closes the phone with 1008, which the phone shows as {@link #PAIRING_CHANGED}.
+ * Nothing the phone sent, nor the token or the key, is logged.
+ */
+final class PhoneBridge {
+
+    /**
+     * The copy for a refused phone (the plan's constraint). The relay closes the phone with its own reason ("The PC
+     * refused", 1008) and does not pass the PC's on, so the phone shows this itself; the PC uses it as the reason it
+     * closes its data socket with.
+     */
+    static final String PAIRING_CHANGED = "The pairing changed: scan the code again.";
+
+    /** How long the relay gets to close a refused phone before the PC closes its data socket itself. */
+    private static final Duration REFUSE_GRACE = Duration.ofSeconds(5);
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    final String connId;
+    private final RelayClient relay;
+    private final int port;
+    private final byte[] pcSalt = new byte[16];
+    private final AtomicBoolean ended = new AtomicBoolean();
+    private final AtomicBoolean refused = new AtomicBoolean();
+    private final AtomicBoolean paired = new AtomicBoolean();
+
+    private volatile Session data;
+    private volatile Session local;
+    /** Set once both salts are known. Opened on the data socket's reader, sealed on the local socket's. */
+    private volatile RelayCrypto crypto;
+    private volatile boolean tokenSeen;
+
+    PhoneBridge(RelayClient relay, String connId, int port) {
+        this.relay = relay;
+        this.connId = connId;
+        this.port = port;
+        RANDOM.nextBytes(pcSalt);
+    }
+
+    /** Opens the data socket for this phone. */
+    void start(WebSocketClient sockets, URI dataSocket, String pcId, String secret) {
+        if (sockets == null || pcId == null || secret == null) {
+            end();
+            return;
+        }
+        ClientUpgradeRequest request = new ClientUpgradeRequest(dataSocket);
+        request.setHeader("Authorization", "Bearer " + secret);
+        request.setHeader("X-Pc-Id", pcId);
+        try {
+            sockets.connect(new DataEnd(), request).whenComplete((session, failure) -> {
+                if (failure != null) {
+                    Diag.info(RelayClient.TAG, "relay: data socket " + connId + " not opened ("
+                            + RelayClient.statusOf(failure) + ")");
+                    end();
+                }
+            });
+        } catch (IOException e) {
+            end();
+        }
+    }
+
+    /** Refuses the phone: the relay closes it with 1008. Idempotent. */
+    void refuse(String why) {
+        if (ended.get() || !refused.compareAndSet(false, true)) return;
+        Diag.info(RelayClient.TAG, "relay: phone " + connId + " refused (" + why + ")");
+        close(local, 1000, "Refused");
+        if (relay.sendControl(RelayMessages.refused(connId))) {
+            relay.later(this::end, REFUSE_GRACE);
+        } else {
+            end();
+        }
+    }
+
+    /** Closes both sockets. Idempotent. */
+    void end() {
+        if (!ended.compareAndSet(false, true)) return;
+        close(data, 1000, refused.get() ? PAIRING_CHANGED : "The PC closed the link");
+        close(local, 1000, "Closed");
+        relay.ended(this);
+    }
+
+    /** Keeps the data socket alive past the relay's idle timeout. */
+    void ping() {
+        Session open = data;
+        if (open != null && open.isOpen()) open.sendPing(ByteBuffer.allocate(0), Callback.NOOP);
+    }
+
+    private static void close(Session session, int status, String reason) {
+        if (session != null && session.isOpen()) session.close(status, reason, Callback.NOOP);
+    }
+
+    private void demandData() {
+        Session open = data;
+        if (open != null && !ended.get() && !refused.get()) open.demand();
+    }
+
+    private void demandLocal() {
+        Session open = local;
+        if (open != null && !ended.get() && !refused.get()) open.demand();
+    }
+
+    /** The token in the phone's first frame, or null when it is not {@code {"token":"…"}} as text. */
+    private static String token(RelayCrypto.Opened first) {
+        if (first.kind() != RelayCrypto.TEXT) return null;
+        try {
+            JsonNode node = JSON.readTree(first.payload());
+            JsonNode token = node == null ? null : node.get("token");
+            return token != null && token.isTextual() && !token.textValue().isEmpty() ? token.textValue() : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void openLocal(String token) {
+        WebSocketClient sockets = relay.sockets();
+        URI uri = URI.create("ws://127.0.0.1:" + port + "/ws?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8));
+        if (sockets == null) {
+            end();
+            return;
+        }
+        try {
+            sockets.connect(new LocalEnd(), uri).whenComplete((session, failure) -> {
+                if (failure != null) {
+                    // The class only: a failure's text may carry the address, and so the token.
+                    Diag.info(RelayClient.TAG, "relay: local socket for phone " + connId + " not opened ("
+                            + failure.getClass().getSimpleName() + ")");
+                    end();
+                }
+            });
+        } catch (IOException e) {
+            end();
+        }
+    }
+
+    /** The relay's side. Public because Jetty calls it. */
+    public final class DataEnd implements Session.Listener {
+
+        @Override
+        public void onWebSocketOpen(Session opened) {
+            data = opened;
+            if (ended.get()) {
+                opened.close();
+                return;
+            }
+            opened.sendText(RelayMessages.hello(pcSalt), Callback.NOOP);
+            opened.demand();
+        }
+
+        @Override
+        public void onWebSocketText(String message) {
+            byte[] phoneSalt = RelayMessages.helloSalt(message);
+            if (phoneSalt != null && crypto == null) {
+                byte[] key = relay.keyBytes();
+                if (key == null) {
+                    refuse("no key");
+                    return;
+                }
+                crypto = RelayCrypto.pcSide(key, phoneSalt, pcSalt);
+            }
+            demandData();
+        }
+
+        @Override
+        public void onWebSocketBinary(ByteBuffer payload, Callback callback) {
+            byte[] frame = new byte[payload.remaining()];
+            payload.get(frame);
+            callback.succeed();
+            RelayCrypto keys = crypto;
+            if (keys == null) {
+                refuse("a frame before the hello");
+                return;
+            }
+            RelayCrypto.Opened opened;
+            try {
+                opened = keys.open(frame);
+            } catch (RuntimeException wrongKey) {
+                refuse("a frame did not open");
+                return;
+            }
+            if (!tokenSeen) {
+                tokenSeen = true;
+                String token = token(opened);
+                if (token == null) {
+                    refuse("no token first");
+                } else {
+                    // The next phone frame is read once the local socket is open.
+                    openLocal(token);
+                }
+                return;
+            }
+            Session to = local;
+            if (to == null || !to.isOpen()) {
+                end();
+                return;
+            }
+            Callback next = Callback.from(PhoneBridge.this::demandData, failure -> end());
+            if (opened.kind() == RelayCrypto.TEXT) {
+                to.sendText(new String(opened.payload(), StandardCharsets.UTF_8), next);
+            } else {
+                to.sendBinary(ByteBuffer.wrap(opened.payload()), next);
+            }
+        }
+
+        @Override
+        public void onWebSocketClose(int status, String reason, Callback callback) {
+            callback.succeed();
+            end();
+        }
+
+        @Override
+        public void onWebSocketError(Throwable cause) {
+            end();
+        }
+    }
+
+    /** The local Pilot server's side. Public because Jetty calls it. */
+    public final class LocalEnd implements Session.Listener {
+
+        @Override
+        public void onWebSocketOpen(Session opened) {
+            local = opened;
+            if (ended.get() || refused.get()) {
+                opened.close();
+                return;
+            }
+            opened.demand();
+            demandData();
+        }
+
+        @Override
+        public void onWebSocketText(String message) {
+            // The server speaks only to a phone whose token it took: its first message means the pairing holds.
+            if (paired.compareAndSet(false, true)) relay.sendControl(RelayMessages.paired(connId));
+            forward(RelayCrypto.TEXT, message.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public void onWebSocketBinary(ByteBuffer payload, Callback callback) {
+            byte[] bytes = new byte[payload.remaining()];
+            payload.get(bytes);
+            callback.succeed();
+            forward(RelayCrypto.BINARY, bytes);
+        }
+
+        private void forward(byte kind, byte[] bytes) {
+            if (refused.get()) return; // what the server still says after a refusal goes nowhere
+            Session to = data;
+            RelayCrypto keys = crypto;
+            if (to == null || keys == null || !to.isOpen()) {
+                end();
+                return;
+            }
+            byte[] sealed;
+            try {
+                sealed = keys.seal(kind, bytes);
+            } catch (RuntimeException e) {
+                end();
+                return;
+            }
+            to.sendBinary(ByteBuffer.wrap(sealed), Callback.from(PhoneBridge.this::demandLocal, failure -> end()));
+        }
+
+        @Override
+        public void onWebSocketClose(int status, String reason, Callback callback) {
+            callback.succeed();
+            if (status == PilotServer.BAD_TOKEN && PilotServer.BAD_TOKEN_REASON.equals(reason)) {
+                refuse("the server refused the token");
+            } else if (!refused.get()) {
+                // A refusal closed this side itself: the relay ends the pair, so the phone gets its 1008 first.
+                end();
+            }
+        }
+
+        @Override
+        public void onWebSocketError(Throwable cause) {
+            if (!refused.get()) end();
+        }
+    }
+}

@@ -87,7 +87,7 @@ public final class Pilot implements AutoCloseable {
 
     public Pilot(PilotPreferences preferences) {
         this(preferences, new Outside(
-                kind -> PilotTransport.of(kind, preferences),
+                kind -> PilotTransport.of(kind, preferences, preferences),
                 served -> PilotServer.forProject(served.runs(), served.views(), served.resourcesRoot(), served.runList(),
                         preferences),
                 TailnetPhones::probe,
@@ -210,11 +210,17 @@ public final class Pilot implements AutoCloseable {
         // The end-to-end key goes with the token; the PC's id and secret at the relay are its identity and stay.
         preferences.relayKey(null);
         PilotServer on = current();
+        PilotTransport via;
+        synchronized (lock) {
+            via = way;
+        }
         if (on == null) {
             preferences.token(null); // minted afresh by the next start
         } else {
             on.resetToken();
         }
+        // The relay forgets this PC's push registrations and cuts every phone it bridges, even one mid-pairing.
+        if (via != null) via.tokenReset();
         changed();
     }
 

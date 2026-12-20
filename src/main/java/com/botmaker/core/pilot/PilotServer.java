@@ -206,9 +206,10 @@ public final class PilotServer implements AutoCloseable {
      * The close code for a socket whose token is wrong or was reset (policy violation), so a phone can tell "scan
      * again" from a link that dropped.
      */
-    static final int BAD_TOKEN = 1008;
+    public static final int BAD_TOKEN = 1008;
 
-    private static final String BAD_TOKEN_REASON = "pairing token rejected";
+    /** The reason sent with {@link #BAD_TOKEN} for a wrong or reset token; the relay bridge tells it from a disconnect. */
+    public static final String BAD_TOKEN_REASON = "pairing token rejected";
 
     private static final String DISCONNECTED_REASON = "disconnected on the computer";
 

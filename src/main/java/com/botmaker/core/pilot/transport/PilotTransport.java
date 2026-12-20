@@ -3,6 +3,8 @@
 
 package com.botmaker.core.pilot.transport;
 
+import com.botmaker.core.pilot.PairingStore;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -49,6 +51,13 @@ public interface PilotTransport extends AutoCloseable {
         return new CompletableFuture<>();
     }
 
+    /**
+     * The pairing token was reset (the server already cut its phones off). A transport that keeps something per
+     * pairing outside the server drops it here: the relay forgets this PC's push registrations and closes its phones.
+     */
+    default void tokenReset() {
+    }
+
     /** Undoes {@link #open}: stops a tunnel, turns a Funnel off. Idempotent, and never throws. */
     @Override
     void close();
@@ -80,17 +89,18 @@ public interface PilotTransport extends AutoCloseable {
     }
 
     /**
-     * A new transport of {@code kind}; {@link TransportKind#UNKNOWN} is the default one, the tailnet.
+     * A new transport of {@code kind}; {@link TransportKind#UNKNOWN} is the default one, the relay.
      *
-     * @param marker where a Funnel records its process
+     * @param marker  where a Funnel records its process
+     * @param pairing where the relay keeps this PC's identity and the end-to-end key
      */
-    static PilotTransport of(TransportKind kind, FunnelMarker marker) {
+    static PilotTransport of(TransportKind kind, FunnelMarker marker, PairingStore pairing) {
         return switch (kind) {
             case FUNNEL -> new FunnelTransport(marker);
             case QUICK_TUNNEL -> new QuickTunnelTransport();
             case LAN -> new DirectTransport(TransportKind.LAN);
-            // Task 10: RELAY and UNKNOWN become a RelayTransport; until then both stay the tailnet.
-            case TAILNET, RELAY, UNKNOWN -> new DirectTransport(TransportKind.TAILNET);
+            case TAILNET -> new DirectTransport(TransportKind.TAILNET);
+            case RELAY, UNKNOWN -> new RelayTransport(RelayTransport.defaultBase(), pairing);
         };
     }
 }

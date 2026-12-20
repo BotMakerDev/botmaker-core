@@ -71,6 +71,7 @@ class PilotTest {
         final boolean usable;
         final AtomicInteger opened = new AtomicInteger();
         final AtomicInteger closed = new AtomicInteger();
+        final AtomicInteger tokenResets = new AtomicInteger();
 
         Loopback(TransportKind kind, boolean usable) {
             this.kind = kind;
@@ -86,6 +87,7 @@ class PilotTest {
             opened.incrementAndGet();
             return new Opened("http://127.0.0.1:" + port, null);
         }
+        @Override public void tokenReset() { tokenResets.incrementAndGet(); }
         @Override public void close() { closed.incrementAndGet(); }
     }
 
@@ -222,6 +224,7 @@ class PilotTest {
 
         assertTrue(gone.await(10, TimeUnit.SECONDS), "a phone holding the old token is cut off");
         assertNotEquals(on.url(), pilot.state().url());
+        assertEquals(1, ways.get(TransportKind.LAN).tokenResets.get(), "the way is told, so a relay forgets the push");
         ws.abort();
     }
 

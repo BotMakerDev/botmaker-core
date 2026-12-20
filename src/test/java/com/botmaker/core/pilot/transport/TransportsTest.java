@@ -3,11 +3,13 @@
 
 package com.botmaker.core.pilot.transport;
 
+import com.botmaker.core.pilot.PilotPreferences;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
 import java.net.InetAddress;
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -38,12 +40,38 @@ class TransportsTest {
     }
 
     @Test
+    void relayIsTheDefaultWayAndItsBaseIsOverridable() {
+        PilotPreferences preferences = PilotPreferences.inMemory();
+        try (PilotTransport relay = PilotTransport.of(TransportKind.RELAY, preferences, preferences);
+             PilotTransport unknown = PilotTransport.of(TransportKind.UNKNOWN, preferences, preferences)) {
+            assertTrue(relay instanceof RelayTransport);
+            assertTrue(unknown instanceof RelayTransport, "an unknown saved way falls back to the default");
+            assertEquals(TransportKind.RELAY, unknown.kind());
+            assertEquals("127.0.0.1", relay.bindHost());
+        }
+        String was = System.getProperty(RelayTransport.BASE_PROPERTY);
+        try {
+            System.clearProperty(RelayTransport.BASE_PROPERTY);
+            assertEquals(URI.create("https://pilot.botmakerhub.com"), RelayTransport.defaultBase());
+            System.setProperty(RelayTransport.BASE_PROPERTY, "http://127.0.0.1:9");
+            assertEquals(URI.create("http://127.0.0.1:9"), RelayTransport.defaultBase());
+        } finally {
+            if (was == null) System.clearProperty(RelayTransport.BASE_PROPERTY);
+            else System.setProperty(RelayTransport.BASE_PROPERTY, was);
+        }
+        assertEquals(URI.create("wss://pilot.botmakerhub.com/relay/pc"),
+                RelayTransport.socketUri(URI.create("https://pilot.botmakerhub.com"), "/relay/pc"));
+        assertEquals(URI.create("ws://127.0.0.1:9/relay/pc"),
+                RelayTransport.socketUri(URI.create("http://127.0.0.1:9/"), "/relay/pc"));
+    }
+
+    @Test
     void directTransportLinkUnchanged() {
         assertEquals("http://h:1/?token=x", new DirectTransport(TransportKind.LAN).pairingLink("http://h:1", "x"));
         assertEquals("http://h:1/?token=x", new DirectTransport(TransportKind.TAILNET).pairingLink("http://h:1", "x"));
     }
 
-    /** Wording from cloudflared 2025.x:the address sits in a box, and its own API host must not be taken for it. */
+    /** Wording from cloudflared 2025.x: the address sits in a box, and its own API host must not be taken for it. */
     @Test
     void reads_the_quick_tunnel_address_from_cloudflareds_log() {
         String log = """
