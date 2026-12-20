@@ -96,6 +96,9 @@ public final class PilotFakes {
 
         /** How many streams this session has been asked for — a decline must not become a per-tick retry. */
         public int videoOpens;
+        /** What the last {@link #openVideoStream} asked for, 0 before any. */
+        public int lastMaxEdge;
+        public int lastFps;
 
         public FakeSession(NativeController controller, GenericWindow attached, BufferedImage frame, Set<Capability> caps) {
             this.controller = controller;
@@ -124,6 +127,8 @@ public final class PilotFakes {
         @Override
         public VideoStream openVideoStream(int maxEdge, int fps, java.util.function.Consumer<VideoPacket> sink) {
             videoOpens++;
+            lastMaxEdge = maxEdge;
+            lastFps = fps;
             return videoSurface == null ? null : new FakeStream(videoSurface);
         }
         @Override public String displayName() { return ":9"; }

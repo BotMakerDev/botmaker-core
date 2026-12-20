@@ -34,6 +34,13 @@ final class PilotStatuses {
     static final long PICTURE_MAX = 512 * 1024;
 
     private final Map<String, Optional<PilotMessages.Picture>> read = new HashMap<>();
+    /** The ids of the asks the last {@link #messages} put in a message: the ones a phone is shown. */
+    private Set<Long> shown = Set.of();
+
+    /** The ids of the asks the last {@link #messages} sent to phones, so a caller can tell a new one from a kept one. */
+    Set<Long> shownAsks() {
+        return shown;
+    }
 
     /**
      * Each run's {@code status} message by run id: the listed runs that tell a status or ask, then an ask of a run the
@@ -51,15 +58,17 @@ final class PilotStatuses {
             askOf.putIfAbsent(run, ask);
         }
         Set<String> used = new HashSet<>();
+        Set<Long> drawn = new HashSet<>();
         Map<String, String> messages = new LinkedHashMap<>();
         for (PilotRuns.Listed run : live) {
             List<PilotMessages.Card> cards = cards(statuses.getOrDefault(run.id(), Map.of()), folder, used);
             CoreEvent.InputAsked ask = askOf.remove(run.id());
             if (cards.isEmpty() && ask == null) continue;
-            messages.put(run.id(), PilotMessages.statusJson(run.id(), cards, wire(ask)));
+            messages.put(run.id(), PilotMessages.statusJson(run.id(), cards, wire(ask, drawn)));
         }
-        askOf.forEach((run, ask) -> messages.put(run, PilotMessages.statusJson(run, List.of(), wire(ask))));
+        askOf.forEach((run, ask) -> messages.put(run, PilotMessages.statusJson(run, List.of(), wire(ask, drawn))));
         read.keySet().retainAll(used);
+        shown = Set.copyOf(drawn);
         return messages;
     }
 
@@ -105,10 +114,12 @@ final class PilotStatuses {
      * The ask as the phone draws it: a newer kind as the older one it answers by label or text
      * ({@link AskAnswers#drawnAs}); none for a value only the PC's window asks, whose card still shows the run waits.
      */
-    private static PilotMessages.Ask wire(CoreEvent.InputAsked ask) {
+    private static PilotMessages.Ask wire(CoreEvent.InputAsked ask, Set<Long> drawn) {
         if (ask == null) return null;
-        return AskAnswers.drawnAs(ask)
+        PilotMessages.Ask wired = AskAnswers.drawnAs(ask)
                 .map(kind -> new PilotMessages.Ask(ask.id(), kind, ask.prompt(), ask.choices()))
                 .orElse(null);
+        if (wired != null) drawn.add(ask.id());
+        return wired;
     }
 }

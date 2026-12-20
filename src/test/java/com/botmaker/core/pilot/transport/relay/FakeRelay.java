@@ -61,6 +61,8 @@ final class FakeRelay implements AutoCloseable {
     private final Map<String, String> secrets = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> controlOpens = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> forgetPushes = new ConcurrentHashMap<>();
+    /** Each {@code wake} message of a control socket, as the exact text it arrived in. */
+    private final List<String> wakes = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final AtomicInteger registrations = new AtomicInteger();
     private final AtomicInteger controlDials = new AtomicInteger();
 
@@ -188,6 +190,10 @@ final class FakeRelay implements AutoCloseable {
         return count == null ? 0 : count.get();
     }
 
+    List<String> wakes() {
+        return List.copyOf(wakes);
+    }
+
     int forgetPushes(String pcId) {
         AtomicInteger count = forgetPushes.get(pcId);
         return count == null ? 0 : count.get();
@@ -306,6 +312,7 @@ final class FakeRelay implements AutoCloseable {
                     if (phone != null) phone.session.close(StatusCode.POLICY_VIOLATION, "The PC refused", Callback.NOOP);
                 }
                 case "forget-push" -> forgetPushes.computeIfAbsent(pcId, k -> new AtomicInteger()).incrementAndGet();
+                case "wake" -> wakes.add(text);
                 default -> {
                 }
             }

@@ -8,6 +8,7 @@ import com.botmaker.core.pilot.transport.relay.RelayClient;
 
 import java.net.URI;
 import java.util.concurrent.CompletionStage;
+import java.util.function.LongSupplier;
 
 /**
  * {@link TransportKind#RELAY}: BotMaker's relay at {@code pilot.botmakerhub.com}, a blind pipe that the PC and the
@@ -63,9 +64,14 @@ public final class RelayTransport implements PilotTransport {
     }
 
     public RelayTransport(URI relayBase, PairingStore store, RelayClient.Timing timing) {
+        this(relayBase, store, timing, System::nanoTime);
+    }
+
+    /** @param nanos the clock of the wake cap, like {@link System#nanoTime}; a test steps its own */
+    public RelayTransport(URI relayBase, PairingStore store, RelayClient.Timing timing, LongSupplier nanos) {
         this.base = RelayClient.trimmed(relayBase);
         this.store = store;
-        this.client = new RelayClient(relayBase, store, timing);
+        this.client = new RelayClient(relayBase, store, timing, nanos);
     }
 
     /** {@value #BASE_PROPERTY} when set, else {@value #DEFAULT_BASE}. */
@@ -117,6 +123,12 @@ public final class RelayTransport implements PilotTransport {
     @Override
     public CompletionStage<Void> lost() {
         return client.lost();
+    }
+
+    /** Sends {@code {"type":"wake","v":1}} on the control socket, at most once a minute, and not at all while it is down. */
+    @Override
+    public void wake() {
+        client.wake();
     }
 
     @Override

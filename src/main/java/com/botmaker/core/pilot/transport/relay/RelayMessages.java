@@ -64,6 +64,11 @@ final class RelayMessages {
         return write("forget-push", null, null);
     }
 
+    /** {@code {"type":"wake","v":1}}: the relay pushes the PC's registered phones, once a minute at most. */
+    static String wake() {
+        return write("wake", null, null);
+    }
+
     private static JsonNode read(String text) {
         if (text == null) return null;
         try {

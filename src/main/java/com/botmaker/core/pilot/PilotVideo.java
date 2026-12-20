@@ -45,8 +45,9 @@ final class PilotVideo implements AutoCloseable {
      */
     private static final long DECLINE_RETRY_MS = 2000;
 
-    private final int maxEdge;
-    private final int fps;
+    /** What the next stream is opened with; see {@link #limit}. */
+    private volatile int maxEdge;
+    private volatile int fps;
 
     /** The session {@link #stream} encodes, compared by identity — a different session is a different display. */
     private DesktopSession source;
@@ -66,6 +67,15 @@ final class PilotVideo implements AutoCloseable {
     private long offeredNothingAt;
 
     PilotVideo(int maxEdge, int fps) {
+        this.maxEdge = maxEdge;
+        this.fps = fps;
+    }
+
+    /**
+     * Sets the size and rate the streams opened from now on use, for a way that carries less than the full picture
+     * (see {@link PilotLimits}). A stream already running keeps what it was opened with.
+     */
+    void limit(int maxEdge, int fps) {
         this.maxEdge = maxEdge;
         this.fps = fps;
     }

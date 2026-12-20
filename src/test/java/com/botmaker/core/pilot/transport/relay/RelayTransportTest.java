@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -255,6 +256,54 @@ class RelayTransportTest {
         assertEquals(link, transport.pairingLink(opened.baseUrl(), "tok_en-1"), "the key is kept, not minted again");
         assertFalse(transport.toString().contains(store.relaySecret()));
         assertFalse(transport.toString().contains(store.relayKey()));
+    }
+
+    /** A transport whose wake cap runs on {@code clock}, a test's own, so no test waits a minute. */
+    private RelayTransport transport(PairingStore store, AtomicLong clock) {
+        RelayTransport transport = new RelayTransport(relay.base(), store, FAST, clock::get);
+        closing.add(transport);
+        return transport;
+    }
+
+    @Test
+    void secondAskWithinAMinuteDoesNotWake() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        AtomicLong clock = new AtomicLong(1_000_000_000L);
+        RelayTransport transport = transport(store, clock);
+        assertTrue(transport.open(pilotServer(store).port()).ok());
+        await(() -> relay.connected(store.relayId()), "the control socket is up");
+
+        transport.wake();
+        await(() -> relay.wakes().size() == 1, "the first wake reaches the relay");
+        assertEquals(List.of("{\"type\":\"wake\",\"v\":1}"), relay.wakes());
+
+        clock.addAndGet(Duration.ofSeconds(59).toNanos());
+        transport.wake();
+        transport.tokenReset();   // sent after the wake on the same socket: once it is heard, a wake would have been
+        await(() -> relay.forgetPushes(store.relayId()) == 1, "the marker after the second wake arrived");
+        assertEquals(1, relay.wakes().size(), "59 s after the first wake is still the same minute");
+
+        clock.addAndGet(Duration.ofSeconds(2).toNanos());
+        transport.wake();
+        await(() -> relay.wakes().size() == 2, "a minute after the first wake, the next one goes");
+    }
+
+    @Test
+    void wakeWithNoControlSocketIsDroppedNotQueued() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        AtomicLong clock = new AtomicLong(1_000_000_000L);
+        RelayTransport transport = transport(store, clock);
+
+        transport.wake();   // never opened: no socket to send on
+        assertTrue(transport.open(pilotServer(store).port()).ok());
+        await(() -> relay.connected(store.relayId()), "the control socket is up");
+        transport.tokenReset();
+        await(() -> relay.forgetPushes(store.relayId()) == 1, "a marker went through the socket");
+
+        assertEquals(List.of(), relay.wakes(), "a wake while the socket was down is gone, not kept for later");
+
+        transport.wake();   // the dropped one did not use up the minute
+        await(() -> relay.wakes().size() == 1, "a wake with the socket up goes");
     }
 
     @Test

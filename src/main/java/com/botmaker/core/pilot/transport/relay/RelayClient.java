@@ -33,6 +33,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -102,6 +103,9 @@ public final class RelayClient implements AutoCloseable {
     /** More phones than the relay lets in ({@code Pairings.MAX_PHONES} is 4): a stranger beyond is ignored. */
     static final int MAX_BRIDGES = 8;
 
+    /** The least time between two wakes of this PC; the relay holds the same cap on its side. */
+    static final Duration WAKE_GAP = Duration.ofMinutes(1);
+
     static final String TAG = "Pilot";
     private static final Pattern ID = Pattern.compile("[a-z2-7]{26}");
     private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9_-]{43}");
@@ -113,6 +117,11 @@ public final class RelayClient implements AutoCloseable {
     private final String root;
     private final PairingStore store;
     private final Timing timing;
+    private final LongSupplier nanos;
+    /** Guards {@link #wokenAt}; taken before {@link #lock}, never the other way round. */
+    private final Object wakeLock = new Object();
+    /** When the last wake went, by {@link #nanos}; null before the first. */
+    private Long wokenAt;
     private final CompletableFuture<Void> lost = new CompletableFuture<>();
     private final Set<PhoneBridge> bridges = ConcurrentHashMap.newKeySet();
 
@@ -126,10 +135,29 @@ public final class RelayClient implements AutoCloseable {
     private int port;
 
     public RelayClient(URI base, PairingStore store, Timing timing) {
+        this(base, store, timing, System::nanoTime);
+    }
+
+    /** @param nanos the clock the wake cap is read from, like {@link System#nanoTime}; a test's own is stepped by hand */
+    public RelayClient(URI base, PairingStore store, Timing timing, LongSupplier nanos) {
         this.base = base;
         this.root = trimmed(base);
         this.store = store;
         this.timing = timing;
+        this.nanos = nanos;
+    }
+
+    /**
+     * Tells the relay to push this PC's phones, if the control socket is up and no wake went in the last
+     * {@link #WAKE_GAP}. Otherwise the wake is dropped, never queued: it would be stale by the time a socket came back,
+     * and a dropped one does not use up the minute.
+     */
+    public void wake() {
+        synchronized (wakeLock) {
+            long now = nanos.getAsLong();
+            if (wokenAt != null && now - wokenAt < WAKE_GAP.toNanos()) return;
+            if (sendControl(RelayMessages.wake())) wokenAt = now;
+        }
     }
 
     /** {@code base} as text without a trailing slash. */

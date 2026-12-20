@@ -58,6 +58,14 @@ public interface PilotTransport extends AutoCloseable {
     default void tokenReset() {
     }
 
+    /**
+     * Asks that sleeping phones be woken: the run asks a question and no phone is connected. Only a transport with a
+     * push to send does anything; it may drop the wake (no more than one a minute, nothing when its link is down), and
+     * never throws or blocks.
+     */
+    default void wake() {
+    }
+
     /** Undoes {@link #open}: stops a tunnel, turns a Funnel off. Idempotent, and never throws. */
     @Override
     void close();

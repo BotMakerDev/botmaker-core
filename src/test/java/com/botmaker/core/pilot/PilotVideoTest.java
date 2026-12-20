@@ -3,7 +3,9 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.session.Capability;
+import com.botmaker.session.Preview;
 import com.botmaker.shared.capture.GenericWindow;
 import com.botmaker.core.runview.PilotFakes.FakeSession;
 import com.botmaker.core.runview.PilotFakes.RecordingController;
@@ -100,6 +102,45 @@ class PilotVideoTest {
             assertEquals(2, s.videoOpens, "an encoder holding a destroyed drawable cannot be told to move");
             assertEquals(new Rectangle(0, 0, 1920, 1080), video.rect());
         }
+    }
+
+    /**
+     * The relay carries about 3 Mbit/s a phone. The session's {@code openVideoStream(maxEdge, fps, sink)} has no
+     * bitrate (ruling R5: its API stays), so the relay's cap is a smaller picture at a lower rate: 960 px and 15 fps.
+     */
+    @Test
+    void relayVideoTargetsThreeMbit() {
+        PilotLimits relay = PilotLimits.of(TransportKind.RELAY);
+        assertEquals(960, relay.videoEdge());
+        assertEquals(15, relay.videoFps());
+
+        FakeSession s = session(new Rectangle(0, 0, 1920, 1080));
+        s.videoSurface = new Rectangle(0, 0, 1920, 1080);
+        try (PilotVideo video = new PilotVideo(Preview.MAX_EDGE, 24)) {
+            video.limit(relay.videoEdge(), relay.videoFps());
+            video.follow(s, packet -> { });
+
+            assertEquals(960, s.lastMaxEdge);
+            assertEquals(15, s.lastFps);
+        }
+    }
+
+    /** The other ways keep the picture they always had. */
+    @Test
+    void otherTransportsKeepFullVideoAndJpegRate() {
+        for (TransportKind kind : new TransportKind[]{TransportKind.LAN, TransportKind.TAILNET, TransportKind.FUNNEL,
+                TransportKind.QUICK_TUNNEL}) {
+            PilotLimits limits = PilotLimits.of(kind);
+            assertEquals(Preview.MAX_EDGE, limits.videoEdge(), kind.id());
+            assertEquals(24, limits.videoFps(), kind.id());
+            assertEquals(1000L / 24, limits.framePeriodMs(), kind.id());
+        }
+    }
+
+    /** JPEG over the relay goes at 3 fps: a frame at most every third of a second. */
+    @Test
+    void relayJpegAtThreeFps() {
+        assertTrue(PilotLimits.of(TransportKind.RELAY).framePeriodMs() >= 333);
     }
 
     /** A surface that has not moved must not restart the stream — the check runs on every one of 24 ticks. */

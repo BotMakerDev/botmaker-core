@@ -3,6 +3,8 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.pilot.transport.PilotTransport;
+import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.runview.RunRoutes;
 import com.botmaker.core.runview.RunRoute;
 import com.botmaker.core.runview.TargetCapture;
@@ -115,8 +117,6 @@ public final class PilotServer implements AutoCloseable {
      * {@link #tick} never queues a frame behind an unfinished one.
      */
     private static final int FRAME_FPS = 24;
-
-    private static final long FRAME_PERIOD_MS = 1000L / FRAME_FPS;
 
     /** The floor between frames, so a route slower than the period yields the thread rather than spinning. */
     private static final long MIN_FRAME_GAP_MS = 5;
@@ -293,6 +293,12 @@ public final class PilotServer implements AutoCloseable {
      * is torn down with the server in {@link #close()}.
      */
     private volatile AutoCloseable front;
+    /** What the way in front sends: the full picture, or less over the relay. */
+    private volatile PilotLimits limits = PilotLimits.FULL;
+    /** The way in front of this server, which wakes sleeping phones; null until one is attached. */
+    private volatile PilotTransport waker;
+    /** The asks a phone was shown at the last read of the registry; a new one wakes. Under {@link #runsLock}. */
+    private Set<Long> askedBefore = Set.of();
 
     /** Guards the one-time run subscriptions so a stop()+start() doesn't double-register handlers. */
     private boolean subscribed;
@@ -403,7 +409,50 @@ public final class PilotServer implements AutoCloseable {
             return false;
         }
         this.front = front;
+        if (front instanceof PilotTransport way) fitTo(way);
         return true;
+    }
+
+    /**
+     * Takes the limits of the way now fronting this server (a relay carries less than the full picture) and keeps the way
+     * to wake phones through.
+     */
+    private void fitTo(PilotTransport way) {
+        PilotLimits fitted = PilotLimits.of(way.kind());
+        limits = fitted;
+        waker = way;
+        main.video.limit(fitted.videoEdge(), fitted.videoFps());
+        side.values().forEach(stage -> stage.video.limit(fitted.videoEdge(), fitted.videoFps()));
+    }
+
+    /** What this server sends over the way that fronts it. */
+    PilotLimits limits() {
+        return limits;
+    }
+
+    /** A stage for run {@code id}, with the picture limits of the way in use. */
+    private PilotStage sideStageOf(String id, RunViews shownViews) {
+        PilotStage stage = sideStage.apply(id, shownViews);
+        PilotLimits now = limits;
+        if (stage != null) stage.video.limit(now.videoEdge(), now.videoFps());
+        return stage;
+    }
+
+    /**
+     * Wakes sleeping phones when {@code asked}, the asks a phone is shown now, holds one the last read did not and no
+     * phone is connected: a phone with its app hidden has closed its socket, so any connected client is watching.
+     * Under {@link #runsLock}.
+     */
+    private void wakeForNewAsk(Set<Long> asked) {
+        boolean fresh = !askedBefore.containsAll(asked);
+        askedBefore = asked;
+        PilotTransport way = waker;
+        if (!fresh || way == null || !clients.isEmpty()) return;
+        try {
+            way.wake();
+        } catch (RuntimeException broken) {
+            Diag.error("[Pilot] waking the phones failed: " + broken);
+        }
     }
 
     private static void closeFront(AutoCloseable front) {
@@ -1003,7 +1052,7 @@ public final class PilotServer implements AutoCloseable {
         if (sees(shown, in)) return main;
         if (shown == null) return null;
         if (!create) return side.get(shown);
-        return side.computeIfAbsent(shown, id -> listing.viewsOf(id).map(shownViews -> sideStage.apply(id, shownViews))
+        return side.computeIfAbsent(shown, id -> listing.viewsOf(id).map(shownViews -> sideStageOf(id, shownViews))
                 .orElse(null));
     }
 
@@ -1028,7 +1077,10 @@ public final class PilotServer implements AutoCloseable {
     /** Reads the registry once a second while the loop runs; it is files and a liveness check each time. */
     private void followRuns() {
         long now = System.nanoTime();
-        if (clients.isEmpty() || now - runsReadAt < TimeUnit.SECONDS.toNanos(RUNS_SECONDS)) return;
+        // With no phone connected the registry is still read when the way can wake one: a question is what wakes it.
+        PilotTransport way = waker;
+        boolean wakes = way != null && way.kind() == TransportKind.RELAY;
+        if (clients.isEmpty() && !wakes || now - runsReadAt < TimeUnit.SECONDS.toNanos(RUNS_SECONDS)) return;
         runsReadAt = now;
         refreshRuns();
     }
@@ -1070,6 +1122,7 @@ public final class PilotServer implements AutoCloseable {
                 if (!made.containsKey(gone)) broadcastText(PilotMessages.statusJson(gone, List.of(), null));
             }
             statusSent = made;
+            wakeForNewAsk(statusMaker.shownAsks());
         }
     }
 
@@ -1367,7 +1420,7 @@ public final class PilotServer implements AutoCloseable {
         if (stage == null) {
             // Built here only for the overview: followStages keeps it while one is open, and closes it after.
             stage = side.computeIfAbsent(runId, id -> listing.viewsOf(id)
-                    .map(shownViews -> sideStage.apply(id, shownViews)).orElse(null));
+                    .map(shownViews -> sideStageOf(id, shownViews)).orElse(null));
         }
         if (stage == null) return null;
         BufferedImage img;
@@ -1435,7 +1488,8 @@ public final class PilotServer implements AutoCloseable {
             Diag.error("[Pilot] frame failed: " + ex);
         }
         long workMs = (System.nanoTime() - started) / 1_000_000L;
-        long delay = Math.max(MIN_FRAME_GAP_MS, Math.min(FRAME_PERIOD_MS, FRAME_PERIOD_MS - workMs));
+        long period = limits.framePeriodMs();
+        long delay = Math.max(MIN_FRAME_GAP_MS, Math.min(period, period - workMs));
         ScheduledExecutorService exec = frameExec;
         if (exec == null || exec.isShutdown()) return;
         try {
