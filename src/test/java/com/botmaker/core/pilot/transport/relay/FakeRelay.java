@@ -256,10 +256,20 @@ final class FakeRelay implements AutoCloseable {
             this.pcId = pcId;
         }
 
+        /** Opened while {@link #flap} was on: it never answers a ping, so it never proves itself to the PC. */
+        private volatile boolean flapping;
+
+        @Override
+        public void onWebSocketPing(ByteBuffer payload) {
+            Session open = session;
+            if (!flapping && open != null) open.sendPong(payload, Callback.NOOP);
+        }
+
         @Override
         public void onWebSocketOpen(Session opened) {
             session = opened;
-            if (flap) {
+            flapping = flap;
+            if (flapping) {
                 // Shortly after the PC took the socket as open, well inside one ping interval.
                 CompletableFuture.delayedExecutor(30, TimeUnit.MILLISECONDS)
                         .execute(() -> opened.close(StatusCode.SERVER_ERROR, "Flapping", Callback.NOOP));

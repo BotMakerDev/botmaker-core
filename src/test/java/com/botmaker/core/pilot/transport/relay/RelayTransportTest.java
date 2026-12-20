@@ -366,18 +366,60 @@ class RelayTransportTest {
 
     @Test
     void socketsThatDropAtOnceAreLost() throws Exception {
+        // A ping interval longer than the test: no ping, pong or one-interval timer can prove a socket here, so the
+        // count does not hang on how a flapping socket's few milliseconds line up with the clock.
+        RelayClient.Timing quiet = new RelayClient.Timing(Duration.ofMinutes(10), Duration.ofMillis(10),
+                Duration.ofMillis(40), 10, Duration.ofSeconds(5));
         PairingStore store = PairingStore.inMemory();
-        RelayTransport transport = transport(store);
+        RelayTransport transport = new RelayTransport(relay.base(), store, quiet);
+        closing.add(transport);
         assertTrue(transport.open(port()).ok());
         int dials = relay.controlDials();
 
-        // Every new control socket opens, then drops before it proved itself: each counts as a failed dial.
+        // Every new control socket opens, then drops (after the PC took it as open) before it proved itself: each
+        // counts as a failed dial. The fake's flapping sockets answer no ping either.
         relay.flap = true;
         relay.kick(store.relayId());
 
         transport.lost().toCompletableFuture().get(10, TimeUnit.SECONDS);
-        assertTrue(relay.controlDials() - dials >= FAST.maxFailures() - 1,
-                "lost after about ten dials: " + (relay.controlDials() - dials));
+        // The kicked socket, never proven either, is failure 1; then nine flapping dials make ten.
+        assertEquals(quiet.maxFailures() - 1, relay.controlDials() - dials, "lost on the tenth failure, not later");
+    }
+
+    /** A bridge refused on one of the phone-frame paths reads the relay's close at once, not after its grace. */
+    private void refusedBridgeHearsTheRelayClose(boolean wrongKey) throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        PilotServer.Endpoint endpoint = pilotServer(store);
+        RelayClient client = new RelayClient(relay.base(), store, FAST);
+        closing.add(client::close);
+        String pcId = client.open(endpoint.port());
+        byte[] key = Base64.getUrlDecoder().decode(client.key());
+        TestPhone phone = TestPhone.connect(phones, relay.base(), pcId, wrongKey ? new byte[32] : key);
+        phone.keyed.get(10, TimeUnit.SECONDS);
+        await(() -> client.bridges().size() == 1, "one bridge");
+        PhoneBridge bridge = client.bridges().iterator().next();
+
+        if (wrongKey) {
+            phone.sendToken(endpoint.token()); // "a frame did not open"
+        } else {
+            phone.sendText("{\"cmd\":\"start\"}"); // "no token first"
+        }
+
+        assertEquals("1008 The PC refused", phone.closed.get(10, TimeUnit.SECONDS));
+        await(() -> bridge.dataClosed != null, "the data socket closed");
+        // The relay's own close of the other end ("The other end left"), not the PC's after REFUSE_GRACE.
+        assertEquals("1000 The other end left", bridge.dataClosed);
+        await(() -> client.bridges().isEmpty(), "the bridge is gone");
+    }
+
+    @Test
+    void refusedForAWrongKeyTheBridgeReadsTheRelayClose() throws Exception {
+        refusedBridgeHearsTheRelayClose(true);
+    }
+
+    @Test
+    void refusedForNoTokenTheBridgeReadsTheRelayClose() throws Exception {
+        refusedBridgeHearsTheRelayClose(false);
     }
 
     @Test

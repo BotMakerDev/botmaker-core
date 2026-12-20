@@ -68,6 +68,10 @@ final class PhoneBridge {
     private final AtomicBoolean paired = new AtomicBoolean();
     /** The bridge closed the local socket itself: its close is no news for the phone. */
     private final AtomicBoolean closedLocal = new AtomicBoolean();
+    /** A demand on the data socket is pending. */
+    private final AtomicBoolean dataDemanded = new AtomicBoolean();
+    /** How the data socket closed, {@code "<code> <reason>"}, once it did. */
+    volatile String dataClosed;
     /** Seals and sends in one step, so the frame counter and the send order agree. */
     private final Object sealLock = new Object();
 
@@ -117,6 +121,8 @@ final class PhoneBridge {
         if (ended.get() || !refused.compareAndSet(false, true)) return;
         Diag.info(RelayClient.TAG, "relay: phone " + connId + " refused (" + why + ")");
         closeLocal("Refused");
+        // Read on, whatever path refused: the relay's close must come in now, not when the grace runs out.
+        demandData();
         if (relay.sendControl(RelayMessages.refused(connId))) {
             relay.later(this::end, REFUSE_GRACE);
         } else {
@@ -185,10 +191,24 @@ final class PhoneBridge {
         if (session != null && session.isOpen()) session.close(status, reason, Callback.NOOP);
     }
 
-    /** Reads on after a refusal too, dropping what comes, so the relay's close is read at once. */
+    /**
+     * Asks the data socket for its next frame, at most once until that frame comes: Jetty refuses a second demand
+     * while one is pending ({@code ReadPendingException}), and {@link #refuse} may ask from any thread. Reads on after
+     * a refusal too, dropping what comes, so the relay's close is read at once.
+     */
     private void demandData() {
         Session open = data;
-        if (open != null && !ended.get()) open.demand();
+        if (open == null || ended.get() || !dataDemanded.compareAndSet(false, true)) return;
+        try {
+            open.demand();
+        } catch (IllegalStateException closing) {
+            // Already closed or closing: nothing more to read.
+        }
+    }
+
+    /** A frame came in on the data socket: the demand that brought it is spent. */
+    private void dataArrived() {
+        dataDemanded.set(false);
     }
 
     private void demandLocal() {
@@ -240,11 +260,12 @@ final class PhoneBridge {
                 return;
             }
             opened.sendText(RelayMessages.hello(pcSalt), Callback.NOOP);
-            opened.demand();
+            demandData();
         }
 
         @Override
         public void onWebSocketText(String message) {
+            dataArrived();
             byte[] phoneSalt = RelayMessages.helloSalt(message);
             if (phoneSalt != null && crypto == null && !refused.get()) {
                 byte[] key = relay.keyBytes();
@@ -262,6 +283,7 @@ final class PhoneBridge {
             byte[] frame = new byte[payload.remaining()];
             payload.get(frame);
             callback.succeed();
+            dataArrived();
             if (refused.get()) {
                 // Dropped unread; reading on lets the relay's close in at once.
                 demandData();
@@ -269,21 +291,21 @@ final class PhoneBridge {
             }
             RelayCrypto keys = crypto;
             if (keys == null) {
-                refuse("a frame before the hello");
+                refuse("a frame before the hello"); // refuse() reads on, for the relay's close
                 return;
             }
             RelayCrypto.Opened opened;
             try {
                 opened = keys.open(frame);
             } catch (RuntimeException wrongKey) {
-                refuse("a frame did not open");
+                refuse("a frame did not open"); // refuse() reads on, for the relay's close
                 return;
             }
             if (!tokenSeen) {
                 tokenSeen = true;
                 String token = token(opened);
                 if (token == null) {
-                    refuse("no token first");
+                    refuse("no token first"); // refuse() reads on, for the relay's close
                 } else {
                     // The next phone frame is read once the local socket is open.
                     openLocal(token);
@@ -305,6 +327,7 @@ final class PhoneBridge {
 
         @Override
         public void onWebSocketClose(int status, String reason, Callback callback) {
+            dataClosed = status + " " + reason;
             callback.succeed();
             end();
         }
