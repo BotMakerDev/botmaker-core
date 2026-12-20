@@ -74,6 +74,8 @@ final class FakeRelay implements AutoCloseable {
     volatile boolean flap;
     /** The PC's data sockets stop reading, so what the PC sends piles up in it (backpressure). */
     volatile boolean stallData;
+    /** This many forget-push are answered push-nack (the relay could not store them), the rest push-ack. */
+    final AtomicInteger nackForgets = new AtomicInteger();
 
     // Guarded by this.
     private final Map<String, Control> controls = new HashMap<>();
@@ -311,7 +313,12 @@ final class FakeRelay implements AutoCloseable {
                     Phone phone = phoneOf(connId);
                     if (phone != null) phone.session.close(StatusCode.POLICY_VIOLATION, "The PC refused", Callback.NOOP);
                 }
-                case "forget-push" -> forgetPushes.computeIfAbsent(pcId, k -> new AtomicInteger()).incrementAndGet();
+                case "forget-push" -> {
+                    forgetPushes.computeIfAbsent(pcId, k -> new AtomicInteger()).incrementAndGet();
+                    // As the real relay: push-nack when it cannot store the change (busy, database down).
+                    boolean refuse = nackForgets.getAndUpdate(n -> Math.max(0, n - 1)) > 0;
+                    session.sendText(message(refuse ? "push-nack" : "push-ack", "of", "forget-push"), Callback.NOOP);
+                }
                 case "wake" -> wakes.add(text);
                 default -> {
                 }

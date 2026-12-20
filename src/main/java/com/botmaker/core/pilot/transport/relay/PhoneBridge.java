@@ -56,6 +56,11 @@ final class PhoneBridge {
 
     /** How long the relay gets to close a refused phone before the PC closes its data socket itself. */
     private static final Duration REFUSE_GRACE = Duration.ofSeconds(5);
+    /**
+     * How long a phone's data socket may stay open without pairing (token frame read, local server answered)
+     * before the PC refuses it: 15 s, under the relay's 20 s. Tests shorten it.
+     */
+    static volatile Duration pairWait = Duration.ofSeconds(15);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -261,6 +266,11 @@ final class PhoneBridge {
             }
             opened.sendText(RelayMessages.hello(pcSalt), Callback.NOOP);
             demandData();
+            // A phone that never sends its token (or whose local server never answers) is refused before the
+            // relay's own 20 s deadline, so it cannot hold one of the PC's phone places.
+            relay.later(() -> {
+                if (!paired.get()) refuse("not paired in time");
+            }, pairWait);
         }
 
         @Override

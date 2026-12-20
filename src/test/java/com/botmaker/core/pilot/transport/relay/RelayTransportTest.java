@@ -536,6 +536,65 @@ class RelayTransportTest {
     }
 
     @Test
+    void aForgetPushTheRelayNacksIsOwedAgainAndSentLater() throws Exception {
+        Duration was = RelayClient.forgetRetry;
+        RelayClient.forgetRetry = Duration.ofMillis(200);
+        try {
+            PairingStore store = PairingStore.inMemory();
+            store.relayForgetPush(true);
+            relay.nackForgets.set(1);              // the relay's database is down for the first one
+            RelayTransport transport = transport(store);
+            assertTrue(transport.open(port()).ok());
+
+            await(() -> relay.forgetPushes(store.relayId()) == 2, "sent again after the push-nack");
+            await(() -> !store.relayForgetPush(), "owed no more once the relay acked it");
+            Thread.sleep(500);
+            assertEquals(2, relay.forgetPushes(store.relayId()), "an ack ends the retries");
+        } finally {
+            RelayClient.forgetRetry = was;
+        }
+    }
+
+    @Test
+    void aPhoneThatNeverSendsItsTokenIsRefusedBeforeTheRelaysDeadline() throws Exception {
+        Duration was = PhoneBridge.pairWait;
+        PhoneBridge.pairWait = Duration.ofMillis(300);
+        try {
+            PairingStore store = PairingStore.inMemory();
+            Paired pilot = openPilot(store);
+            String[] secrets = secretsOf(pilot.link());
+            TestPhone phone = TestPhone.connect(phones, relay.base(), pilot.pcId(),
+                    Base64.getUrlDecoder().decode(secrets[1]));
+            // Keyed (hellos swapped) but no token frame: the PC refuses on its own clock.
+            assertEquals("1008 The PC refused", phone.closed.get(10, TimeUnit.SECONDS));
+            assertNull(phone.relayTexts.poll(), "never paired");
+            assertEquals(0, server.connected().size());
+        } finally {
+            PhoneBridge.pairWait = was;
+        }
+    }
+
+    @Test
+    void aPairedPhoneOutlivesThePairWait() throws Exception {
+        Duration was = PhoneBridge.pairWait;
+        PhoneBridge.pairWait = Duration.ofMillis(300);
+        try {
+            PairingStore store = PairingStore.inMemory();
+            Paired pilot = openPilot(store);
+            String[] secrets = secretsOf(pilot.link());
+            TestPhone phone = TestPhone.connect(phones, relay.base(), pilot.pcId(),
+                    Base64.getUrlDecoder().decode(secrets[1]));
+            phone.sendToken(secrets[0]);
+            assertNotNull(phone.nextText("runs"));
+            Thread.sleep(800);
+            assertFalse(phone.closed.isDone(), "paired in time: the deadline does nothing");
+            phone.close();
+        } finally {
+            PhoneBridge.pairWait = was;
+        }
+    }
+
+    @Test
     void disconnectOnThePcReachesThePhoneAsACloseFrame() throws Exception {
         PairingStore store = PairingStore.inMemory();
         Paired pilot = openPilot(store);

@@ -255,6 +255,30 @@ public final class RelayClient implements AutoCloseable {
                 failure -> store.relayForgetPush(true)));
     }
 
+    /** How long after a relay's {@code push-nack} of {@code forget-push} it is sent again. Tests shorten it. */
+    static volatile Duration forgetRetry = Duration.ofSeconds(30);
+    /** A forget-push resend is scheduled; one at a time. */
+    private final java.util.concurrent.atomic.AtomicBoolean forgetRetrying =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * The relay could not store the forget-push (busy, database down): it is owed again, sent on the control socket
+     * up then ({@link #forgetRetry} later), or on the next one. An older relay never answers; the send clears it.
+     */
+    private void forgetRefused() {
+        store.relayForgetPush(true);
+        Diag.info(TAG, "relay: forget-push not stored by the relay, sent again later");
+        if (!forgetRetrying.compareAndSet(false, true)) return;
+        later(() -> {
+            forgetRetrying.set(false);
+            Control now;
+            synchronized (lock) {
+                now = ended ? null : control;
+            }
+            if (now != null && store.relayForgetPush()) sendForget(now);
+        }, forgetRetry);
+    }
+
     @Override
     public void close() {
         Control was;
@@ -696,6 +720,9 @@ public final class RelayClient implements AutoCloseable {
                     if (connId != null) incoming(connId);
                 }
                 case "replaced" -> replaced(this);
+                case "push-nack" -> {
+                    if ("forget-push".equals(RelayMessages.field(text, "of"))) forgetRefused();
+                }
                 default -> {
                 }
             }

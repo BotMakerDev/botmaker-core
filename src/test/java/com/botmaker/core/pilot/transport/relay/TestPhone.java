@@ -116,6 +116,11 @@ public final class TestPhone implements Session.Listener.AutoDemanding {
         session.sendBinary(ByteBuffer.wrap(sealed), Callback.NOOP);
     }
 
+    /** A relay control text, in clear (as the app's {@code register-push}). */
+    void sendRelayText(String text) {
+        session.sendText(text, Callback.NOOP);
+    }
+
     /** The next text frame from the PC whose JSON {@code type} is {@code type}, waiting up to 10 s. */
     String nextText(String type) throws InterruptedException {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
