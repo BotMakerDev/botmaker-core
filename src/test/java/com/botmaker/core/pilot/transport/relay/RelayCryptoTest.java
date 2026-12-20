@@ -8,8 +8,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.HexFormat;
 
@@ -222,9 +226,62 @@ class RelayCryptoTest {
     @Test
     void badKindInsideAGenuineFrameFails() {
         // A peer that sealed kind 7 (a buggy or hostile phone): the tag is good, the kind is not.
-        byte[] frame = phone().sealUnchecked((byte) 7, text("x"));
-        RelayCrypto pc = pc();
-        assertThrows(RelayCryptoException.class, () -> pc.open(frame));
+        // Built by hand with a raw Cipher: the pc->phone key, counter 0, kind 7.
+        byte[] plain = new byte[]{7, 'x'};
+        byte[] frame;
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(pcToPhoneKey(), "AES"),
+                    new GCMParameterSpec(128, RelayCrypto.nonce(0)));
+            frame = cipher.doFinal(plain);
+        } catch (GeneralSecurityException e) {
+            throw new AssertionError(e);
+        }
+        RelayCrypto phone = phone();
+        assertThrows(RelayCryptoException.class, () -> phone.open(frame));
+        assertThrows(RelayCryptoException.class, () -> phone.seal(RelayCrypto.TEXT, text("y")));
+    }
+
+    @Test
+    void nullFrameIsAFailure() {
+        RelayCrypto phone = phone();
+        byte[] good = pc().seal(RelayCrypto.TEXT, text("fine"));
+        assertThrows(RelayCryptoException.class, () -> phone.open(null));
+        assertThrows(RelayCryptoException.class, () -> phone.open(good));
+    }
+
+    private static byte[] salts() {
+        byte[] salt = new byte[32];
+        System.arraycopy(PHONE_SALT, 0, salt, 0, 16);
+        System.arraycopy(PC_SALT, 0, salt, 16, 16);
+        return salt;
+    }
+
+    private static byte[] pcToPhoneKey() {
+        return RelayCrypto.hkdf(KEY, salts(), RelayCrypto.PC_TO_PHONE, 32);
+    }
+
+    private static byte[] phoneToPcKey() {
+        return RelayCrypto.hkdf(KEY, salts(), RelayCrypto.PHONE_TO_PC, 32);
+    }
+
+    /** The golden file's infos and nonces are the class's own constants and counters, not just the frames they make. */
+    @Test
+    void goldenInfosAndNoncesMatchTheClass() throws IOException {
+        JsonNode g = golden();
+        assertEquals("botmaker-relay v1 phone->pc", g.get("phoneToPcInfo").asText());
+        assertEquals("botmaker-relay v1 pc->phone", g.get("pcToPhoneInfo").asText());
+        assertArrayEquals(RelayCrypto.PHONE_TO_PC, g.get("phoneToPcInfo").asText().getBytes(StandardCharsets.US_ASCII));
+        assertArrayEquals(RelayCrypto.PC_TO_PHONE, g.get("pcToPhoneInfo").asText().getBytes(StandardCharsets.US_ASCII));
+        for (String direction : new String[]{"pcToPhone", "phoneToPc"}) {
+            JsonNode frames = g.get(direction);
+            for (int counter = 0; counter < frames.size(); counter++) {
+                String nonce = frames.get(counter).get("nonce").asText();
+                assertEquals(HEX.formatHex(RelayCrypto.nonce(counter)), nonce, direction + " frame " + counter);
+                assertEquals(24, nonce.length());
+            }
+        }
+        assertEquals("000000000102030405060708", HEX.formatHex(RelayCrypto.nonce(0x0102030405060708L)));
     }
 
     @Test
@@ -247,14 +304,13 @@ class RelayCryptoTest {
 
     @Test
     void counterExhaustionRefused() {
-        RelayCrypto pc = pc();
-        pc.setCountersForTest(Long.MAX_VALUE - 1, 0);
+        RelayCrypto pc = new RelayCrypto(pcToPhoneKey(), phoneToPcKey(), Long.MAX_VALUE - 1, 0);
         pc.seal(RelayCrypto.TEXT, text("last"));
         assertThrows(RelayCryptoException.class, () -> pc.seal(RelayCrypto.TEXT, text("one too many")));
 
-        RelayCrypto phone = phone();
-        phone.setCountersForTest(0, Long.MAX_VALUE);
+        RelayCrypto phone = new RelayCrypto(phoneToPcKey(), pcToPhoneKey(), 0, Long.MAX_VALUE);
         assertThrows(RelayCryptoException.class, () -> phone.open(new byte[17]));
+        assertThrows(IllegalArgumentException.class, () -> new RelayCrypto(KEY, KEY, -1, 0));
     }
 
     @Test

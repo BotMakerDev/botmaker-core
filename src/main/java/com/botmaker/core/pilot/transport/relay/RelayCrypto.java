@@ -57,8 +57,16 @@ final class RelayCrypto {
     private volatile boolean dead;
 
     private RelayCrypto(byte[] sendKey, byte[] receiveKey) {
+        this(sendKey, receiveKey, 0, 0);
+    }
+
+    /** Starts at the given counts: for tests only (the counter limit); the factories always start at 0. */
+    RelayCrypto(byte[] sendKey, byte[] receiveKey, long sendCount, long receiveCount) {
+        if (sendCount < 0 || receiveCount < 0) throw new IllegalArgumentException("a counter cannot be negative");
         this.sendKey = new SecretKeySpec(sendKey, "AES");
         this.receiveKey = new SecretKeySpec(receiveKey, "AES");
+        this.sendCount = sendCount;
+        this.receiveCount = receiveCount;
     }
 
     /** The PC's end: seals with the pc->phone key, opens with the phone->pc key. */
@@ -105,11 +113,6 @@ final class RelayCrypto {
      */
     byte[] seal(byte kind, byte[] payload) {
         if (kind != TEXT && kind != BINARY) throw new IllegalArgumentException("unknown frame kind " + kind);
-        return sealUnchecked(kind, payload);
-    }
-
-    /** {@link #seal} without the kind check: a test's way to make a hostile peer's frame. */
-    byte[] sealUnchecked(byte kind, byte[] payload) {
         Objects.requireNonNull(payload, "payload");
         requireAlive();
         if (sendCount >= LIMIT) {
@@ -140,8 +143,8 @@ final class RelayCrypto {
      *                              the instance is dead from then on
      */
     Opened open(byte[] frame) {
-        Objects.requireNonNull(frame, "frame");
         requireAlive();
+        if (frame == null) throw fail("no frame");
         if (frame.length < 1 + TAG_BYTES) throw fail("frame too short");
         if (receiveCount >= LIMIT) throw fail("receive counter exhausted");
         byte[] plain;
@@ -162,12 +165,6 @@ final class RelayCrypto {
         return new Opened(kind, payload);
     }
 
-    /** A test's way to reach the counter limit. */
-    void setCountersForTest(long send, long receive) {
-        this.sendCount = send;
-        this.receiveCount = receive;
-    }
-
     private RelayCryptoException fail(String why) {
         dead = true;
         return new RelayCryptoException(why);
@@ -178,7 +175,7 @@ final class RelayCrypto {
     }
 
     /** 4 zero bytes ‖ the count, 8 bytes big-endian. */
-    private static byte[] nonce(long count) {
+    static byte[] nonce(long count) {
         byte[] nonce = new byte[NONCE_BYTES];
         for (int i = 0; i < 8; i++) nonce[NONCE_BYTES - 1 - i] = (byte) (count >>> (8 * i));
         return nonce;
