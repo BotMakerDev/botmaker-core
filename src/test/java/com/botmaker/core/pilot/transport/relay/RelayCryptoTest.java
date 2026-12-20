@@ -217,10 +217,18 @@ class RelayCryptoTest {
     @Test
     void badKindRefused() {
         RelayCrypto pc = pc();
-        assertThrows(IllegalArgumentException.class, () -> pc.seal((byte) 2, text("x")));
+        assertThrows(IllegalArgumentException.class, () -> pc.seal((byte) 3, text("x")));
         assertThrows(IllegalArgumentException.class, () -> pc.seal((byte) -1, text("x")));
         // A refused seal consumed nothing: the next frame is still the first one.
         assertArrayEquals(text("ok"), phone().open(pc.seal(RelayCrypto.TEXT, text("ok"))).payload());
+    }
+
+    @Test
+    void closeKindRoundTrips() {
+        byte[] notice = text("{\"code\":1008,\"reason\":\"disconnected on the computer\"}");
+        RelayCrypto.Opened opened = phone().open(pc().seal(RelayCrypto.CLOSE, notice));
+        assertEquals(RelayCrypto.CLOSE, opened.kind());
+        assertArrayEquals(notice, opened.payload());
     }
 
     @Test

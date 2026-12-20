@@ -22,7 +22,8 @@ import java.util.Objects;
  *
  * <p>A frame is AES-256-GCM (128-bit tag, no AAD) of {@code kind ‖ payload}, sent as {@code ciphertext ‖ tag}. The
  * nonce is not sent: it is 4 zero bytes ‖ the 8-byte big-endian count of frames already sent in that direction. Both
- * sides count, so a replayed, dropped or reordered frame fails its tag. {@code kind} is 0 (text) or 1 (binary).
+ * sides count, so a replayed, dropped or reordered frame fails its tag. {@code kind} is 0 (text), 1 (binary) or
+ * 2 (close: the UTF-8 JSON {@code {"code":<int>,"reason":"<text>"}} of the far socket's close, ruling R15).
  *
  * <p>Any failure to open ends this instance: every later call throws {@link RelayCryptoException}, because the
  * connection ends. The receive count advances only on success.
@@ -35,6 +36,8 @@ final class RelayCrypto {
 
     static final byte TEXT = 0;
     static final byte BINARY = 1;
+    /** The end of the pipe, with the close code and reason of the socket behind it (R15). */
+    static final byte CLOSE = 2;
 
     static final byte[] PHONE_TO_PC = "botmaker-relay v1 phone->pc".getBytes(StandardCharsets.US_ASCII);
     static final byte[] PC_TO_PHONE = "botmaker-relay v1 pc->phone".getBytes(StandardCharsets.US_ASCII);
@@ -108,11 +111,12 @@ final class RelayCrypto {
     /**
      * Seals one frame: {@code ciphertext ‖ tag} of {@code kind ‖ payload}.
      *
-     * @throws IllegalArgumentException if {@code kind} is neither {@link #TEXT} nor {@link #BINARY} (nothing is used up)
+     * @throws IllegalArgumentException if {@code kind} is not {@link #TEXT}, {@link #BINARY} or {@link #CLOSE} (nothing
+     *                                  is used up)
      * @throws RelayCryptoException     if this instance is dead or the send count is exhausted
      */
     byte[] seal(byte kind, byte[] payload) {
-        if (kind != TEXT && kind != BINARY) throw new IllegalArgumentException("unknown frame kind " + kind);
+        if (!known(kind)) throw new IllegalArgumentException("unknown frame kind " + kind);
         Objects.requireNonNull(payload, "payload");
         requireAlive();
         if (sendCount >= LIMIT) {
@@ -158,11 +162,15 @@ final class RelayCrypto {
             throw fail("frame could not be opened");
         }
         byte kind = plain[0];
-        if (kind != TEXT && kind != BINARY) throw fail("unknown frame kind");
+        if (!known(kind)) throw fail("unknown frame kind");
         receiveCount++;
         byte[] payload = new byte[plain.length - 1];
         System.arraycopy(plain, 1, payload, 0, payload.length);
         return new Opened(kind, payload);
+    }
+
+    private static boolean known(byte kind) {
+        return kind == TEXT || kind == BINARY || kind == CLOSE;
     }
 
     private RelayCryptoException fail(String why) {

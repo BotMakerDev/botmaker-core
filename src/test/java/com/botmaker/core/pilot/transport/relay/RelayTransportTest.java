@@ -304,6 +304,140 @@ class RelayTransportTest {
         assertTrue(opened.baseUrl().endsWith("/p/" + store.relayId()));
     }
 
+    /** Slower backoff than {@link #FAST}, so a test can change the fake relay before ten dials have gone. */
+    private static final RelayClient.Timing PATIENT = new RelayClient.Timing(Duration.ofMillis(200),
+            Duration.ofMillis(60), Duration.ofMillis(120), 10, Duration.ofSeconds(5));
+
+    private RelayTransport patient(PairingStore store) {
+        RelayTransport transport = new RelayTransport(relay.base(), store, PATIENT);
+        closing.add(transport);
+        return transport;
+    }
+
+    @Test
+    void forbiddenKeepsTheIdentity() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        RelayTransport transport = patient(store);
+        assertTrue(transport.open(port()).ok());
+        String id = store.relayId();
+        String secret = store.relaySecret();
+        int dials = relay.controlDials();
+
+        // A WAF or CrowdSec block answers 403: no sign the relay forgot this PC (ruling R16).
+        relay.controlStatus = 403;
+        relay.kick(id);
+        await(() -> relay.controlDials() >= dials + 3, "the PC dials again through the 403s");
+
+        assertEquals(1, relay.registrations(), "a 403 never registers a new identity");
+        assertEquals(id, store.relayId());
+        assertEquals(secret, store.relaySecret());
+
+        relay.controlStatus = 0;
+        await(() -> relay.connected(id), "back on the same identity once the block lifts");
+        assertEquals(1, relay.registrations());
+        assertFalse(transport.lost().toCompletableFuture().isDone());
+    }
+
+    @Test
+    void failedRegistrationKeepsTheOldIdentity() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        RelayTransport transport = patient(store);
+        assertTrue(transport.open(port()).ok());
+        String old = store.relayId();
+        String oldSecret = store.relaySecret();
+
+        // The relay forgot the PC (401), and registering again is refused, first by a 403, then by a 429.
+        relay.forget(old);
+        for (int status : new int[]{403, 429}) {
+            relay.registerStatus = status;
+            int dials = relay.controlDials();
+            if (status == 403) relay.kick(old);
+            await(() -> relay.controlDials() >= dials + 2, "the PC tries again after a " + status);
+            assertEquals(old, store.relayId(), "a failed registration keeps the old id (" + status + ")");
+            assertEquals(oldSecret, store.relaySecret(), "and the old secret (" + status + ")");
+            assertEquals(1, relay.registrations());
+        }
+
+        relay.registerStatus = 0;
+        await(() -> !old.equals(store.relayId()) && relay.connected(store.relayId()), "a new pair, written once it came");
+        assertNotEquals(oldSecret, store.relaySecret());
+        assertFalse(transport.lost().toCompletableFuture().isDone());
+    }
+
+    @Test
+    void socketsThatDropAtOnceAreLost() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        RelayTransport transport = transport(store);
+        assertTrue(transport.open(port()).ok());
+        int dials = relay.controlDials();
+
+        // Every new control socket opens, then drops before it proved itself: each counts as a failed dial.
+        relay.flap = true;
+        relay.kick(store.relayId());
+
+        transport.lost().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertTrue(relay.controlDials() - dials >= FAST.maxFailures() - 1,
+                "lost after about ten dials: " + (relay.controlDials() - dials));
+    }
+
+    @Test
+    void forgetPushOwedFromAResetWhileOffIsSentOnConnect() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        store.relayForgetPush(true); // as Pilot.resetToken leaves it with no relay link up
+
+        RelayTransport transport = transport(store);
+        assertTrue(transport.open(port()).ok());
+
+        await(() -> relay.forgetPushes(store.relayId()) == 1, "the owed forget-push goes on the first control socket");
+        await(() -> !store.relayForgetPush(), "and is no longer owed once sent");
+    }
+
+    @Test
+    void disconnectOnThePcReachesThePhoneAsACloseFrame() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        Paired pilot = openPilot(store);
+        String[] secrets = secretsOf(pilot.link());
+        TestPhone phone = TestPhone.connect(phones, relay.base(), pilot.pcId(), Base64.getUrlDecoder().decode(secrets[1]));
+        phone.sendToken(secrets[0]);
+        assertNotNull(phone.nextText("runs"));
+        await(() -> server.connected().size() == 1, "the phone shows as connected");
+
+        server.disconnect(server.connected().get(0).id());
+
+        assertEquals("{\"code\":1008,\"reason\":\"disconnected on the computer\"}",
+                phone.closeNotice.get(10, TimeUnit.SECONDS), "the phone hears why, before its socket closes (R15)");
+        phone.closed.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void aSlowRelayHoldsTheLocalServerBack() throws Exception {
+        PairingStore store = PairingStore.inMemory();
+        try (FloodPilot flood = new FloodPilot()) {
+            RelayClient client = new RelayClient(relay.base(), store, FAST);
+            closing.add(client::close);
+            String pcId = client.open(flood.port());
+            TestPhone phone = TestPhone.connect(phones, relay.base(), pcId, Base64.getUrlDecoder().decode(client.key()));
+            phone.sendToken("any");
+            assertNotNull(phone.nextText("runs"), "the flood started");
+            await(() -> client.bridges().size() == 1, "one bridge");
+            PhoneBridge bridge = client.bridges().iterator().next();
+
+            // The relay stops reading the PC's data socket: the bridge must stop reading the local server.
+            relay.stallData = true;
+            long seen;
+            long now = bridge.localMessages.get();
+            do {
+                seen = now;
+                Thread.sleep(500);
+                now = bridge.localMessages.get();
+            } while (now != seen);
+
+            assertTrue(bridge.maxInFlight.get() <= 1, "at most one sealed frame in flight: " + bridge.maxInFlight.get());
+            assertTrue(now < FloodPilot.FRAMES, "the bridge stopped reading the local server: " + now);
+            assertTrue(flood.written.get() < FloodPilot.FRAMES, "and the server's sends backed up: " + flood.written.get());
+        }
+    }
+
     @Test
     void timingBacksOffFromOneSecondToAMinute() {
         RelayClient.Timing timing = RelayClient.Timing.DEFAULT;

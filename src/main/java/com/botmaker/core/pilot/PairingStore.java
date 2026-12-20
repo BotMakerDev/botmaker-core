@@ -34,6 +34,14 @@ public interface PairingStore {
 
     void relayKey(String key);
 
+    /**
+     * Whether the relay still has to be told {@code forget-push}: a token reset happened while no relay link was up,
+     * so the next one sends it. Cleared once sent.
+     */
+    boolean relayForgetPush();
+
+    void relayForgetPush(boolean owed);
+
     /** A store that forgets with the process. */
     static PairingStore inMemory() {
         return new PairingStore() {
@@ -42,6 +50,17 @@ public interface PairingStore {
             private volatile String relayId;
             private volatile String relaySecret;
             private volatile String relayKey;
+            private volatile boolean relayForgetPush;
+
+            @Override
+            public boolean relayForgetPush() {
+                return relayForgetPush;
+            }
+
+            @Override
+            public void relayForgetPush(boolean owed) {
+                relayForgetPush = owed;
+            }
 
             @Override
             public String relayId() {

@@ -11,7 +11,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What the pilot keeps between runs: the default way, the saved choice, and the relay identity. */
 class PilotPreferencesTest {
@@ -90,5 +92,9 @@ class PilotPreferencesTest {
         assertNull(preferences.relayKey(), "a reset revokes the end-to-end key with the token");
         assertEquals("id1", preferences.relayId(), "the PC keeps its identity at the relay");
         assertEquals("secret1", preferences.relaySecret());
+        assertTrue(PilotPreferences.in(dir.resolve(PilotPreferences.NAME)).relayForgetPush(),
+                "a reset while off owes the relay a forget-push, kept across a restart");
+        preferences.relayForgetPush(false);
+        assertFalse(PilotPreferences.in(dir.resolve(PilotPreferences.NAME)).relayForgetPush());
     }
 }

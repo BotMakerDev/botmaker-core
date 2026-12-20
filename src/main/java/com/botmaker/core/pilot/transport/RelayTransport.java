@@ -36,7 +36,13 @@ import java.util.concurrent.CompletionStage;
  *       ({@link com.botmaker.core.pilot.PilotServer#BAD_TOKEN} with {@code BAD_TOKEN_REASON}), and a token reset on
  *       this PC: the PC sends {@code refused{connId}} and the relay closes the phone with 1008 {@code "The PC
  *       refused"}. The relay does not pass the PC's reason on, so the phone shows the copy itself on that close:
- *       {@code The pairing changed: scan the code again.} Any other end reaches the phone as the relay's 1000.</li>
+ *       {@code The pairing changed: scan the code again.}</li>
+ *   <li><b>Kind 2, close (ruling R15).</b> When the local server closes the phone's socket for any other reason (a
+ *       disconnect on the PC: 1008 {@code "disconnected on the computer"}; a stop: 1001), the PC seals one frame of
+ *       kind 2 whose UTF-8 JSON payload is {@code {"code":<int>,"reason":"<text>"}}, the local close's code and
+ *       reason, and then ends the pipe. The phone acts on that code and reason as if the server had closed it
+ *       directly. Not sent on a refusal (above), nor when the PC itself ended the bridge. A kind-2 frame from the
+ *       phone ends the bridge. Any end without one reaches the phone as the relay's 1000.</li>
  * </ol>
  *
  * <p>Both directions are bounded: the bridge reads the next frame of one side only after the other side took the

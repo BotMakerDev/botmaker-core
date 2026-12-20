@@ -504,6 +504,7 @@ public final class PilotServer implements AutoCloseable {
                 clients.put(opened, client);
             }
             phonesChanged.run();
+            // Nothing is sent before the token passed: the relay bridge takes this first message as "paired".
             client.out.text(PilotMessages.inputJson(PilotInputService.Kind.wireNames()));
             // The runs, the run state to render at once, and the run's recent trace, so a phone that connects
             // mid-run opens on context, not blank.

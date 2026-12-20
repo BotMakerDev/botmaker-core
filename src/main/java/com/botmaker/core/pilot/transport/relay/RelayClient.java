@@ -42,9 +42,10 @@ import java.util.regex.Pattern;
  * <p>The control socket is pinged every {@link Timing#ping}. When it drops, it is dialled again after a backoff of
  * {@link Timing#firstBackoff}, doubling to {@link Timing#maxBackoff}, each wait with up to half taken off at random.
  * {@link #lost} completes on {@code replaced} (another core took this PC's place: it is never dialled again), after
- * {@link Timing#maxFailures} failed dials in a row (a success resets the count), or when the relay no longer knows
- * this PC and registering it again fails. A 401 or 403 on the control socket means the identity is gone: it is
- * cleared and registered once more.
+ * {@link Timing#maxFailures} failed dials in a row, or when a freshly registered identity is refused at once. A
+ * socket that drops before it proved itself (a message or a pong, or one {@link Timing#ping} up) counts as a failed
+ * dial; one that proved itself resets the count. Only a 401 means the identity is gone (ruling R16): the PC registers
+ * again, and keeps its old id and secret until a new pair came back; a 403, a 429 or a 5xx is a failed dial.
  *
  * <p>Nothing secret is logged or put in a message: the PC's secret, the relay key, the token and what phones send stay
  * out of every log line, exception and {@link #toString}. Ids, close codes and counts only.
@@ -122,7 +123,6 @@ public final class RelayClient implements AutoCloseable {
     private Control control;
     private int failures;
     private boolean ended;
-    private boolean forgetPending;
     private int port;
 
     public RelayClient(URI base, PairingStore store, Timing timing) {
@@ -211,17 +211,20 @@ public final class RelayClient implements AutoCloseable {
 
     /** The token was reset: the relay forgets this PC's push registrations, and every bridged phone is refused. */
     public void tokenReset() {
+        // Owed until the relay took it: a control socket that is down, or whose send fails, sends it on the next one.
+        store.relayForgetPush(true);
         Control now;
         synchronized (lock) {
             now = control;
-            if (now == null) forgetPending = true;
         }
-        if (now != null && !now.send(RelayMessages.forgetPush())) {
-            synchronized (lock) {
-                forgetPending = true;
-            }
-        }
+        if (now != null) sendForget(now);
         bridges.forEach(bridge -> bridge.refuse("token reset"));
+    }
+
+    /** Sends the owed {@code forget-push} on {@code to}; only a completed send clears the debt. */
+    private void sendForget(Control to) {
+        to.send(RelayMessages.forgetPush(), Callback.from(() -> store.relayForgetPush(false),
+                failure -> store.relayForgetPush(true)));
     }
 
     @Override
@@ -278,8 +281,10 @@ public final class RelayClient implements AutoCloseable {
     }
 
     /**
-     * Dials the control socket with the kept identity, registering one first if there is none. A 401 or 403 means the
-     * relay forgot this PC: it registers once more, and a failure then is fatal.
+     * Dials the control socket with the kept identity, registering one first if there is none. Only a 401 means the
+     * relay forgot this PC (ruling R16): it registers again, and the old id and secret are replaced only once a new pair
+     * came back. A 403 (Cloudflare's WAF, CrowdSec's bouncer), a 429 or a 5xx is an ordinary failure, and so is a
+     * registration that fails: the kept identity stays, so no phone loses its pairing to a passing block.
      */
     private Control connectOrRenew() throws Failure {
         String id = store.relayId();
@@ -292,13 +297,7 @@ public final class RelayClient implements AutoCloseable {
             return connect(id, secret);
         } catch (Gone gone) {
             Diag.warn(TAG, "relay: the relay no longer knows PC " + id + "; registering again");
-            store.relayId(null);
-            store.relaySecret(null);
-            try {
-                register();
-            } catch (Failure failure) {
-                throw new Failure(failure.getMessage(), true);
-            }
+            register();
             return connectAsNew();
         }
     }
@@ -351,7 +350,7 @@ public final class RelayClient implements AutoCloseable {
         Diag.info(TAG, "relay: registered as PC " + id);
     }
 
-    /** The relay refused the PC's identity (401 or 403). */
+    /** The relay does not know the PC's identity (401). */
     private static final class Gone extends Exception {
         Gone() {
             super(null, null, false, false);
@@ -380,7 +379,7 @@ public final class RelayClient implements AutoCloseable {
             return dialled;
         } catch (ExecutionException e) {
             int status = statusOf(e.getCause());
-            if (status == 401 || status == 403) throw new Gone();
+            if (status == 401) throw new Gone();
             Diag.info(TAG, "relay: control socket of PC " + id + " not opened ("
                     + (status > 0 ? "HTTP " + status : e.getCause().getClass().getSimpleName()) + ")");
             throw new Failure(UNREACHABLE, false);
@@ -409,33 +408,60 @@ public final class RelayClient implements AutoCloseable {
         return 0;
     }
 
-    /** {@code opened} is the control socket now; a forget-push asked for while none was open goes first. */
+    /**
+     * {@code opened} is the control socket now; a forget-push owed goes first. The failure count is reset only once the
+     * socket proves itself ({@link #confirm}), so one that opens and drops at once still adds up to {@link #lost}.
+     */
     private void adopt(Control opened) {
-        boolean forget;
-        boolean dropped;
+        boolean stopped;
+        boolean dropped = false;
         synchronized (lock) {
-            if (ended) {
-                dropped = false;
-                forget = false;
-            } else {
+            stopped = ended;
+            if (!stopped) {
                 dropped = opened.gone;
                 if (!dropped) {
                     control = opened;
-                    failures = 0;
+                    try {
+                        if (timer != null) {
+                            timer.schedule(() -> confirm(opened), timing.ping().toNanos(), TimeUnit.NANOSECONDS);
+                        }
+                    } catch (RejectedExecutionException closing) {
+                        // Closed meanwhile.
+                    }
                 }
-                forget = !dropped && forgetPending;
-                if (forget) forgetPending = false;
             }
         }
-        if (ended()) {
+        if (stopped) {
             opened.close();
         } else if (dropped) {
-            redialLater();
-        } else if (forget && !opened.send(RelayMessages.forgetPush())) {
-            synchronized (lock) {
-                forgetPending = true;
-            }
+            if (countFailure(opened)) redialLater();
+        } else if (store.relayForgetPush()) {
+            sendForget(opened);
         }
+    }
+
+    /** {@code proven} heard from the relay, or stayed up one ping interval: the dials start counting from 0 again. */
+    private void confirm(Control proven) {
+        synchronized (lock) {
+            if (proven.confirmed) return;
+            proven.confirmed = true;
+            if (control == proven) failures = 0;
+        }
+    }
+
+    /**
+     * Counts a socket that dropped before it proved itself as a failed dial; true when dialling goes on, false when
+     * that made {@link Timing#maxFailures} and the relay is lost.
+     */
+    private boolean countFailure(Control was) {
+        int count;
+        synchronized (lock) {
+            if (was.confirmed) return true;
+            count = ++failures;
+        }
+        if (count < timing.maxFailures()) return true;
+        lose(count + " dials failed");
+        return false;
     }
 
     private boolean ended() {
@@ -452,7 +478,7 @@ public final class RelayClient implements AutoCloseable {
             control = null;
         }
         Diag.info(TAG, "relay: control socket of PC " + store.relayId() + " closed (" + status + "); dialling again");
-        redialLater();
+        if (countFailure(was)) redialLater();
     }
 
     private void redialLater() {
@@ -598,6 +624,11 @@ public final class RelayClient implements AutoCloseable {
         bridges.remove(bridge);
     }
 
+    /** The phones bridged now. */
+    Set<PhoneBridge> bridges() {
+        return Set.copyOf(bridges);
+    }
+
     @Override
     public String toString() {
         boolean connected;
@@ -614,6 +645,8 @@ public final class RelayClient implements AutoCloseable {
         private volatile boolean abandoned;
         /** Guarded by the client's lock: this socket closed or failed. */
         boolean gone;
+        /** Guarded by the client's lock: the relay answered on it, or it stayed up one ping interval. */
+        boolean confirmed;
 
         @Override
         public void onWebSocketOpen(Session opened) {
@@ -622,7 +655,13 @@ public final class RelayClient implements AutoCloseable {
         }
 
         @Override
+        public void onWebSocketPong(ByteBuffer payload) {
+            confirm(this);
+        }
+
+        @Override
         public void onWebSocketText(String text) {
+            confirm(this);
             switch (RelayMessages.type(text)) {
                 case "incoming" -> {
                     String connId = RelayMessages.field(text, "connId");
@@ -656,6 +695,16 @@ public final class RelayClient implements AutoCloseable {
             if (open == null || !open.isOpen()) return false;
             open.sendText(text, Callback.NOOP);
             return true;
+        }
+
+        /** Sends {@code text}; {@code done} hears whether it went, a socket that is not open failing it at once. */
+        void send(String text, Callback done) {
+            Session open = session;
+            if (open == null || !open.isOpen()) {
+                done.fail(new IllegalStateException("not open"));
+                return;
+            }
+            open.sendText(text, done);
         }
 
         void ping() {

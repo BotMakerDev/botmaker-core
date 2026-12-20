@@ -219,7 +219,9 @@ public final class Pilot implements AutoCloseable {
         } else {
             on.resetToken();
         }
-        // The relay forgets this PC's push registrations and cuts every phone it bridges, even one mid-pairing.
+        // The relay forgets this PC's push registrations and cuts every phone it bridges, even one mid-pairing. With no
+        // relay link up now, the next one owes it the forget-push.
+        if (via == null || via.kind() != TransportKind.RELAY) preferences.relayForgetPush(true);
         if (via != null) via.tokenReset();
         changed();
     }

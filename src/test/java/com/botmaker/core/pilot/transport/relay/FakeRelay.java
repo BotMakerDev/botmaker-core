@@ -26,7 +26,9 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -60,6 +62,16 @@ final class FakeRelay implements AutoCloseable {
     private final Map<String, AtomicInteger> controlOpens = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> forgetPushes = new ConcurrentHashMap<>();
     private final AtomicInteger registrations = new AtomicInteger();
+    private final AtomicInteger controlDials = new AtomicInteger();
+
+    /** When not 0, every control socket upgrade is answered with this status (a WAF's 403, a 429, a 503). */
+    volatile int controlStatus;
+    /** When not 0, every registration is answered with this status. */
+    volatile int registerStatus;
+    /** Control sockets open and are closed at once (1011), as a relay that crashes on each one would. */
+    volatile boolean flap;
+    /** The PC's data sockets stop reading, so what the PC sends piles up in it (backpressure). */
+    volatile boolean stallData;
 
     // Guarded by this.
     private final Map<String, Control> controls = new HashMap<>();
@@ -83,6 +95,12 @@ final class FakeRelay implements AutoCloseable {
             container.setMaxBinaryMessageSize(4 * 1024 * 1024);
             container.setMaxTextMessageSize(4 * 1024 * 1024);
             container.addMapping("/relay/pc", (request, response, callback) -> {
+                controlDials.incrementAndGet();
+                int forced = controlStatus;
+                if (forced != 0) {
+                    Response.writeError(request, response, callback, forced);
+                    return null;
+                }
                 String pcId = authorized(request, response, callback);
                 return pcId == null ? null : new Control(pcId);
             });
@@ -114,6 +132,11 @@ final class FakeRelay implements AutoCloseable {
                     return true;
                 }
                 if ("/relay/register".equals(path) && "POST".equals(request.getMethod())) {
+                    int forced = registerStatus;
+                    if (forced != 0) {
+                        Response.writeError(request, response, callback, forced);
+                        return true;
+                    }
                     String pcId = pcId();
                     String secret = secret();
                     secrets.put(pcId, secret);
@@ -153,6 +176,11 @@ final class FakeRelay implements AutoCloseable {
 
     int registrations() {
         return registrations.get();
+    }
+
+    /** Control socket upgrades asked for, refused ones included. */
+    int controlDials() {
+        return controlDials.get();
     }
 
     int controlOpens(String pcId) {
@@ -231,6 +259,12 @@ final class FakeRelay implements AutoCloseable {
         @Override
         public void onWebSocketOpen(Session opened) {
             session = opened;
+            if (flap) {
+                // Shortly after the PC took the socket as open, well inside one ping interval.
+                CompletableFuture.delayedExecutor(30, TimeUnit.MILLISECONDS)
+                        .execute(() -> opened.close(StatusCode.SERVER_ERROR, "Flapping", Callback.NOOP));
+                return;
+            }
             Control old;
             List<Phone> orphans;
             synchronized (FakeRelay.this) {
@@ -303,8 +337,11 @@ final class FakeRelay implements AutoCloseable {
         return out;
     }
 
-    /** One end of a pipe: forwards binary unread and one hello. */
-    abstract class End implements Session.Listener.AutoDemanding {
+    /**
+     * One end of a pipe: forwards binary unread and one hello. It reads one frame at a time (explicit demand), so a
+     * {@link #stallData stalled} data end stops reading and its PC's sends back up.
+     */
+    abstract class End implements Session.Listener {
         volatile Session session;
         private boolean helloSeen;
 
@@ -315,8 +352,19 @@ final class FakeRelay implements AutoCloseable {
             return false;
         }
 
+        /** Whether this end reads on now. */
+        boolean reading() {
+            return true;
+        }
+
+        void more() {
+            Session open = session;
+            if (open != null && reading()) open.demand();
+        }
+
         @Override
         public void onWebSocketText(String text) {
+            more();
             if (!isHello(text)) return;
             synchronized (this) {
                 if (helloSeen) {
@@ -335,6 +383,7 @@ final class FakeRelay implements AutoCloseable {
             byte[] copy = new byte[payload.remaining()];
             payload.get(copy);
             callback.succeed();
+            more();
             if (hold(copy)) return;
             End to = peer();
             if (to != null) to.session.sendBinary(ByteBuffer.wrap(copy), Callback.NOOP);
@@ -374,6 +423,7 @@ final class FakeRelay implements AutoCloseable {
         @Override
         public void onWebSocketOpen(Session opened) {
             session = opened;
+            opened.demand();
             Control link;
             synchronized (FakeRelay.this) {
                 link = controls.get(pcId);
@@ -446,6 +496,12 @@ final class FakeRelay implements AutoCloseable {
         public void onWebSocketOpen(Session opened) {
             session = opened;
             phone.attach();
+            opened.demand();
+        }
+
+        @Override
+        boolean reading() {
+            return !stallData;
         }
 
         @Override

@@ -36,6 +36,7 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     private static final String RELAY_ID = "relayId";
     private static final String RELAY_SECRET = "relaySecret";
     private static final String RELAY_KEY = "relayKey";
+    private static final String RELAY_FORGET_PUSH = "relayForgetPush";
 
     /** The file, or {@code null} for a store that forgets with the process. */
     private final Path file;
@@ -109,6 +110,16 @@ public final class PilotPreferences implements PairingStore, FunnelMarker {
     @Override
     public void relayKey(String key) {
         put(RELAY_KEY, key);
+    }
+
+    @Override
+    public boolean relayForgetPush() {
+        return "true".equals(get(RELAY_FORGET_PUSH));
+    }
+
+    @Override
+    public void relayForgetPush(boolean owed) {
+        put(RELAY_FORGET_PUSH, owed ? "true" : null);
     }
 
     private String text(String key) {

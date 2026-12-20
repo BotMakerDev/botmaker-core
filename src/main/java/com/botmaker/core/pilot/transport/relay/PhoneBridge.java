@@ -7,6 +7,7 @@ import com.botmaker.core.pilot.PilotServer;
 import com.botmaker.shared.Diag;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.client.ClientUpgradeRequest;
@@ -20,6 +21,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * One phone, bridged: the PC's data socket at the relay ({@code /relay/pc/{connId}}) on one side, the local Pilot
@@ -34,9 +37,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>A frame that does not open, a first frame that is no token, a token the server refuses
  * ({@link PilotServer#BAD_TOKEN} with {@link PilotServer#BAD_TOKEN_REASON}), or a token reset: the PC sends
  * {@code refused}, and the relay closes the phone with 1008, which the phone shows as {@link #PAIRING_CHANGED}.
+ * Any other close of the local socket that the bridge did not cause itself reaches the phone first as a sealed
+ * {@link RelayCrypto#CLOSE} frame (ruling R15), {@code {"code":<int>,"reason":"<text>"}}, then the pipe ends: the
+ * phone tells "disconnected on the computer" (1008) from a dropped link.
  * Nothing the phone sent, nor the token or the key, is logged.
  */
 final class PhoneBridge {
+
+    /** The local socket's message cap: a sealed frame (17 bytes more) stays under the relay's own. */
+    static final int LOCAL_MAX_MESSAGE = RelayClient.MAX_MESSAGE - 64;
 
     /**
      * The copy for a refused phone (the plan's constraint). The relay closes the phone with its own reason ("The PC
@@ -57,6 +66,16 @@ final class PhoneBridge {
     private final AtomicBoolean ended = new AtomicBoolean();
     private final AtomicBoolean refused = new AtomicBoolean();
     private final AtomicBoolean paired = new AtomicBoolean();
+    /** The bridge closed the local socket itself: its close is no news for the phone. */
+    private final AtomicBoolean closedLocal = new AtomicBoolean();
+    /** Seals and sends in one step, so the frame counter and the send order agree. */
+    private final Object sealLock = new Object();
+
+    /** Sealed frames sent to the relay whose send has not completed; never more than one. */
+    final AtomicInteger inFlight = new AtomicInteger();
+    final AtomicInteger maxInFlight = new AtomicInteger();
+    /** Messages read from the local server. */
+    final AtomicLong localMessages = new AtomicLong();
 
     private volatile Session data;
     private volatile Session local;
@@ -97,7 +116,7 @@ final class PhoneBridge {
     void refuse(String why) {
         if (ended.get() || !refused.compareAndSet(false, true)) return;
         Diag.info(RelayClient.TAG, "relay: phone " + connId + " refused (" + why + ")");
-        close(local, 1000, "Refused");
+        closeLocal("Refused");
         if (relay.sendControl(RelayMessages.refused(connId))) {
             relay.later(this::end, REFUSE_GRACE);
         } else {
@@ -109,8 +128,51 @@ final class PhoneBridge {
     void end() {
         if (!ended.compareAndSet(false, true)) return;
         close(data, 1000, refused.get() ? PAIRING_CHANGED : "The PC closed the link");
-        close(local, 1000, "Closed");
+        closeLocal("Closed");
         relay.ended(this);
+    }
+
+    private void closeLocal(String reason) {
+        closedLocal.set(true);
+        close(local, 1000, reason);
+    }
+
+    /**
+     * Seals {@code bytes} as {@code kind} and sends it to the phone; {@code then} runs once the relay took it, and a
+     * failed send ends the pipe.
+     */
+    private void seal(byte kind, byte[] bytes, Runnable then) {
+        Session to = data;
+        RelayCrypto keys = crypto;
+        if (to == null || keys == null || !to.isOpen()) {
+            end();
+            return;
+        }
+        synchronized (sealLock) {
+            byte[] sealed;
+            try {
+                sealed = keys.seal(kind, bytes);
+            } catch (RuntimeException e) {
+                end();
+                return;
+            }
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            to.sendBinary(ByteBuffer.wrap(sealed), Callback.from(() -> {
+                inFlight.decrementAndGet();
+                then.run();
+            }, failure -> {
+                inFlight.decrementAndGet();
+                end();
+            }));
+        }
+    }
+
+    /** {@code {"code":…,"reason":"…"}}, the payload of a {@link RelayCrypto#CLOSE} frame. */
+    static byte[] closeNotice(int code, String reason) {
+        ObjectNode notice = JSON.createObjectNode();
+        notice.put("code", code);
+        notice.put("reason", reason == null ? "" : reason);
+        return notice.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     /** Keeps the data socket alive past the relay's idle timeout. */
@@ -123,9 +185,10 @@ final class PhoneBridge {
         if (session != null && session.isOpen()) session.close(status, reason, Callback.NOOP);
     }
 
+    /** Reads on after a refusal too, dropping what comes, so the relay's close is read at once. */
     private void demandData() {
         Session open = data;
-        if (open != null && !ended.get() && !refused.get()) open.demand();
+        if (open != null && !ended.get()) open.demand();
     }
 
     private void demandLocal() {
@@ -183,13 +246,13 @@ final class PhoneBridge {
         @Override
         public void onWebSocketText(String message) {
             byte[] phoneSalt = RelayMessages.helloSalt(message);
-            if (phoneSalt != null && crypto == null) {
+            if (phoneSalt != null && crypto == null && !refused.get()) {
                 byte[] key = relay.keyBytes();
                 if (key == null) {
                     refuse("no key");
-                    return;
+                } else {
+                    crypto = RelayCrypto.pcSide(key, phoneSalt, pcSalt);
                 }
-                crypto = RelayCrypto.pcSide(key, phoneSalt, pcSalt);
             }
             demandData();
         }
@@ -199,6 +262,11 @@ final class PhoneBridge {
             byte[] frame = new byte[payload.remaining()];
             payload.get(frame);
             callback.succeed();
+            if (refused.get()) {
+                // Dropped unread; reading on lets the relay's close in at once.
+                demandData();
+                return;
+            }
             RelayCrypto keys = crypto;
             if (keys == null) {
                 refuse("a frame before the hello");
@@ -223,7 +291,7 @@ final class PhoneBridge {
                 return;
             }
             Session to = local;
-            if (to == null || !to.isOpen()) {
+            if (to == null || !to.isOpen() || opened.kind() == RelayCrypto.CLOSE) {
                 end();
                 return;
             }
@@ -254,9 +322,11 @@ final class PhoneBridge {
         public void onWebSocketOpen(Session opened) {
             local = opened;
             if (ended.get() || refused.get()) {
-                opened.close();
+                closeLocal("Closed");
                 return;
             }
+            opened.setMaxTextMessageSize(LOCAL_MAX_MESSAGE);
+            opened.setMaxBinaryMessageSize(LOCAL_MAX_MESSAGE);
             opened.demand();
             demandData();
         }
@@ -278,20 +348,8 @@ final class PhoneBridge {
 
         private void forward(byte kind, byte[] bytes) {
             if (refused.get()) return; // what the server still says after a refusal goes nowhere
-            Session to = data;
-            RelayCrypto keys = crypto;
-            if (to == null || keys == null || !to.isOpen()) {
-                end();
-                return;
-            }
-            byte[] sealed;
-            try {
-                sealed = keys.seal(kind, bytes);
-            } catch (RuntimeException e) {
-                end();
-                return;
-            }
-            to.sendBinary(ByteBuffer.wrap(sealed), Callback.from(PhoneBridge.this::demandLocal, failure -> end()));
+            localMessages.incrementAndGet();
+            seal(kind, bytes, PhoneBridge.this::demandLocal);
         }
 
         @Override
@@ -299,9 +357,14 @@ final class PhoneBridge {
             callback.succeed();
             if (status == PilotServer.BAD_TOKEN && PilotServer.BAD_TOKEN_REASON.equals(reason)) {
                 refuse("the server refused the token");
-            } else if (!refused.get()) {
-                // A refusal closed this side itself: the relay ends the pair, so the phone gets its 1008 first.
+            } else if (refused.get()) {
+                return; // a refusal closed this side itself: the relay ends the pair, so the phone gets its 1008 first
+            } else if (closedLocal.get() || ended.get()) {
                 end();
+            } else {
+                // The server ended it (a disconnect on the PC, a stop): the phone hears why before the pipe goes (R15).
+                Diag.info(RelayClient.TAG, "relay: local socket of phone " + connId + " closed (" + status + ")");
+                seal(RelayCrypto.CLOSE, closeNotice(status, reason), PhoneBridge.this::end);
             }
         }
 

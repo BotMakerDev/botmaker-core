@@ -41,6 +41,8 @@ public final class TestPhone implements Session.Listener.AutoDemanding {
     final CompletableFuture<Void> keyed = new CompletableFuture<>();
     /** The close code and reason, as {@code "1008 The PC refused"}. */
     final CompletableFuture<String> closed = new CompletableFuture<>();
+    /** The payload of a kind-2 (close) frame that arrived while the socket was still open. */
+    final CompletableFuture<String> closeNotice = new CompletableFuture<>();
 
     private TestPhone(byte[] key) {
         this.key = key;
@@ -82,7 +84,11 @@ public final class TestPhone implements Session.Listener.AutoDemanding {
         payload.get(frame);
         callback.succeed();
         try {
-            frames.add(crypto.open(frame));
+            RelayCrypto.Opened opened = crypto.open(frame);
+            if (opened.kind() == RelayCrypto.CLOSE && !closed.isDone()) {
+                closeNotice.complete(new String(opened.payload(), StandardCharsets.UTF_8));
+            }
+            frames.add(opened);
         } catch (RuntimeException e) {
             session.close(1008, "bad frame", Callback.NOOP);
         }
