@@ -12,6 +12,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Every mvn of every job resolves through Google's mirror of Central first, and the resolver waits out a 429 rather
+# than failing (the umbrella's tools/ci/maven-settings.xml, copied here; the sluice gate ci-maven checks both).
+env:
+  MAVEN_ARGS: -gs ${{ github.workspace }}/.github/maven-settings.xml -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=5000 -Daether.connector.http.retryHandler.intervalMax=60000
+
 jobs:
   build:
     runs-on: ubuntu-latest
