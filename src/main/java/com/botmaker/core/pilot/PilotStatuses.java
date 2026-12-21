@@ -34,11 +34,10 @@ final class PilotStatuses {
     static final long PICTURE_MAX = 512 * 1024;
 
     private final Map<String, Optional<PilotMessages.Picture>> read = new HashMap<>();
-    /** The ids of the asks the last {@link #messages} put in a message: the ones a phone is shown. */
-    private Set<Long> shown = Set.of();
+    private PilotWakes.NeedsUser shown = PilotWakes.NeedsUser.NOTHING;
 
-    /** The ids of the asks the last {@link #messages} sent to phones, so a caller can tell a new one from a kept one. */
-    Set<Long> shownAsks() {
+    /** What the last {@link #messages} put in a message that needs the user. */
+    PilotWakes.NeedsUser needsUser() {
         return shown;
     }
 
@@ -59,16 +58,23 @@ final class PilotStatuses {
         }
         Set<String> used = new HashSet<>();
         Set<Long> drawn = new HashSet<>();
+        Map<PilotWakes.Wait, String> waits = new HashMap<>();
         Map<String, String> messages = new LinkedHashMap<>();
         for (PilotRuns.Listed run : live) {
-            List<PilotMessages.Card> cards = cards(statuses.getOrDefault(run.id(), Map.of()), folder, used);
+            Map<String, StoredStatus> told = statuses.getOrDefault(run.id(), Map.of());
+            List<PilotMessages.Card> cards = cards(told, folder, used);
+            told.forEach((plugin, status) -> {
+                if (!status.waits() || status.headline().isEmpty()) return;
+                waits.put(PilotWakes.Wait.of(run.id(), plugin, status),
+                        status.pictures().isEmpty() ? "" : status.pictures().getFirst().caption());
+            });
             CoreEvent.InputAsked ask = askOf.remove(run.id());
             if (cards.isEmpty() && ask == null) continue;
             messages.put(run.id(), PilotMessages.statusJson(run.id(), cards, wire(ask, drawn)));
         }
         askOf.forEach((run, ask) -> messages.put(run, PilotMessages.statusJson(run, List.of(), wire(ask, drawn))));
         read.keySet().retainAll(used);
-        shown = Set.copyOf(drawn);
+        shown = new PilotWakes.NeedsUser(Set.copyOf(drawn), Map.copyOf(waits));
         return messages;
     }
 

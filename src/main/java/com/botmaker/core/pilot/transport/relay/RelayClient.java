@@ -174,12 +174,16 @@ public final class RelayClient implements AutoCloseable {
      * Tells the relay to push this PC's phones, if the control socket is up and no wake went in the last
      * {@link #WAKE_GAP}. Otherwise the wake is dropped, never queued: it would be stale by the time a socket came back,
      * and a dropped one does not use up the minute.
+     *
+     * @return whether the wake was sent
      */
-    public void wake() {
+    public boolean wake() {
         synchronized (wakeLock) {
             long now = nanos.getAsLong();
-            if (wokenAt != null && now - wokenAt < WAKE_GAP.toNanos()) return;
-            if (sendControl(RelayMessages.wake())) wokenAt = now;
+            if (wokenAt != null && now - wokenAt < WAKE_GAP.toNanos()) return false;
+            if (!sendControl(RelayMessages.wake())) return false;
+            wokenAt = now;
+            return true;
         }
     }
 

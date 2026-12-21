@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A run that waits on its user wakes the phone** (2026-12-21): the Remote Pilot pushed a closed phone for a question
+  only, so a page such as Google's "tap 45 on your phone" sent nothing. A status that waits now pushes too
+  (`PilotWakes`), once per run, words and picture caption, so a resent number pushes again and a blank frame between
+  two looks does not. The cap of one push a minute stays, but a push it held back, or one the relay's link lost, now
+  goes once it can while the question or the wait is still open; it was dropped before.
 - `BmkExportTest` asks no network: `BmkExport` takes the `Central` it asks (package-private overloads), and the test
   gives one that serves nothing. It failed CI on Maven Central's 429.
 - The Remote Pilot's watchers hear changes in the order they happened: each change is taken and queued under one

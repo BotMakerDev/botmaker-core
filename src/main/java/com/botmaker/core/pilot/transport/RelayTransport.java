@@ -127,8 +127,8 @@ public final class RelayTransport implements PilotTransport {
 
     /** Sends {@code {"type":"wake","v":1}} on the control socket, at most once a minute, and not at all while it is down. */
     @Override
-    public void wake() {
-        client.wake();
+    public boolean wake() {
+        return client.wake();
     }
 
     @Override

@@ -303,8 +303,8 @@ public final class PilotServer implements AutoCloseable {
     private volatile PilotLimits limits = PilotLimits.FULL;
     /** The way in front of this server, which wakes sleeping phones; null until one is attached. */
     private volatile PilotTransport waker;
-    /** The asks a phone was shown at the last read of the registry; a new one wakes. Under {@link #runsLock}. */
-    private Set<Long> askedBefore = Set.of();
+    /** The asks and waits the phones know already; a new one wakes. Under {@link #runsLock}. */
+    private final PilotWakes wakes = new PilotWakes(System::nanoTime);
 
     /** Guards the one-time run subscriptions so a stop()+start() doesn't double-register handlers. */
     private boolean subscribed;
@@ -447,20 +447,20 @@ public final class PilotServer implements AutoCloseable {
     }
 
     /**
-     * Wakes sleeping phones when {@code asked}, the asks a phone is shown now, holds one the last read did not and no
-     * phone is connected: a phone with its app hidden has closed its socket, so any connected client is watching.
-     * Under {@link #runsLock}.
+     * Wakes sleeping phones when {@code needed}, what a phone is shown now that needs its user, holds an ask or a wait
+     * they do not know and no phone is connected: a phone with its app hidden has closed its socket, so any connected
+     * client is watching. Under {@link #runsLock}.
      */
-    private void wakeForNewAsk(Set<Long> asked) {
-        boolean fresh = !askedBefore.containsAll(asked);
-        askedBefore = asked;
+    private void wakeForNew(PilotWakes.NeedsUser needed) {
         PilotTransport way = waker;
-        if (!fresh || way == null || !clients.isEmpty()) return;
-        try {
-            way.wake();
-        } catch (RuntimeException broken) {
-            Diag.error("[Pilot] waking the phones failed: " + broken);
-        }
+        wakes.read(needed, way == null || !clients.isEmpty(), () -> {
+            try {
+                return way.wake();
+            } catch (RuntimeException broken) {
+                Diag.error("[Pilot] waking the phones failed: " + broken);
+                return true;   // said once, not at every read
+            }
+        });
     }
 
     private static void closeFront(AutoCloseable front) {
@@ -1149,7 +1149,7 @@ public final class PilotServer implements AutoCloseable {
     /** Reads the registry once a second while the loop runs; it is files and a liveness check each time. */
     private void followRuns() {
         long now = System.nanoTime();
-        // With no phone connected the registry is still read when the way can wake one: a question is what wakes it.
+        // With no phone connected the registry is still read when the way can wake one: a question or a wait wakes it.
         PilotTransport way = waker;
         boolean wakes = way != null && way.kind() == TransportKind.RELAY;
         if (clients.isEmpty() && !wakes || now - runsReadAt < TimeUnit.SECONDS.toNanos(RUNS_SECONDS)) return;
@@ -1194,7 +1194,7 @@ public final class PilotServer implements AutoCloseable {
                 if (!made.containsKey(gone)) broadcastText(PilotMessages.statusJson(gone, List.of(), null));
             }
             statusSent = made;
-            wakeForNewAsk(statusMaker.shownAsks());
+            wakeForNew(statusMaker.needsUser());
         }
     }
 

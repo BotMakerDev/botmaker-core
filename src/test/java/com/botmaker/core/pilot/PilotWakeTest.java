@@ -6,6 +6,7 @@ package com.botmaker.core.pilot;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.transport.PilotTransport;
 import com.botmaker.core.pilot.transport.TransportKind;
+import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.core.runview.PilotFakes;
 import com.botmaker.core.runview.RunRoutes;
 import com.botmaker.core.runview.RunViews;
@@ -24,6 +25,7 @@ import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletionStage;
@@ -36,8 +38,8 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * The pilot wakes sleeping phones, through its transport, when a run asks a question a phone could answer and no phone
- * is connected: a phone with its app hidden closes its socket, so "watching" is a connected client (ruling R19).
+ * The pilot wakes sleeping phones, through its transport, when a run asks a question a phone could answer, or waits on
+ * its user, and no phone is connected: a phone with its app hidden closes its socket, so "watching" is a connected client (ruling R19).
  *
  * <p>Absence is shown by a marker, not a sleep: the server reads the registry once a second, and each test waits for
  * the read of the asks to be seen again after the ask was set before it asserts that nothing was sent.
@@ -67,12 +69,14 @@ class PilotWakeTest {
         @Override public Availability available() { return Availability.yes(); }
         @Override public String bindHost() { return "127.0.0.1"; }
         @Override public Opened open(int port) { return Opened.at("http://127.0.0.1:" + port); }
-        @Override public void wake() { wakes.incrementAndGet(); }
+        @Override public boolean wake() { wakes.incrementAndGet(); return true; }
         @Override public void close() { }
     }
 
     /** The asks the open project holds, which a test changes. */
     private final AtomicReference<List<CoreEvent.InputAsked>> asks = new AtomicReference<>(List.of());
+    /** The live runs' statuses by run and plugin, which a test changes. */
+    private final AtomicReference<Map<String, Map<String, StoredStatus>>> statuses = new AtomicReference<>(Map.of());
     /** How often the server read the asks and the live runs: the marker that it looked. */
     private final AtomicInteger asksRead = new AtomicInteger();
     private final AtomicInteger liveRead = new AtomicInteger();
@@ -88,8 +92,12 @@ class PilotWakeTest {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
         PilotRuns listing = new PilotRuns() {
-            @Override public List<Listed> live() { liveRead.incrementAndGet(); return List.of(); }
+            @Override public List<Listed> live() {
+                liveRead.incrementAndGet();
+                return statuses.get().keySet().stream().map(run -> new Listed(run, "Bot", 0)).toList();
+            }
             @Override public Optional<String> viewed() { return Optional.empty(); }
+            @Override public Map<String, Map<String, StoredStatus>> statuses() { return statuses.get(); }
             @Override public List<CoreEvent.InputAsked> asks() { asksRead.incrementAndGet(); return asks.get(); }
         };
         server = new PilotServer(runs, views, new RunRoutes(() -> null, views::shown, serial -> null),
@@ -194,6 +202,56 @@ class PilotWakeTest {
         asks.set(List.of(ask(2)));
 
         await(() -> transport.wakes.get() == 2, "the second ask wakes again");
+    }
+
+    /** Run {@code run} waits on its user or not, as the SDK tells it: a fixed sentence, the number its cut's caption. */
+    private void tells(String run, String number, boolean waits) {
+        statuses.set(Map.of(run, Map.of("g:plugin", new StoredStatus("Tap the number on your phone.", 0, 0, List.of(),
+                List.of(new StoredStatus.Shot("cut.png", number)), waits, System.currentTimeMillis()))));
+    }
+
+    /** A run may wait on its user with no question to answer: "tap 45 on your phone". */
+    @Test
+    void aRunThatWaitsOnItsUserWakesOnce() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
+        tells("r1", "Tap 45", true);
+
+        await(() -> transport.wakes.get() == 1, "the wait wakes the phones");
+        tells("r1", "Tap 45", true);   // told again, the same words at a later time
+        awaitTwoReads();
+        assertEquals(1, transport.wakes.get());
+    }
+
+    @Test
+    void aWaitWithOtherWordsAndAWaitOfAnotherRunWakeAgain() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
+        tells("r1", "Tap 45", true);
+        await(() -> transport.wakes.get() == 1, "the first wait wakes");
+
+        tells("r1", "Tap 12", true);
+        await(() -> transport.wakes.get() == 2, "the resent number wakes again");
+
+        tells("r2", "Tap 12", true);
+        await(() -> transport.wakes.get() == 3, "another run's wait wakes too");
+    }
+
+    @Test
+    void aStatusThatDoesNotWaitWakesNobody() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
+        tells("r1", "Signing in", false);
+        awaitTwoReads();
+
+        assertEquals(0, transport.wakes.get());
+    }
+
+    @Test
+    void aWaitWhilePhoneWatchingDoesNotWake() throws Exception {
+        CountingTransport transport = attach(TransportKind.RELAY);
+        connectPhone();
+        tells("r1", "Tap 45", true);
+        awaitTwoReads();
+
+        assertEquals(0, transport.wakes.get(), "a connected phone sees the card itself");
     }
 
     /** Only a way that can push reads the registry with no phone there; every other way keeps to its phones. */

@@ -59,11 +59,14 @@ public interface PilotTransport extends AutoCloseable {
     }
 
     /**
-     * Asks that sleeping phones be woken: the run asks a question and no phone is connected. Only a transport with a
-     * push to send does anything; it may drop the wake (no more than one a minute, nothing when its link is down), and
-     * never throws or blocks.
+     * Asks that sleeping phones be woken: a run asks a question or waits on its user, and no phone is connected. Only a
+     * transport with a push to send does anything; it may drop the wake (no more than one a minute, nothing when its
+     * link is down), and never throws or blocks.
+     *
+     * @return whether a wake went; after a dropped one the caller asks again while it still has a reason to
      */
-    default void wake() {
+    default boolean wake() {
+        return false;
     }
 
     /** Undoes {@link #open}: stops a tunnel, turns a Funnel off. Idempotent, and never throws. */
