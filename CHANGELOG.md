@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `BmkExportTest` asks no network: `BmkExport` takes the `Central` it asks (package-private overloads), and the test
   gives one that serves nothing. It failed CI on Maven Central's 429.
+- The Remote Pilot's watchers hear changes in the order they happened: each change is taken and queued under one
+  lock, so two threads' changes no longer reach the publisher swapped, leaving an older state told last.
+- A dashboard tab gone before its headers is no longer counted: a failed `flushBuffer` drops the page it registered.
 
 ## [0.6.0] — 2026-12-21
 

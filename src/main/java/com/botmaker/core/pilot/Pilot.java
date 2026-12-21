@@ -477,12 +477,16 @@ public final class Pilot implements AutoCloseable {
 
     private void changed() {
         // Taken now: a bring-up that ends before the publisher runs would otherwise hide STARTING from the watchers.
-        Snapshot at = snapshot();
-        later(publisher, () -> {
-            if (watchers.isEmpty()) return;
-            PilotState now = state(at);
-            watchers.forEach(watcher -> tell(watcher, now));
-        });
+        // Taken and queued under the lock: two changes queue in the order they were taken, so the last told is the
+        // newest.
+        synchronized (lock) {
+            Snapshot at = snapshot();
+            later(publisher, () -> {
+                if (watchers.isEmpty()) return;
+                PilotState now = state(at);
+                watchers.forEach(watcher -> tell(watcher, now));
+            });
+        }
     }
 
     private static void tell(Consumer<PilotState> watcher, PilotState state) {
