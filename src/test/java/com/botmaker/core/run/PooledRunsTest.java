@@ -223,6 +223,8 @@ class PooledRunsTest {
         assertTrue(picked(new Dealer.Row(0, outcome.started().getFirst().picks()), SECOND),
                 "s12 is full, so the next candidate: " + outcome.started().getFirst().picks());
         for (Process process : launched) process.waitFor(30, TimeUnit.SECONDS);
+        // The launched run's entry goes after its process: wait, or the temp folder is deleted under that write.
+        awaitLeft(registry, 1);
     }
 
     @Test
@@ -440,6 +442,13 @@ class PooledRunsTest {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!registry.live().isEmpty() && System.nanoTime() < until) Thread.sleep(50);
         assertEquals(List.of(), registry.live());
+    }
+
+    /** Waits until {@code left} runs are live: those the test holds itself. */
+    private static void awaitLeft(RunRegistry registry, int left) throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (registry.live().size() > left && System.nanoTime() < until) Thread.sleep(50);
+        assertEquals(left, registry.live().size(), registry.live().toString());
     }
 
     private static Path location(Class<?> type) throws URISyntaxException {

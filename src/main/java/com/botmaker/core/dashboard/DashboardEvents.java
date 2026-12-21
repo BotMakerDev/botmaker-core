@@ -99,10 +99,11 @@ public final class DashboardEvents extends HttpServlet implements AutoCloseable 
         response.setHeader("Cache-Control", "no-store");
         AsyncContext async = request.startAsync();
         async.setTimeout(0);
-        response.flushBuffer();
         Page page = new Page(async, response.getOutputStream());
         async.addListener(page);
+        // Counted before its headers go: a close that follows a page's 200 tells that page ended, not cuts it.
         pages.add(page);
+        response.flushBuffer();
         insideFrame().ifPresent(page::offer);
         page.watching(feed.watch(seen -> seenFrame(seen).ifPresent(page::offer), QUEUE, page::drop));
         Thread.ofVirtual().name("dashboard-page").start(page::write);
