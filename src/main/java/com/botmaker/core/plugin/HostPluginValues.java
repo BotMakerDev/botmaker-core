@@ -309,7 +309,11 @@ public final class HostPluginValues implements PluginValues {
     /** {@link #createMissing} on this project's values; nothing when they do not write the bot themselves. */
     public List<String> missing() {
         if (forward != null || state.isReaderMode()) return List.of();
-        return holders.writeMissing(this);
+        BotFolderRename.follow(config.projectPath(), config.resourcesRoot(), PluginHost.plugins())
+                .forEach(said -> System.err.println("[core] " + said));
+        List<String> written = new ArrayList<>(holders.followMovedMarkers());
+        written.addAll(holders.writeMissing(this));
+        return List.copyOf(written);
     }
 
     // ── the contract's operations, by declaration: each the spelled one below ────────────────────────────

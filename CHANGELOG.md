@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A plugin's values of this PC follow an annotation it moved to another package** (2026-12-21, `HostUpgrade`): the
   folder's import named a class that was gone, so every value read as absent and every write was refused, the account
   book's too. It works for a folder copied from the plugin's former coordinate, which has no older jar to compare.
+- **A bot's own marks follow such a move too** (2026-12-21, `MovedMarkers`): at the bind, before anything is told
+  missing. A mark that was not read made its value look absent, so blank holders were written beside the bot's own.
+- **A renamed plugin finds the files it kept in a bot** (2026-12-21, `BotFolderRename`): its folder of the resources
+  (the SDK's pictures) and its state folder are named by its coordinate, and move to the new one's at the bind.
 - `BmkExportTest` asks no network: `BmkExport` takes the `Central` it asks (package-private overloads), and the test
   gives one that serves nothing. It failed CI on Maven Central's 429.
 - The Remote Pilot's watchers hear changes in the order they happened: each change is taken and queued under one

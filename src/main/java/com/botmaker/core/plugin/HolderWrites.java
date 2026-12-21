@@ -12,7 +12,9 @@ import com.botmaker.core.project.managed.ManagedHolders;
 import com.botmaker.core.project.managed.ManagedIds;
 import com.botmaker.core.project.managed.ManagedRepairs;
 import com.botmaker.core.project.managed.MisplacedParams;
+import com.botmaker.core.project.managed.MovedMarkers;
 import com.botmaker.core.services.BotSources;
+import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.plugin.api.source.ManagedMethod;
 import com.botmaker.plugin.api.source.ManagedOpenSet;
 import com.botmaker.plugin.api.source.ManagedParam;
@@ -92,6 +94,20 @@ final class HolderWrites {
         }
         return Optional.of("No plugin in this project declares the value a bot marks "
                 + ManagedIds.spelled(id, PluginHost.managedValues()) + ".");
+    }
+
+    /**
+     * The bot's marks of a marker its plugin moved to another package follow it ({@link MovedMarkers}), as one undo
+     * step: before anything is told missing, since a mark that is not read makes its value look so. Answers the files
+     * changed.
+     */
+    List<String> followMovedMarkers() {
+        List<ManagedValue<?>> declared = PluginHost.managedValues().stream().filter(value -> !value.onHost()).toList();
+        Map<Path, String> followed = MovedMarkers.followed(writes.index(), declared);
+        if (followed.isEmpty()) return List.of();
+        writes.apply(new Refactor.Planned("a plugin's marks follow their annotation to its new package", followed))
+                .ifPresent(why -> System.err.println("Warning: " + why));
+        return followed.keySet().stream().map(file -> config.projectPath().relativize(file).toString()).toList();
     }
 
     /** {@link HostPluginValues#createMissing}, for the values {@code values} reads the bot as. */

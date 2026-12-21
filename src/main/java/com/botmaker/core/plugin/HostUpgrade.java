@@ -6,20 +6,13 @@ package com.botmaker.core.plugin;
 import com.botmaker.core.migrate.Migration;
 import com.botmaker.core.migrate.Rewrite;
 import com.botmaker.core.project.managed.ManagedRepairs;
+import com.botmaker.core.project.managed.MovedMarkers;
 import com.botmaker.core.services.ContractDependency;
-import com.botmaker.java.edit.ImportManager;
-import com.botmaker.java.edit.helpers.AstRewriteHelper;
-import com.botmaker.java.grammar.ImportNodes;
 import com.botmaker.java.grammar.ValueGrammar;
 import com.botmaker.java.index.BotIndex;
 import com.botmaker.java.index.nav.Refactor;
 import com.botmaker.plugin.api.source.ManagedValue;
 import com.botmaker.plugin.host.PluginCoordinate;
-import org.eclipse.jdt.core.dom.CompilationUnit;
-import org.eclipse.jdt.core.dom.IBinding;
-import org.eclipse.jdt.core.dom.ImportDeclaration;
-import org.eclipse.jdt.core.dom.Name;
-import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,7 +52,7 @@ final class HostUpgrade {
         List<String> left = new ArrayList<>();
         BotIndex index = BotIndex.uncached(now, path, folder);
 
-        Map<Path, String> followed = movedMarkers(index, declared);
+        Map<Path, String> followed = MovedMarkers.followed(index, declared);
         if (!followed.isEmpty()) {
             now.putAll(followed);
             index = index.replacing(now);
@@ -101,45 +94,6 @@ final class HostUpgrade {
         Set<Path> deleted = new LinkedHashSet<>(sources.keySet());
         deleted.removeAll(now.keySet());
         return new ManagedRepairs.Planned(rewrites, deleted, repaired, left);
-    }
-
-    /**
-     * Each class whose import of one of {@code declared}'s markers names a package the marker left, with the import
-     * of the marker as it is now (2026-12-21). Without it no mark is read and nothing in the folder compiles, so each
-     * value reads as absent and each write is refused. Told by the simple name of a class that is gone, not by the
-     * older jar: a folder copied from the plugin's former coordinate has none to compare.
-     */
-    private static Map<Path, String> movedMarkers(BotIndex index, List<ManagedValue<?>> declared) {
-        Set<String> markers = new LinkedHashSet<>();
-        for (ManagedValue<?> value : declared) markers.add(value.marker());
-        Map<Path, String> sources = index.sources();
-        return index.read(units -> {
-            Map<Path, String> out = new LinkedHashMap<>();
-            units.forEach((file, unit) -> {
-                ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-                boolean moved = false;
-                for (String marker : markers) {
-                    Name name = ImportNodes.named(unit.getAST(), marker).orElse(null);
-                    if (name == null || !importsGone(unit, name)) continue;
-                    ImportManager.addImportReplacing(unit, rewrite, name);
-                    moved = true;
-                }
-                if (moved) out.put(file, AstRewriteHelper.applyRewrite(rewrite, sources.get(file)));
-            });
-            return out;
-        });
-    }
-
-    /** Whether {@code unit} imports a class of {@code marker}'s simple name that is not on its classpath. */
-    private static boolean importsGone(CompilationUnit unit, Name marker) {
-        for (Object each : unit.imports()) {
-            ImportDeclaration imported = (ImportDeclaration) each;
-            if (imported.isStatic() || imported.isOnDemand()
-                    || !ImportNodes.simple(imported.getName()).equals(ImportNodes.simple(marker))) continue;
-            IBinding binding = imported.resolveBinding();
-            if (binding == null || binding.isRecovered()) return true;
-        }
-        return false;
     }
 
     /**
