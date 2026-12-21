@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A dashboard page opened just before the core ends hears `ended`** (2026-12-21): `DashboardEvents` counts a page
   before its headers go, so a close right after the page's 200 no longer cuts its stream (`CoreServerTest`
   `closingTheCoreEndsTheStream` failed on CI for it).
+- **The Remote Pilot's watchers hear each change** (2026-12-21): `Pilot` tells a change as the state was when it
+  happened, so a quick bring-up no longer hides `STARTING` (`PilotTest` failed on CI for it).
 - **Account sign-in and relay errors name their cause** (2026-12-21, plan `2026-12-21-accounts-in-production.md`):
   a refused Firebase sign-in gives Firebase's code (`INVALID_IDP_RESPONSE`, where it showed a bare HTTP 400), and
   the account link to a relay whose accounts are off (its 404) says so instead of "cannot be reached".

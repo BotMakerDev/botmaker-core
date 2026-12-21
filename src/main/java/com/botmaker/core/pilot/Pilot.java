@@ -104,14 +104,23 @@ public final class Pilot implements AutoCloseable {
 
     /** The pilot now. */
     public PilotState state() {
-        PilotState now;
-        PilotServer on;
-        PilotTransport via;
+        return state(snapshot());
+    }
+
+    /** What the lock guards, at one moment: a change is told as it was then, not as it is when told. */
+    private record Snapshot(PilotState base, PilotServer server, PilotTransport way) {
+    }
+
+    private Snapshot snapshot() {
         synchronized (lock) {
-            now = base;
-            on = server;
-            via = way;
+            return new Snapshot(base, server, way);
         }
+    }
+
+    private PilotState state(Snapshot at) {
+        PilotState now = at.base();
+        PilotServer on = at.server();
+        PilotTransport via = at.way();
         PilotBackground modes = background;
         PilotState.Background mode = modes == null ? PilotState.Background.NONE : modes.status();
         if (on == null || via == null || now.phase() != PilotState.Phase.ON) return now.with(mode);
@@ -467,9 +476,11 @@ public final class Pilot implements AutoCloseable {
     }
 
     private void changed() {
+        // Taken now: a bring-up that ends before the publisher runs would otherwise hide STARTING from the watchers.
+        Snapshot at = snapshot();
         later(publisher, () -> {
             if (watchers.isEmpty()) return;
-            PilotState now = state();
+            PilotState now = state(at);
             watchers.forEach(watcher -> tell(watcher, now));
         });
     }
