@@ -5,6 +5,13 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Fixed
+
+- `BmkExportTest` asks no network: `BmkExport` takes the `Central` it asks (package-private overloads), and the test
+  gives one that serves nothing. It failed CI on Maven Central's 429.
+
 ## [0.6.0] — 2026-12-21
 
 ### Added

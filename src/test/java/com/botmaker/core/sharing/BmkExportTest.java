@@ -5,6 +5,7 @@ package com.botmaker.core.sharing;
 
 import com.botmaker.cli.bmk.BotFile;
 import com.botmaker.cli.bmk.BotJson;
+import com.botmaker.cli.bmk.Central;
 import com.botmaker.core.project.vcs.ProjectVcs;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.lib.StoredConfig;
@@ -23,6 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** <i>Export .bmk…</i> (2026-10-25, plan phase 6): a tagged, saved version only, its sources from the commit. */
 class BmkExportTest {
+
+    /** A Central that serves none of the jars, so each is packed: the test asks no network. */
+    private static final Central NOWHERE = (lib, bytes) -> false;
 
     @TempDir
     Path tmp;
@@ -60,12 +64,12 @@ class BmkExportTest {
     void refusesAnUntaggedOrUnsavedVersion() throws Exception {
         Path dir = project();
         BotFile.Refused untagged = assertThrows(BotFile.Refused.class,
-                () -> BmkExport.export(dir, tmp.resolve("out"), jars()));
+                () -> BmkExport.export(dir, tmp.resolve("out"), jars(), NOWHERE));
         assertTrue(untagged.getMessage().startsWith("This version has no tag"), untagged.getMessage());
         tag(dir, "v1.0.0");
         Files.writeString(dir.resolve("src/main/java/firestone/Extra.java"), "class Extra {}");
         BotFile.Refused dirty = assertThrows(BotFile.Refused.class,
-                () -> BmkExport.export(dir, tmp.resolve("out"), jars()));
+                () -> BmkExport.export(dir, tmp.resolve("out"), jars(), NOWHERE));
         assertTrue(dirty.getMessage().startsWith("Commit first: a .bmk is made from a commit."), dirty.getMessage());
     }
 
@@ -73,7 +77,7 @@ class BmkExportTest {
     void exportsTheTaggedCommit() throws Exception {
         Path dir = project();
         tag(dir, "v1.0.0");
-        Path written = BmkExport.export(dir, tmp.resolve("out"), jars());
+        Path written = BmkExport.export(dir, tmp.resolve("out"), jars(), NOWHERE);
         assertEquals(tmp.resolve("out/Firestone-1.0.0.bmk"), written);
         BotJson bot = BotFile.read(written, tmp.resolve("open"));
         assertEquals("LiQiyeDev/Firestone v1.0.0 25 firestone.Main",
@@ -82,6 +86,6 @@ class BmkExportTest {
         assertTrue(Files.isRegularFile(tmp.resolve("open/src/main/java/firestone/Main.java")));
         // Twice from one commit: the same bytes.
         byte[] first = Files.readAllBytes(written);
-        assertArrayEquals(first, Files.readAllBytes(BmkExport.export(dir, tmp.resolve("out"), jars())));
+        assertArrayEquals(first, Files.readAllBytes(BmkExport.export(dir, tmp.resolve("out"), jars(), NOWHERE)));
     }
 }

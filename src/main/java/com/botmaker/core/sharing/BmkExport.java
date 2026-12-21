@@ -44,6 +44,11 @@ public final class BmkExport {
      *                         GitHub repository, no {@code main}
      */
     public static Path export(Path projectDir, Path outDir, Jars jars) throws IOException {
+        return export(projectDir, outDir, jars, Central.maven());
+    }
+
+    /** {@link #export(Path, Path, Jars)}, asking {@code central} which jars it serves: a test's repository. */
+    static Path export(Path projectDir, Path outDir, Jars jars, Central central) throws IOException {
         ProjectVcs vcs = new ProjectVcs(projectDir);
         Optional<String> commit = vcs.headCommit();
         if (commit.isEmpty() || !vcs.status().isClean()) {
@@ -64,7 +69,7 @@ public final class BmkExport {
                 .flatMap(PublishTarget::slugOf)
                 .orElseThrow(() -> new BotFile.Refused("This bot has no GitHub repository yet: a .bmk names the "
                         + "repository it was made from. Publish it first."));
-        return write(projectDir, tags.getFirst(), slug, outDir, jars);
+        return write(projectDir, tags.getFirst(), slug, outDir, jars, central);
     }
 
     /**
@@ -72,6 +77,11 @@ public final class BmkExport {
      * into {@code outDir}: what Publish attaches to the release ({@code StudioPublishHost#bmk}), which knows both.
      */
     public static Path write(Path projectDir, String tag, String slug, Path outDir, Jars jars) throws IOException {
+        return write(projectDir, tag, slug, outDir, jars, Central.maven());
+    }
+
+    private static Path write(Path projectDir, String tag, String slug, Path outDir, Jars jars, Central central)
+            throws IOException {
         ProjectVcs vcs = new ProjectVcs(projectDir);
         String commit = vcs.headCommit().orElseThrow(() -> new BotFile.Refused("This project has no saved "
                 + "version."));
@@ -89,7 +99,7 @@ public final class BmkExport {
         Path next = Files.createTempFile(outDir, ".bmk", ".next");
         try {
             try (OutputStream out = Files.newOutputStream(next)) {
-                BotFile.write(sources, head, resolved, Central.maven(), out);
+                BotFile.write(sources, head, resolved, central, out);
             }
             Files.move(next, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally {
