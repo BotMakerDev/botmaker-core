@@ -9,6 +9,7 @@ import com.botmaker.plugin.host.PluginCoordinate;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,10 +52,16 @@ final class BotFolderRename {
         // A coordinate that names no folder is the resources' root, which holds everyone's files.
         if (from.equals(root) || to.equals(root) || from.equals(to) || !Files.isDirectory(from)) return;
         try {
+            // A bot may be a stranger's clone: a link it carries would move files out of the bot, or into it.
+            if (throughLink(from, root) || throughLink(to, root)) {
+                said.add("A renamed plugin's files in " + projectDir.relativize(from)
+                        + " were not moved: a folder on the way is a link.");
+                return;
+            }
             int moved = 0;
             for (Path file : files(from)) {
                 Path target = to.resolve(from.relativize(file).toString());
-                if (Files.exists(target)) continue;
+                if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) || throughLink(target.getParent(), root)) continue;
                 Files.createDirectories(target.getParent());
                 Files.move(file, target);
                 moved++;
@@ -70,10 +77,19 @@ final class BotFolderRename {
         }
     }
 
+    /** The files below {@code dir}, links left out. */
     private static List<Path> files(Path dir) throws IOException {
         try (Stream<Path> walk = Files.walk(dir)) {
-            return walk.filter(Files::isRegularFile).toList();
+            return walk.filter(each -> Files.isRegularFile(each, LinkOption.NOFOLLOW_LINKS)).toList();
         }
+    }
+
+    /** Whether {@code dir} or a folder between it and {@code root} is a link. */
+    private static boolean throughLink(Path dir, Path root) {
+        for (Path each = dir; each != null && !each.equals(root); each = each.getParent()) {
+            if (Files.isSymbolicLink(each)) return true;
+        }
+        return false;
     }
 
     /** Deletes the empty folders in {@code dir}, deepest first, then its parents left empty below {@code root}. */

@@ -75,6 +75,33 @@ class BotFolderRenameTest {
         assertTrue(Files.isRegularFile(was.resolve("images/play.png")));
     }
 
+    @Test
+    void nothingMovesThroughALinkOutOfTheBot(@TempDir Path outside) throws IOException {
+        Path theirs = write(outside.resolve("botmaker_sdk/private.txt"), "theirs");
+        Path author = was.getParent();
+        Files.delete(was.resolve("images/play.png"));
+        Files.delete(was.resolve("images"));
+        Files.delete(was);
+        Files.delete(author);
+        Files.createSymbolicLink(author, outside);
+
+        BotFolderRename.follow(bot, resources, List.of(RENAMED));
+
+        assertTrue(Files.isRegularFile(theirs), "a file outside the bot stays");
+        assertFalse(Files.exists(now));
+    }
+
+    @Test
+    void nothingMovesIntoALinkedFolder(@TempDir Path outside) throws IOException {
+        Files.createDirectories(now.getParent());
+        Files.createSymbolicLink(now, outside);
+
+        BotFolderRename.follow(bot, resources, List.of(RENAMED));
+
+        assertTrue(Files.isRegularFile(was.resolve("images/play.png")));
+        assertFalse(Files.exists(outside.resolve("images")));
+    }
+
     private static Path write(Path file, String text) throws IOException {
         Files.createDirectories(file.getParent());
         return Files.writeString(file, text);
