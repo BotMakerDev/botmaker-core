@@ -5,7 +5,7 @@ and serves the MCP. Studio is one client of it and the assistant another. Edits 
 (`com.botmaker.core.edit.Edit`) and changes leave as events (`com.botmaker.core.event.CoreEvent`).
 
 It also serves **Remote Pilot** (`com.botmaker.core.pilot`): watch and drive this computer's runs from a phone or a
-browser with [BotPilot](https://github.com/BotMakerDev/botmaker-pilot), started from Studio or with
+browser with the [BotMaker app](https://github.com/BotMakerDev/botmaker-pilot), started from Studio or with
 `botmaker core pilot`.
 
 ```xml
