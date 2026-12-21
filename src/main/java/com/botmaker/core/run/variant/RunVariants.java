@@ -525,7 +525,7 @@ public final class RunVariants {
 
     /**
      * The parameter {@code key} names, spelled as a plugin's pool is: its marker's binary name, its id enum, its id
-     * ({@code com.botmaker.sdk.api.bot.SdkValue$Id.PLAN}).
+     * ({@code com.botmaker.sdk.api.values.SdkValue$Id.PLAN}).
      */
     static Optional<ParamDeclaration> declaredBy(String key, BotMarks.Declared declared) {
         int dot = key.lastIndexOf('.');

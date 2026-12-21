@@ -101,6 +101,29 @@ public class HostUpgradeTest {
         assertTrue(vcs.status().isClean(), "nothing the repair changed is left out of its commit");
     }
 
+    /**
+     * A marker the plugin moved to another package is followed with no older jar to compare (2026-12-21): a folder
+     * copied from the plugin's former coordinate records no version whose jar is there.
+     */
+    @Test
+    void aMarkerThatOnlyMovedPackageKeepsItsValues() throws Exception {
+        HostValues first = at("1.0.0", GREETING, SPEED);
+        assertEquals(Optional.empty(), first.create(GREETING));
+        assertEquals(Optional.empty(), first.create(SPEED));
+        Path file = first.sourcesDir().resolve("Emulators.java");
+        String now = Files.readString(file);
+        String marker = "import " + PcSetting.class.getCanonicalName() + ";";
+        assertTrue(now.contains(marker), now);
+        String kept = now.replace("\"hello\"", "\"mine\"");
+        Files.writeString(file, kept.replace(marker, "import com.botmaker.core.gone.PcSetting;"));
+
+        HostValues next = at("2.0.0", GREETING, SPEED);
+        assertEquals(List.of(GREETING.id(), SPEED.id()), next.ids());
+        assertEquals(kept, Files.readString(file), "only the import moves: the values stay as they were");
+        next.open(GREETING).orElseThrow().set("after");
+        assertTrue(Files.readString(file).contains("\"after\""), "and the next write is taken");
+    }
+
     /** A folder with no class yet compiles: its upgrade warns of nothing, and the next write is not refused. */
     @Test
     void aFolderWithNoClassUpgradesWithNoWarning() throws Exception {

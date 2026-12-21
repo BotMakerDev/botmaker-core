@@ -55,7 +55,7 @@ final class RunTools {
                Boolean all_or_none,
                @Describe(value = "fixed picks, pool=value or, with runs, run:pool=value (run from 1), as a dry run "
                        + "writes them; one run is dealt a row too. A marked parameter no pool fills "
-                       + "(com.botmaker.sdk.api.bot.SdkValue$Id.PLAN=<Plans' full name>.X) is set for that run only",
+                       + "(com.botmaker.sdk.api.values.SdkValue$Id.PLAN=<Plans' full name>.X) is set for that run only",
                        optional = true)
                List<String> pins,
                @Describe(value = "with entry: its parameters as JSON, listed by a bad entry's "
