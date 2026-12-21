@@ -747,7 +747,7 @@ public final class RelayClient implements AutoCloseable {
                 case "push-nack" -> {
                     if ("forget-push".equals(RelayMessages.field(text, "of"))) forgetRefused();
                 }
-                case "claimed", "claim-refused", "join-request", "join-reveal", "rekey-due", "error" ->
+                case "claimed", "claim-refused", "join-request", "join-reveal", "rekey-due", "open-bot", "error" ->
                         account.handle(RelayMessages.type(text), text);
                 default -> {
                 }

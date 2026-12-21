@@ -183,6 +183,24 @@ class PcAccountTest {
         return JSON.readTree(new String(plain, StandardCharsets.UTF_8));
     }
 
+    // ---- a bot sent from the website ----
+
+    @Test
+    void openBotReachesTheSentListeners() throws Exception {
+        BlockingQueue<String> sent = new LinkedBlockingQueue<>();
+        account.botsSent().subscribe(new Flow.Subscriber<>() {
+            @Override public void onSubscribe(Flow.Subscription s) { s.request(Long.MAX_VALUE); }
+            @Override public void onNext(String repo) { sent.add(repo); }
+            @Override public void onError(Throwable t) { }
+            @Override public void onComplete() { }
+        });
+
+        relay.tell(pcId, "{\"type\":\"open-bot\",\"v\":1,\"repo\":\"\"}");
+        relay.tell(pcId, "{\"type\":\"open-bot\",\"v\":1,\"repo\":\"LiQiyeDev/SwordXStaff\"}");
+
+        assertEquals("LiQiyeDev/SwordXStaff", sent.poll(10, TimeUnit.SECONDS), "a blank repo is passed on as nothing");
+    }
+
     // ---- claim ----
 
     @Test

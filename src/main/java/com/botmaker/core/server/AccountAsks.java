@@ -6,11 +6,15 @@ package com.botmaker.core.server;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.pilot.account.AccountDevice;
 import com.botmaker.core.pilot.account.AccountNote;
+import com.botmaker.core.pilot.account.BotOffers;
 import com.botmaker.core.pilot.account.PcAccount;
 import com.botmaker.core.pilot.transport.RelayTransport;
 import com.botmaker.core.pilot.transport.relay.AccountLink;
+import com.botmaker.core.sharing.CatalogClient;
+import com.botmaker.core.sharing.GalleryEntry;
 
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +25,7 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -62,10 +67,22 @@ final class AccountAsks {
 
     private final Supplier<Optional<PcAccount>> account;
     private final Devices devices;
+    private final BotOffers offers;
+    private final Function<String, Optional<GalleryEntry>> listed;
+    private final Follower<String> sentFollower;
 
     AccountAsks(Supplier<Optional<PcAccount>> account, Devices devices) {
+        this(account, devices, new BotOffers(Clock.systemUTC()), AccountAsks::listedNow);
+    }
+
+    /** With {@code listed} the catalog's bot row of a repository, empty when the catalog lists no such bot. */
+    AccountAsks(Supplier<Optional<PcAccount>> account, Devices devices, BotOffers offers,
+                Function<String, Optional<GalleryEntry>> listed) {
         this.account = account;
         this.devices = devices;
+        this.offers = offers;
+        this.listed = listed;
+        this.sentFollower = new Follower<>(PcAccount::botsSent, this::sent);
     }
 
     /** Over the relay the pilot uses ({@link RelayTransport#defaultBase()}). */
@@ -148,24 +165,65 @@ final class AccountAsks {
     }
 
     /** Hears join requests for {@code told}, following the pilot's account as it is replaced at each start. */
-    Follower follow(Consumer<AccountNote> told) {
-        return new Follower(told);
+    Follower<PcAccount.JoinRequest> follow(Consumer<AccountNote> told) {
+        return new Follower<>(PcAccount::joinRequests,
+                request -> told.accept(new AccountNote.JoinAsked(request.requestId(), request.deviceName())));
+    }
+
+    /** The bots waiting to be opened, and each new one, for {@code told}, until the returned handle is closed. */
+    AutoCloseable watchOffers(Consumer<AccountNote> told) {
+        return offers.listen(offer -> told.accept(new AccountNote.BotOffered(offer)));
+    }
+
+    /** Lets the offer of {@code repo} go: Studio opened it or the user declined it. */
+    EditResult dismissOffer(String repo) {
+        offers.dismiss(repo);
+        return accepted();
+    }
+
+    /** Hears the bots sent from the website from now on; {@link Follower#check} it after each change of the pilot. */
+    Follower<String> followSent() {
+        return sentFollower;
     }
 
     /**
-     * Join requests of the account the pilot has now, told as {@link AccountNote.JoinAsked}. {@link #check} after each
-     * change of the pilot's state: a new start brings a new account, whose requests are heard from then on, and the
-     * old one's no longer.
+     * A bot the relay says the account sent: offered once the signed catalog lists it as a bot, off the relay's
+     * thread. A repository the catalog does not list as a bot (a plugin, a typo, a forged send) is offered nothing.
      */
-    final class Follower implements AutoCloseable {
-        private final Consumer<AccountNote> told;
+    private void sent(String repo) {
+        Thread.ofVirtual().name("core-bot-sent").start(() -> {
+            Optional<GalleryEntry> bot;
+            try {
+                bot = listed.apply(repo);
+            } catch (RuntimeException failed) {
+                bot = Optional.empty();
+            }
+            bot.ifPresentOrElse(offers::offer,
+                    () -> System.err.println("A bot sent from the website is not a bot the catalog lists: " + repo));
+        });
+    }
+
+    /** The catalog's bot row of {@code repo}, the catalog asked again so a bot published since is found. */
+    private static Optional<GalleryEntry> listedNow(String repo) {
+        return waited(CatalogClient.session().refresh()).index().botAt(repo);
+    }
+
+    /**
+     * What the account the pilot has now publishes ({@code of}), each item given to {@code each}. {@link #check} after
+     * each change of the pilot's state: a new start brings a new account, heard from then on, and the old one's no
+     * longer.
+     */
+    final class Follower<T> implements AutoCloseable {
+        private final Function<PcAccount, Flow.Publisher<T>> of;
+        private final Consumer<T> each;
         // Guarded by this.
         private PcAccount heard;
         private Flow.Subscription subscription;
         private boolean closed;
 
-        private Follower(Consumer<AccountNote> told) {
-            this.told = told;
+        private Follower(Function<PcAccount, Flow.Publisher<T>> of, Consumer<T> each) {
+            this.of = of;
+            this.each = each;
         }
 
         void check() {
@@ -176,7 +234,7 @@ final class AccountAsks {
                 subscription = null;
                 heard = now;
             }
-            if (now != null) now.joinRequests().subscribe(new Hearing(now));
+            if (now != null) of.apply(now).subscribe(new Hearing(now));
         }
 
         @Override
@@ -189,8 +247,8 @@ final class AccountAsks {
             }
         }
 
-        /** One account's requests, passed on while that account is the one heard. */
-        private final class Hearing implements Flow.Subscriber<PcAccount.JoinRequest> {
+        /** One account's items, passed on while that account is the one heard. */
+        private final class Hearing implements Flow.Subscriber<T> {
             private final PcAccount of;
             private Flow.Subscription mine;
 
@@ -212,11 +270,11 @@ final class AccountAsks {
             }
 
             @Override
-            public void onNext(PcAccount.JoinRequest request) {
+            public void onNext(T item) {
                 synchronized (Follower.this) {
                     if (closed || subscription != mine) return;
                 }
-                told.accept(new AccountNote.JoinAsked(request.requestId(), request.deviceName()));
+                each.accept(item);
             }
 
             @Override

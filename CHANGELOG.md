@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Bots sent from the website wait as offers** (2026-12-21, plan `2026-12-21-website-account.md` phase 3): the relay's
+  `open-bot` on the control socket (`PcAccount.botsSent`) is checked against the signed catalog, off the relay's
+  thread; a repository the catalog lists as a bot becomes a `BotOffer` built from the catalog's row, kept 24 h in
+  `BotOffers`, the last one per repository, in memory only. A client hears them by `Request.OfferWatch`
+  (`CoreClient.watchBotOffers`: the waiting ones first, then each new one, as `AccountNote.BotOffered`) and lets one go
+  by `Request.OfferDismiss` (`dismissBotOffer`). A plugin or an unlisted repository is offered nothing.
+
 ### Fixed
 
 - **Account sign-in and relay errors name their cause** (2026-12-21, plan `2026-12-21-accounts-in-production.md`):

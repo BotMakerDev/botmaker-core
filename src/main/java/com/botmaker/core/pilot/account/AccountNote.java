@@ -17,7 +17,8 @@ import java.util.List;
         @JsonSubTypes.Type(value = AccountNote.JoinAsked.class, name = "joinAsked"),
         @JsonSubTypes.Type(value = AccountNote.CheckCode.class, name = "checkCode"),
         @JsonSubTypes.Type(value = AccountNote.OpenFailed.class, name = "openFailed"),
-        @JsonSubTypes.Type(value = AccountNote.Devices.class, name = "devices")})
+        @JsonSubTypes.Type(value = AccountNote.Devices.class, name = "devices"),
+        @JsonSubTypes.Type(value = AccountNote.BotOffered.class, name = "botOffered")})
 public sealed interface AccountNote {
 
     /** A phone of the account asks to join this PC (heard by a client that sent {@code AccountWatch}). */
@@ -41,5 +42,9 @@ public sealed interface AccountNote {
         public Devices {
             devices = devices == null ? List.of() : List.copyOf(devices);
         }
+    }
+
+    /** A bot sent to this PC from the website waits (heard by a client that sent {@code OfferWatch}). */
+    record BotOffered(BotOffer offer) implements AccountNote {
     }
 }

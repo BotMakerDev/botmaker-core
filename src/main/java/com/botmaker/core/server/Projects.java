@@ -152,6 +152,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         this.tools = tools;
         this.pilot = pilot;
         this.accounts = AccountAsks.of(pilot::account);
+        pilot.watch(state -> accounts.followSent().check());
         tools.watch(event -> watch.feed().told(event, "mcp"));
         tools.bySessions(sessions);
         tools.resolveBy(this::resolve, this::resolveBot, this::resolveAny, this::on);
@@ -595,7 +596,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private void accountAsk(Channel channel, Request.ForAccount ask) {
         Consumer<AccountNote> told = note -> channel.send(CoreJson.write(new Reply.Account(note)));
         if (ask instanceof Request.AccountWatch watching) {
-            AccountAsks.Follower follower = accounts.follow(told);
+            AccountAsks.Follower<?> follower = accounts.follow(told);
             AutoCloseable stop = pilot.watch(state -> follower.check());
             channel.onClose(() -> {
                 follower.close();
@@ -608,11 +609,26 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             answer(channel, watching.id(), new EditResult.Accepted(List.of()));
             return;
         }
+        if (ask instanceof Request.OfferWatch watching) {
+            // Answered first: the client then reads the waiting offers as notes after its accepted watch.
+            answer(channel, watching.id(), new EditResult.Accepted(List.of()));
+            AutoCloseable stop = accounts.watchOffers(told);
+            channel.onClose(() -> {
+                try {
+                    stop.close();
+                } catch (Exception ignored) {
+                    // Only a listener to drop.
+                }
+            });
+            return;
+        }
         Thread.ofVirtual().name("core-account-ask").start(() -> {
             EditResult result;
             try {
                 result = switch (ask) {
                     case Request.AccountWatch ignored -> new EditResult.Accepted(List.of());
+                    case Request.OfferWatch ignored -> new EditResult.Accepted(List.of());
+                    case Request.OfferDismiss dismiss -> accounts.dismissOffer(dismiss.repo());
                     case Request.AccountClaim claim -> accounts.claim(claim.idToken(), claim.pcName());
                     case Request.AccountRelease ignored -> accounts.release();
                     case Request.AccountOpen open -> accounts.open(open.requestId(), told);

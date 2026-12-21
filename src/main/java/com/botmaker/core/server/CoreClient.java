@@ -14,6 +14,7 @@ import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PilotState;
 import com.botmaker.core.pilot.account.AccountDevice;
 import com.botmaker.core.pilot.account.AccountNote;
+import com.botmaker.core.pilot.account.BotOffer;
 import com.botmaker.core.pilot.account.PcAccount;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.PluginWrite;
@@ -66,6 +67,7 @@ public final class CoreClient implements AutoCloseable {
     private final CoreLauncher.Address at;
     private volatile Consumer<PilotState> pilotWatcher;
     private volatile Consumer<PcAccount.JoinRequest> joinWatcher;
+    private volatile Consumer<BotOffer> offerWatcher;
     /** Join requests this client opened, by request id, until their check code or failure is told. */
     private final Map<String, CompletableFuture<String>> opening = new ConcurrentHashMap<>();
     /** Device lists this client asked for, by ask id, until the answer is read. */
@@ -451,6 +453,20 @@ public final class CoreClient implements AutoCloseable {
         return ask(new Request.AccountRefuse(ids.incrementAndGet(), requestId), ANSWER_TIMEOUT);
     }
 
+    /**
+     * Hears each bot sent to this PC from the website, on the reader thread: those waiting at once, then each new one
+     * (a repository sent again comes again, its latest offer), until this client closes; one watcher per client.
+     */
+    public EditResult watchBotOffers(Consumer<BotOffer> watcher) throws IOException {
+        offerWatcher = watcher;
+        return ask(new Request.OfferWatch(ids.incrementAndGet()), ANSWER_TIMEOUT);
+    }
+
+    /** Lets the offer of {@code repo} go, opened or declined. */
+    public EditResult dismissBotOffer(String repo) throws IOException {
+        return ask(new Request.OfferDismiss(ids.incrementAndGet(), repo), ANSWER_TIMEOUT);
+    }
+
     /** The account's devices. @throws IOException with the sentence to show when the relay could not list them */
     public List<AccountDevice> devices(String idToken) throws IOException {
         return listed(new Request.AccountDevices(ids.incrementAndGet(), idToken));
@@ -538,6 +554,10 @@ public final class CoreClient implements AutoCloseable {
             case AccountNote.OpenFailed failed -> {
                 CompletableFuture<String> waiting = opening.remove(failed.requestId());
                 if (waiting != null) waiting.completeExceptionally(new IllegalStateException(failed.reason()));
+            }
+            case AccountNote.BotOffered offered -> {
+                Consumer<BotOffer> watching = offerWatcher;
+                if (watching != null) watching.accept(offered.offer());
             }
             case AccountNote.Devices list -> {
                 CompletableFuture<List<AccountDevice>> waiting = listing.get(list.asked());

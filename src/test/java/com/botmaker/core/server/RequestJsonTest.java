@@ -104,7 +104,9 @@ class RequestJsonTest {
                 new Request.AccountApprove(57, "r1"),
                 new Request.AccountRefuse(58, "r1"),
                 new Request.AccountDevices(59, "id-token"),
-                new Request.AccountRemoveDevice(60, "id-token", "dev-a"));
+                new Request.AccountRemoveDevice(60, "id-token", "dev-a"),
+                new Request.OfferWatch(61),
+                new Request.OfferDismiss(62, "LiQiyeDev/SwordXStaff"));
         for (Request request : requests) {
             assertEquals(request, CoreJson.read(CoreJson.write(request), Request.class));
         }

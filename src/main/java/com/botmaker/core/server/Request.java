@@ -75,7 +75,9 @@ import java.util.Set;
         @JsonSubTypes.Type(value = Request.AccountApprove.class, name = "accountApprove"),
         @JsonSubTypes.Type(value = Request.AccountRefuse.class, name = "accountRefuse"),
         @JsonSubTypes.Type(value = Request.AccountDevices.class, name = "accountDevices"),
-        @JsonSubTypes.Type(value = Request.AccountRemoveDevice.class, name = "accountRemoveDevice")})
+        @JsonSubTypes.Type(value = Request.AccountRemoveDevice.class, name = "accountRemoveDevice"),
+        @JsonSubTypes.Type(value = Request.OfferWatch.class, name = "offerWatch"),
+        @JsonSubTypes.Type(value = Request.OfferDismiss.class, name = "offerDismiss")})
 public sealed interface Request {
 
     /** Which ask this is; the answer carries it back. */
@@ -566,6 +568,20 @@ public sealed interface Request {
         @Override
         public String toString() {
             return "AccountRemoveDevice[id=" + id + ", deviceId=" + deviceId + "]";
+        }
+    }
+
+    /**
+     * Tells this client the bots sent to this PC from the website as {@code AccountNote.BotOffered}: those waiting
+     * first, then each new one, until its channel ends.
+     */
+    record OfferWatch(long id) implements ForAccount {
+    }
+
+    /** Lets the offer of {@code repo} go, opened or declined: no client hears it again. */
+    record OfferDismiss(long id, String repo) implements ForAccount {
+        public OfferDismiss {
+            if (repo == null || repo.isBlank()) throw new IllegalArgumentException("a dismissal names its repository");
         }
     }
 }

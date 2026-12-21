@@ -46,6 +46,12 @@ public interface PcAccount {
     Flow.Publisher<JoinRequest> joinRequests();
 
     /**
+     * The bots the account sent to this PC from the website, each its {@code owner/name} as the relay passed it on
+     * ({@code open-bot}): unchecked, so nothing is offered until the signed catalog lists it.
+     */
+    Flow.Publisher<String> botsSent();
+
+    /**
      * Opens join request {@code requestId}: sends {@code join-open} with a fresh random 32-byte nonce, and completes
      * with the 6-digit check code once the phone's reveal matches its commit. Fails when the request is unknown, when
      * another approver opened it first, when it is refused or expires, or when the reveal does not match the commit

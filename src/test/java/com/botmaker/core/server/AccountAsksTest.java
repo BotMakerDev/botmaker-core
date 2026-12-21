@@ -6,9 +6,14 @@ package com.botmaker.core.server;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.pilot.account.AccountDevice;
 import com.botmaker.core.pilot.account.AccountNote;
+import com.botmaker.core.pilot.account.BotOffer;
+import com.botmaker.core.pilot.account.BotOffers;
 import com.botmaker.core.pilot.account.PcAccount;
+import com.botmaker.core.sharing.GalleryEntry;
+import com.botmaker.core.sharing.PublisherRank;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +36,7 @@ class AccountAsksTest {
     /** A PC account that answers as the test sets it, and records what it was asked. */
     private static final class FakeAccount implements PcAccount {
         final SubmissionPublisher<JoinRequest> requests = new SubmissionPublisher<>();
+        final SubmissionPublisher<String> sent = new SubmissionPublisher<>();
         final List<String> asked = new ArrayList<>();
         volatile CompletableFuture<ClaimResult> claim = CompletableFuture.completedFuture(ClaimResult.CLAIMED);
         volatile CompletableFuture<String> code = new CompletableFuture<>();
@@ -50,6 +56,11 @@ class AccountAsksTest {
         @Override
         public Flow.Publisher<JoinRequest> joinRequests() {
             return requests;
+        }
+
+        @Override
+        public Flow.Publisher<String> botsSent() {
+            return sent;
         }
 
         @Override
@@ -157,7 +168,7 @@ class AccountAsksTest {
 
     @Test
     void joinRequestsFollowTheAccountAcrossRestarts() throws Exception {
-        AccountAsks.Follower follower = asks.follow(told::add);
+        AccountAsks.Follower<?> follower = asks.follow(told::add);
         follower.check();
         account.requests.submit(new PcAccount.JoinRequest("r1", "Pixel 8"));
         assertEquals(new AccountNote.JoinAsked("r1", "Pixel 8"), told.poll(5, TimeUnit.SECONDS));
@@ -192,5 +203,60 @@ class AccountAsksTest {
         assertEquals("That device is no longer on your account.",
                 ((EditResult.Refused) asks.removeDevice(9, "id-1", "dev-b", told::add)).reason());
         assertNull(told.poll(), "a failure tells no list");
+    }
+
+    private static final GalleryEntry SWORD = new GalleryEntry("Sword x Staff", "LiQiyeDev", "SwordXStaff", "", List.of());
+
+    /** Account asks whose catalog lists only {@link #SWORD} as a bot. */
+    private AccountAsks offering() {
+        return new AccountAsks(() -> Optional.ofNullable(current.get()), devices, new BotOffers(Clock.systemUTC()),
+                repo -> SWORD.answersTo(repo) ? Optional.of(SWORD) : Optional.empty());
+    }
+
+    @Test
+    void aListedBotSentFromTheWebsiteIsOfferedToEveryWatcher() throws Exception {
+        AccountAsks offering = offering();
+        offering.followSent().check();
+        offering.watchOffers(told::add);
+
+        account.sent.submit("liqiyedev/swordxstaff");
+
+        BotOffer offer = new BotOffer("LiQiyeDev/SwordXStaff", "Sword x Staff", "LiQiyeDev", PublisherRank.COMMUNITY);
+        assertEquals(new AccountNote.BotOffered(offer), told.poll(5, TimeUnit.SECONDS), "the catalog's row, its own case");
+        BlockingQueue<AccountNote> later = new LinkedBlockingQueue<>();
+        offering.watchOffers(later::add);
+        assertEquals(new AccountNote.BotOffered(offer), later.poll(), "a watcher that comes later hears the waiting one");
+
+        assertInstanceOf(EditResult.Accepted.class, offering.dismissOffer("LiQiyeDev/SwordXStaff"));
+        BlockingQueue<AccountNote> afterDismiss = new LinkedBlockingQueue<>();
+        offering.watchOffers(afterDismiss::add);
+        assertNull(afterDismiss.poll(), "dismissed: no longer waiting");
+    }
+
+    @Test
+    void anUnlistedRepoSentFromTheWebsiteIsOfferedNothing() throws Exception {
+        AccountAsks offering = offering();
+        offering.followSent().check();
+        offering.watchOffers(told::add);
+
+        account.sent.submit("LiQiyeDev/botmaker-sdk");
+        account.sent.submit("someone/unknown");
+
+        assertNull(told.poll(500, TimeUnit.MILLISECONDS), "a plugin or an unlisted repo raises no offer");
+    }
+
+    @Test
+    void sentBotsFollowTheAccountAcrossRestarts() throws Exception {
+        AccountAsks offering = offering();
+        offering.followSent().check();
+        offering.watchOffers(told::add);
+        FakeAccount next = new FakeAccount();
+        current.set(next);
+        offering.followSent().check();
+
+        account.sent.submit("LiQiyeDev/SwordXStaff");
+        assertNull(told.poll(300, TimeUnit.MILLISECONDS), "the old account is no longer heard");
+        next.sent.submit("LiQiyeDev/SwordXStaff");
+        assertInstanceOf(AccountNote.BotOffered.class, told.poll(5, TimeUnit.SECONDS));
     }
 }

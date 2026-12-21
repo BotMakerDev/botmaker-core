@@ -97,6 +97,7 @@ final class RelayAccount implements PcAccount, AutoCloseable {
     private final RelayClient client;
     private final PairingStore store;
     private final SubmissionPublisher<JoinRequest> requests = new SubmissionPublisher<>();
+    private final SubmissionPublisher<String> sent = new SubmissionPublisher<>();
 
     private final Object lock = new Object();
     // Guarded by lock.
@@ -155,6 +156,11 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         if (!client.sendControl(RelayMessages.release())) {
             Diag.info(RelayClient.TAG, "relay: release not sent (control socket down)");
         }
+    }
+
+    @Override
+    public Flow.Publisher<String> botsSent() {
+        return sent;
     }
 
     @Override
@@ -298,6 +304,10 @@ final class RelayAccount implements PcAccount, AutoCloseable {
             case "join-request" -> joinRequest(node);
             case "join-reveal" -> reveal(node);
             case "rekey-due" -> rekeyDue(node);
+            case "open-bot" -> {
+                String repo = RelayMessages.field(text, "repo");
+                if (repo != null && !repo.isBlank()) sent.submit(repo);
+            }
             case "error" -> error(RelayMessages.field(text, "of"), RelayMessages.field(text, "reason"),
                     RelayMessages.field(text, "requestId"));
             default -> {
@@ -320,6 +330,7 @@ final class RelayAccount implements PcAccount, AutoCloseable {
         left.forEach(r -> r.code.completeExceptionally(gone));
         waiting.forEach(f -> f.completeExceptionally(gone));
         requests.close();
+        sent.close();
     }
 
     // ---- the relay's messages ----
