@@ -5,7 +5,7 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.6.0] — 2026-12-21
 
 ### Added
 
@@ -87,6 +87,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   former `com.github.BotMakerDev:botmaker-sdk` is moved by the upgrade, through the plugin's former names.
 - The local builds a dev-mode project offers skip the example plugin at its new coordinate,
   `com.github.BotMakerDev.botmaker-plugin-archetype:greeter-plugin` (2026-12-19).
+- Built against botmaker-sdk 1.15.0 (was 1.14.0).
+- Built against botmaker-shared 0.14.0 (was 0.13.0).
+- Built against botmaker-session 0.12.0 (was 0.11.0).
+- Built against botmaker-studio-api 0.24.0 (was 0.23.0).
+- Built against botmaker-plugin-host 0.17.0 (was 0.16.0).
+- Built against botmaker-cli 0.17.0 (was 0.16.2).
+- Built against botmaker-java 0.7.0 (was 0.6.0).
+- Built against botmaker-bot-api 0.3.0 (was 0.2.0).
 
 ### Added
 
