@@ -185,7 +185,7 @@ per user.
   run's capture, shared by the pilot and whatever else shows a run (2026-12-15, plan `2026-12-15-explore-live-runs.md`);
   it imports nothing of the pilot. A missing window or emulator is a `RunRoute.Missing` with its reason, never the
   desktop: the pilot may be on a public link. The wire is the phone
-  app's (`pilot-wire/wire-golden.json`, byte-identical in botmaker-pilot); a `telemetry.` message is the view's, and
+  app's (`pilot-wire/wire-golden.json`, byte-identical in botmaker-app); a `telemetry.` message is the view's, and
   the SDK keeps its own corpus of those. Each run's cards and open ask go out as `status` (`PilotStatuses`, from the
   registry's statuses and the project's open asks; the first picture inline, 512 KiB at most), and a phone's
   `answer` goes through the same `Request.Answer` as Studio's (2026-11-29). Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;

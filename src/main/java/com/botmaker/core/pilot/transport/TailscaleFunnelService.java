@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  * logged-out node all surface as {@link Result#ok()}{@code == false} with the CLI's stderr in
  * {@link Result#error()} so the UI can tell the user <em>why</em>.
  *
- * <p>Prerequisites (one-time, machine/admin side; documented in botmaker-pilot/README.md): Tailscale installed
+ * <p>Prerequisites (one-time, machine/admin side; documented in botmaker-app/README.md): Tailscale installed
  * and logged in, HTTPS certificates enabled for the tailnet, and the {@code funnel} node-attribute granted in
  * the tailnet ACL policy. Without the ACL grant {@code tailscale funnel} errors and we fall back to a direct
  * bind.
