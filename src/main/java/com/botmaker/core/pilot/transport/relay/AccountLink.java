@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,7 +77,7 @@ public final class AccountLink {
                 .whenComplete((socket, failed) -> {
                     // A send fails too when the relay closed on a refused token: its close, read meanwhile, says why.
                     if (failed != null) CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS)
-                            .execute(() -> answer.completeExceptionally(unreachable()));
+                            .execute(() -> answer.completeExceptionally(openingFailed(failed)));
                 });
         answer.orTimeout(WAIT.toMillis(), TimeUnit.MILLISECONDS).whenComplete((list, failed) -> opening
                 .thenAccept(socket -> socket.sendClose(WebSocket.NORMAL_CLOSURE, "").whenComplete((s, e) -> socket.abort())));
@@ -92,6 +93,25 @@ public final class AccountLink {
 
     private static IllegalStateException unreachable() {
         return new IllegalStateException(RelayClient.UNREACHABLE);
+    }
+
+    /**
+     * Why the account socket did not open. The relay answered the handshake with an HTTP status: a 404 is a relay
+     * whose accounts are off (no Firebase project set, or a release before accounts), anything else a refusal; with
+     * no answer at all it cannot be reached.
+     */
+    static IllegalStateException openingFailed(Throwable failed) {
+        for (Throwable t = failed; t != null; t = t.getCause()) {
+            if (t instanceof WebSocketHandshakeException refused) {
+                int status = refused.getResponse().statusCode();
+                return new IllegalStateException(switch (status) {
+                    case 404 -> "The BotMaker relay has accounts turned off: QR pairing still works.";
+                    case 429 -> "The relay is busy: try again in a moment.";
+                    default -> "The BotMaker relay refused the account link (HTTP " + status + ").";
+                });
+            }
+        }
+        return unreachable();
     }
 
     /** Reads the relay's answers; the first {@code devices}, or an {@code error} of the ask, ends it. */

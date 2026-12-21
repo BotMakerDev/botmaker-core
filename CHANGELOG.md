@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Account sign-in and relay errors name their cause** (2026-12-21, plan `2026-12-21-accounts-in-production.md`):
+  a refused Firebase sign-in gives Firebase's code (`INVALID_IDP_RESPONSE`, where it showed a bare HTTP 400), and
+  the account link to a relay whose accounts are off (its 404) says so instead of "cannot be reached".
+
 ### Changed
 
 - **The plugin window's filter is kept** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 4):

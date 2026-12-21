@@ -159,6 +159,24 @@ class AccountLinkTest {
     }
 
     @Test
+    void relayWithoutAccountsSaysSoRatherThanUnreachable() throws Exception {
+        Server bare = new Server();
+        ServerConnector connector = new ServerConnector(bare);
+        connector.setHost("127.0.0.1");
+        connector.setPort(0);
+        bare.addConnector(connector);
+        bare.start();
+        try {
+            URI old = URI.create("http://127.0.0.1:" + connector.getLocalPort());
+            ExecutionException e = assertThrows(ExecutionException.class,
+                    () -> AccountLink.devices(old, GOOD).get(10, TimeUnit.SECONDS));
+            assertTrue(e.getCause().getMessage().contains("accounts turned off"), e.getCause().getMessage());
+        } finally {
+            bare.stop();
+        }
+    }
+
+    @Test
     void refusedSignInFailsWithoutTheToken() {
         ExecutionException e = assertThrows(ExecutionException.class,
                 () -> AccountLink.devices(base(), "bad-id-token").get(10, TimeUnit.SECONDS));
