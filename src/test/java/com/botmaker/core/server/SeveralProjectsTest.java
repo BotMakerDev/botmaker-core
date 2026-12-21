@@ -178,6 +178,10 @@ class SeveralProjectsTest {
             assertEquals(List.of(a), open.projectDirs(), "b is not opened");
             assertEquals(2, SeveralRuns.of(runs.registry(), b).size(), "both of b's runs live");
             assertEquals(2, runs.stopAll(b));
+            // Each stopped run releases its entry and deletes its plan on its own thread: left to race, they change
+            // the folders while JUnit deletes them.
+            awaitTrue(() -> liveRuns(data.resolve("live-runs")) == 0 && plans(b.resolve("target")) == 0,
+                    () -> "the runs never let go of their files");
         } finally {
             if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
             else System.setProperty(UserDirs.DATA_PROPERTY, before);
@@ -519,9 +523,18 @@ class SeveralProjectsTest {
 
     /** How many runs {@code dir} still lists: its {@code .json} entries. */
     private static long liveRuns(Path dir) {
+        return count(dir, ".json");
+    }
+
+    /** The plans of runs that have not ended, {@code botmaker-run-<id>.properties}. */
+    private static long plans(Path target) {
+        return count(target, ".properties");
+    }
+
+    private static long count(Path dir, String ending) {
         if (!Files.isDirectory(dir)) return 0;
         try (Stream<Path> files = Files.list(dir)) {
-            return files.filter(file -> file.getFileName().toString().endsWith(".json")).count();
+            return files.filter(file -> file.getFileName().toString().endsWith(ending)).count();
         } catch (IOException e) {
             return -1;
         }
