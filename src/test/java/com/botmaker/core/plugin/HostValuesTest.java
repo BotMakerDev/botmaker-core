@@ -113,6 +113,35 @@ public class HostValuesTest {
     }
 
     @Test
+    void aProcessThatMayNotWriteReadsAndWritesNothing() throws Exception {
+        HostValues values = values("1.0.0");
+        Path file = values.sourcesDir().resolve("Emulators.java");
+        HostValues.refuseWrites("Changed on the PC only.");
+        try {
+            assertEquals(Optional.of("Changed on the PC only."), values.create(GREETING));
+            assertFalse(Files.exists(file));
+        } finally {
+            HostValues.refuseWrites(null);
+        }
+        assertEquals(Optional.empty(), values.create(GREETING));
+        String before = text(file);
+        List<String> commits = titles(values);
+
+        HostValues.refuseWrites("Changed on the PC only.");
+        try {
+            ValueContext opened = values.open(GREETING).orElseThrow();
+            assertEquals(Optional.of("hello"), opened.value(String.class));
+            opened.set("goodbye");
+            assertEquals(before, text(file));
+            assertEquals(commits, titles(values));
+        } finally {
+            HostValues.refuseWrites(null);
+        }
+        values.open(GREETING).orElseThrow().set("goodbye");
+        assertTrue(text(file).contains("\"goodbye\""), text(file));
+    }
+
+    @Test
     void aRunsWritesAreOneCommitAfterIt() throws Exception {
         HostValues values = values("1.0.0");
 

@@ -462,7 +462,11 @@ public final class HostValues implements PluginValues {
 
     private Optional<String> setLocked(ManagedMethod method, JavaValue expression) {
         Optional<String> older = readOnly();
-        if (older.isPresent()) return older;
+        if (older.isPresent()) {
+            // An editor's set answers nothing, so the user is told: the log is on a PC they are not at.
+            if (refused != null) HostRuns.status(older.get());
+            return older;
+        }
         String before;
         try {
             before = Files.readString(method.file());
@@ -608,8 +612,21 @@ public final class HostValues implements PluginValues {
 
     private static final String READ_ONLY = "They are read-only until the plugin is loaded again.";
 
-    /** Why this version may neither write nor step: its repair failed, or a newer one wrote the folder last. */
+    /** Why no value of this PC may be written in this process; null where they may. */
+    private static volatile String refused;
+
+    /**
+     * Refuses every write and undo of this PC's values from here on, with {@code why}: for a process whose user is not
+     * at this PC. A newer plugin still repairs its folder, which nobody asked for by hand. {@code null} allows them again.
+     */
+    public static void refuseWrites(String why) {
+        refused = why;
+    }
+
+    /** Why nothing may write or step: this process may not, this version's repair failed, or a newer one wrote last. */
     private Optional<String> readOnly() {
+        String elsewhere = refused;
+        if (elsewhere != null) return Optional.of(elsewhere);
         String failed = unrepaired;
         if (failed != null) return Optional.of(failed + " " + READ_ONLY);
         return olderThanFolder();

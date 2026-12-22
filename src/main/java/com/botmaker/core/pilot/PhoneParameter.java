@@ -6,6 +6,7 @@ package com.botmaker.core.pilot;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.bot.secrets.Secret;
 import com.botmaker.core.project.params.ParamDeclaration;
+import com.botmaker.core.project.params.Secrets;
 import com.botmaker.core.project.params.SharedGroups;
 import com.botmaker.core.run.AskAnswers;
 import com.botmaker.java.grammar.BotAnnotation;
@@ -17,7 +18,6 @@ import com.botmaker.java.parse.JavaLevel;
 import com.botmaker.plugin.api.ask.Answer;
 import com.botmaker.plugin.api.ask.Question;
 import org.eclipse.jdt.core.dom.AST;
-import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Annotation;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldAccess;
@@ -120,16 +120,7 @@ public record PhoneParameter(ParamKey key, String group, String name, String des
      * {@link Secret} anywhere in it, whose name stays on this PC.
      */
     static boolean tellable(TypeShape shape, Expression value) {
-        if (shape == null || value == null || holdsSecret(shape)) return false;
-        boolean[] named = {false};
-        value.accept(new ASTVisitor() {
-            @Override
-            public boolean visit(SimpleName name) {
-                named[0] |= name.getIdentifier().equals(Secret.class.getSimpleName());
-                return !named[0];
-            }
-        });
-        return !named[0];
+        return shape != null && value != null && !holdsSecret(shape) && !Secrets.named(value);
     }
 
     private static boolean holdsSecret(TypeShape shape) {

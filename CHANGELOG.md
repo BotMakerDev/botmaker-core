@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `project.params.Secrets`: whether a value may hold a secret, wherever it is in its type: a list, a plugin's type or
+  the bot's own record.
+- `HostValues.refuseWrites`: a process whose user is not at this PC reads this PC's values and writes none.
+
 ### Fixed
 
 - **A bot on an older plugin version reads that plugin's values of this PC, for real** (`HostValues.open`): 0.8.0 read
