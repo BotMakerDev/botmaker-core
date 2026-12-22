@@ -99,6 +99,7 @@ public final class HostValues implements PluginValues {
     private final String version;
     private final List<ManagedValue<?>> declared;
     private final Supplier<ValueGrammar> grammar;
+    private final Supplier<ValueGrammar> opened;
     private final StudioServices services;
     private final Supplier<List<Path>> classpath;
     private final HostFolderHistory history;
@@ -135,6 +136,16 @@ public final class HostValues implements PluginValues {
      */
     public HostValues(Path root, PluginCoordinate plugin, String version, List<ManagedValue<?>> declared,
                       Supplier<ValueGrammar> grammar, StudioServices services, Supplier<List<Path>> classpath) {
+        this(root, plugin, version, declared, grammar, grammar, services, classpath);
+    }
+
+    /**
+     * @param opened the grammar one value is opened with, the asker's own classes ({@link HostFolders#opening}); the
+     *               folder is created and repaired by {@code grammar} alone
+     */
+    HostValues(Path root, PluginCoordinate plugin, String version, List<ManagedValue<?>> declared,
+               Supplier<ValueGrammar> grammar, Supplier<ValueGrammar> opened, StudioServices services,
+               Supplier<List<Path>> classpath) {
         this.folder = folder(root, plugin);
         this.project = new HostProject(folder, plugin);
         this.plugin = plugin;
@@ -142,6 +153,7 @@ public final class HostValues implements PluginValues {
         this.declared = declared == null ? List.of()
                 : declared.stream().filter(Objects::nonNull).filter(ManagedValue::onHost).toList();
         this.grammar = grammar == null ? ValueGrammar::empty : grammar;
+        this.opened = opened == null ? this.grammar : opened;
         this.services = services;
         this.classpath = classpath == null ? List::of : classpath;
         // A step is refused as a write is: by an older copy, and while this version's repair has failed.
@@ -258,7 +270,9 @@ public final class HostValues implements PluginValues {
         Optional<ManagedMethod> found = find(value.id());
         if (found.isEmpty() || !found.get().editable()) return Optional.empty();
         ManagedMethod method = found.get();
-        return Optional.of(HostValueContext.of(method.form(), grammar(), method.expression(), services,
+        ValueGrammar asker = opened.get();
+        return Optional.of(HostValueContext.of(method.form(), asker == null ? grammar() : asker, method.expression(),
+                services,
                 expression -> set(method, expression).ifPresent(this::warn)));
     }
 

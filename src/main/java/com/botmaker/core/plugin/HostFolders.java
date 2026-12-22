@@ -96,18 +96,34 @@ public final class HostFolders {
                 Supplier<ValueGrammar> asked = () -> PluginHost.working()
                         .map(set -> asking(folder, version, builtAt, set.plugins(), set.grammar(), reads::get))
                         .orElseGet(reads::get);
-                return new Served(version, builtAt, new HostValues(root(), folder, version, declared, asked,
+                Supplier<ValueGrammar> opened = () -> PluginHost.working()
+                        .map(set -> opening(folder, set.plugins(), set.grammar(), reads::get))
+                        .orElseGet(reads::get);
+                return new Served(version, builtAt, new HostValues(root(), folder, version, declared, asked, opened,
                         HomeServices.BARE, () -> compiled), reads);
             });
         }
     }
 
     /**
-     * The grammar a read or write of {@code folder}'s values uses: {@code grammar}, the asking set's, when that set
-     * binds the very build serving them ({@code version}, its jar written at {@code builtAt}), so the objects read are
-     * of the asker's own classes (two open bots each load the plugin in a loader of their own, 2026-12-09); else
-     * {@code latest}, the grammar of the latest bind that loaded the serving build: an older version's grammar would
-     * read the serving version's shape wrong.
+     * The grammar one value of {@code folder} is opened with for its asker: {@code grammar}, the asking set's, when that
+     * set binds the plugin at any version, else {@code latest}. The asker reads the value as its own class, so an object
+     * of another version's loader reads as nothing: the home plugins on a newer SDK left GoogleSignIn, on an older one,
+     * with no account to deal (2026-12-22). A shape the older version does not know still reads as nothing. What the
+     * folder is written and repaired by stays the serving version's ({@link #asking}).
+     */
+    static ValueGrammar opening(PluginCoordinate folder, List<LoadedPlugin> bound, ValueGrammar grammar,
+                                Supplier<ValueGrammar> latest) {
+        boolean binds = grammar != null
+                && bound.stream().anyMatch(plugin -> canonical(plugin.coordinate()).equals(folder));
+        return binds ? grammar : latest.get();
+    }
+
+    /**
+     * The grammar {@code folder}'s holders are created and repaired with: {@code grammar}, the asking set's, when that
+     * set binds the very build serving them ({@code version}, its jar written at {@code builtAt}; two open bots each
+     * load the plugin in a loader of their own, 2026-12-09); else {@code latest}, the grammar of the latest bind that
+     * loaded the serving build: an older version's grammar would repair the serving version's shape wrong.
      */
     static ValueGrammar asking(PluginCoordinate folder, String version, long builtAt, List<LoadedPlugin> bound,
                                ValueGrammar grammar, Supplier<ValueGrammar> latest) {

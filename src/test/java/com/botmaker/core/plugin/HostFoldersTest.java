@@ -22,6 +22,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -135,6 +136,39 @@ class HostFoldersTest {
                 "an older version reads the serving shape with the serving build's grammar");
         assertSame(latest, HostFolders.asking(folder, "2.0.0", 7, List.of(plugin), asker, () -> latest),
                 "another build of the version");
+    }
+
+    /**
+     * The home plugins on a newer SDK serve the account book to a bot on an older one (2026-12-22: GoogleSignIn was
+     * dealt no account, the book read as the newer SDK's classes): a value is opened with the asker's own grammar,
+     * whatever version it binds, while the folder is repaired by the serving one's ({@link HostFolders#asking}).
+     */
+    @Test
+    void aValueOpensWithTheAskersGrammarAtAnyVersion() {
+        PluginCoordinate folder = HostFolders.canonical(at("2.0.0").coordinate());
+        ValueGrammar asker = ValueGrammar.of(List.of(), List.of());
+        ValueGrammar latest = ValueGrammar.of(List.of(), List.of());
+
+        assertSame(asker, HostFolders.opening(folder, List.of(at("1.4.0")), asker, () -> latest), "an older version");
+        assertSame(asker, HostFolders.opening(folder, List.of(at("2.0.0")), asker, () -> latest));
+        assertSame(latest, HostFolders.opening(folder, List.of(), asker, () -> latest), "a set without it");
+        assertSame(latest, HostFolders.opening(folder, List.of(at("1.4.0")), null, () -> latest), "no grammar");
+    }
+
+    @Test
+    void anOpenedValueIsReadByTheOpenersGrammar() {
+        AtomicInteger opens = new AtomicInteger();
+        ValueGrammar serving = ValueGrammar.of(List.of(), List.of());
+        HostValues values = new HostValues(root, TestPlugins.coordinate("pc"), "2.0.0",
+                List.of(HostValuesTest.GREETING), () -> serving, () -> {
+                    opens.incrementAndGet();
+                    return serving;
+                }, HomeServices.BARE, () -> CLASSPATH.stream().map(Path::of).toList());
+
+        assertEquals(Optional.empty(), values.create(HostValuesTest.GREETING));
+        assertEquals(0, opens.get(), "a holder is made by the serving version's grammar");
+        assertTrue(values.open(HostValuesTest.GREETING).isPresent());
+        assertEquals(1, opens.get());
     }
 
     @Test

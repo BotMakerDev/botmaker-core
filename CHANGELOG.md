@@ -5,6 +5,15 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Fixed
+
+- **A bot on an older plugin version reads that plugin's values of this PC** (`HostFolders.opening`): once a newer
+  version served them, the older one's bot was handed the newer one's objects, which read as nothing. GoogleSignIn was
+  dealt no account, and the account book said it could not be read. The folder is still created and repaired by the
+  newest version alone.
+
 ## [0.7.1] — 2026-12-22
 
 ### Fixed
