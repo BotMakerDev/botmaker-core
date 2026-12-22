@@ -5,7 +5,7 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.7.0] — 2026-12-22
 
 ### Added
 
@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **The phone sees the questions of every open bot** (2026-12-22, `OpenAsks`), not only of the one the pilot was started
   on, each under a number of its own.
+- Built against botmaker-sdk 1.15.1 (was 1.15.0).
+- Built against botmaker-cli 0.17.1 (was 0.17.0).
 
 ### Fixed
 

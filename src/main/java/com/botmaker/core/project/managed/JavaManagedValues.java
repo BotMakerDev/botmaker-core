@@ -16,6 +16,7 @@ import com.botmaker.core.services.BotSources;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
@@ -52,9 +53,12 @@ public final class JavaManagedValues {
     /**
      * Every managed method in {@code index}, the bot's one parse. Two walks, as the parameters scan
      * does: a value may be typed with a record declared in a file the managed walk has not reached yet.
+     *
+     * <p>Once per index and bind, as the parameters are (2026-12-22): a plugin opens its values one by one, and each
+     * walked the whole bot again, on the UI thread when a window or a plugin's minute watch asked.
      */
     public static List<ManagedMethod> over(BotIndex index, ValueGrammar grammar) {
-        return index.read(units -> {
+        return index.memo(PluginHost.managedValues(), Arrays.asList(JavaManagedValues.class, grammar), units -> {
             BotRecords records = BotRecords.over(grammar, units.values());
             // The bot's own constants, so shades() naming States.Blocks.X or Screens.HOME reads as a value.
             ManagedConstants.Lookup names = new ManagedConstants.Lookup(ManagedConstants.over(index), grammar);
