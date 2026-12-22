@@ -69,6 +69,23 @@ class BotValuesTest {
                 .contains("@RefbotParam(RefbotParam.Id.TRIES)"));
     }
 
+    /** A window showing the values asks this to see a change another client made, an identity's too. */
+    @Test
+    void aWriteFromElsewhereShowsInWrittenAt() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        assertEquals(Map.of(), values.writtenAt(), "no value given yet");
+
+        assertEquals(Optional.empty(), values().write(declared(config, TRIES), "9", "Set tries"));
+        var once = values.writtenAt();
+        assertFalse(once.isEmpty());
+        assertEquals(once, values.writtenAt(), "nothing written in between");
+
+        assertEquals(Optional.empty(),
+                values().identity("a".repeat(24)).write(declared(config, TRIES), "7", "Set tries for alice"));
+        assertFalse(once.equals(values.writtenAt()));
+    }
+
     @Test
     void notAValueIsRefused() throws IOException {
         ProjectConfig config = project("tries");

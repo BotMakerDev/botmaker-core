@@ -48,6 +48,12 @@ public enum PilotCommand {
      */
     OVERVIEW("overview"),
     /**
+     * The client leaving its live screen for another page of the app, or back: {@code {"cmd":"watch","on":false}}.
+     * While off it stays connected and hears everything but the picture, which is then not grabbed for it. A phone
+     * that never sends it watches.
+     */
+    WATCH("watch"),
+    /**
      * The client answering an open question of a {@code status} message: {@code {"cmd":"answer","ask":7,"value":"64"}}.
      * Taken once, whichever client answers first; a later one is told why in a {@code notice}.
      */

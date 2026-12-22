@@ -489,6 +489,34 @@ class PilotServerTest {
         ws.abort();
     }
 
+    /** A phone on another page of the app stays connected, and nothing is grabbed for it until it looks again. */
+    @Test
+    void aPhoneOnAnotherPageIsGrabbedNoPicture() throws Exception {
+        AtomicInteger grabs = new AtomicInteger();
+        PilotServer.Endpoint ep = startWithPicturedSideRun(grabs);
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        WebSocket ws = connect(ep, heard);
+        next(heard, "runs", "run-s");
+        ws.sendText("{\"cmd\":\"select\",\"run\":\"run-s\"}", true).get(5, TimeUnit.SECONDS);
+        assertTrue(growsFrom(grabs, 0), "a phone shown the run is sent its picture");
+
+        ws.sendText("{\"cmd\":\"watch\",\"on\":false}", true).get(5, TimeUnit.SECONDS);
+        Thread.sleep(500);   // the command and a grab already going
+        int before = grabs.get();
+        Thread.sleep(700);
+        assertEquals(before, grabs.get());
+
+        ws.sendText("{\"cmd\":\"watch\",\"on\":true}", true).get(5, TimeUnit.SECONDS);
+        assertTrue(growsFrom(grabs, before), "its picture comes back");
+        ws.abort();
+    }
+
+    private static boolean growsFrom(AtomicInteger count, int from) throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (count.get() <= from && System.nanoTime() < until) Thread.sleep(20);
+        return count.get() > from;
+    }
+
     /** A run the pilot holds no view for is stopped, paused and resumed by its id, and only while the phone is shown it. */
     @Test
     void aRunWithNoViewCanBePausedResumedAndStoppedByItsId() throws Exception {

@@ -175,6 +175,8 @@ public final class PilotServer implements AutoCloseable {
         volatile String shown;
         /** Whether this phone has its overview open, and so is sent a thumbnail of every listed run. */
         volatile boolean overview;
+        /** Whether this phone shows another page than its live screen, and so is sent no picture. */
+        volatile boolean away;
         /** Whether the phone has been told its first list and state, so the frame loop never races that first tell. */
         volatile boolean told;
         /** The connection, so a change of view can release what this phone holds. */
@@ -823,6 +825,13 @@ public final class PilotServer implements AutoCloseable {
             client.overview = node.path("on").asBoolean(false);
             return;
         }
+        if (cmd == PilotCommand.WATCH) {
+            // Either way what it holds is stale once it looks again: the next picture is sent whole.
+            client.decoding.set(false);
+            client.lastFrame = null;
+            client.away = !node.path("on").asBoolean(true);
+            return;
+        }
         if (cmd == PilotCommand.ANSWER) {
             answer(client, node);
             return;
@@ -1189,6 +1198,11 @@ public final class PilotServer implements AutoCloseable {
         return clients.values().stream().filter(c -> stageOf(c, now, false) == stage).toList();
     }
 
+    /** The {@link #viewers} whose live screen is on: the ones a picture is grabbed, encoded and sent for. */
+    private List<Client> watchers(PilotStage stage) {
+        return viewers(stage).stream().filter(c -> !c.away).toList();
+    }
+
     /**
      * The stage {@code client} is shown: the main one for the run the pilot holds a view for (or its idle views), else
      * the stage of a run this core started beside it, built when {@code create} and the run has views; {@code null}
@@ -1449,11 +1463,11 @@ public final class PilotServer implements AutoCloseable {
                 new PilotInputService.Bounds(surface.x, surface.y, surface.width, surface.height));
         clearEmptyReport(stage);
         logSurface(stage, asked, surface.x, surface.y, surface.width, surface.height);
-        return viewers(stage).stream().allMatch(c -> c.h264);
+        return watchers(stage).stream().allMatch(c -> c.h264);
     }
 
     private boolean anyClientWantsVideo(PilotStage stage) {
-        return viewers(stage).stream().anyMatch(c -> c.h264);
+        return watchers(stage).stream().anyMatch(c -> c.h264);
     }
 
     /** The run id a stage's messages carry: the open project's viewed run for the main stage, else its own. */
@@ -1487,7 +1501,7 @@ public final class PilotServer implements AutoCloseable {
      * indefinitely rather than one bad frame.
      */
     private void onVideoPacket(PilotStage stage, VideoPacket packet) {
-        List<Client> viewing = viewers(stage);
+        List<Client> viewing = watchers(stage);
         if (viewing.isEmpty()) return;
         byte[] payload = new byte[1 + packet.annexB().length];
         payload[0] = packet.keyframe() ? BINARY_H264_KEY : BINARY_H264;
@@ -1571,8 +1585,8 @@ public final class PilotServer implements AutoCloseable {
         }
         if (stage == null) return null;
         BufferedImage img;
-        if (!viewers(stage).isEmpty()) {
-            // A phone is shown this run: its frame loop owns the surface, so the thumbnail is made from the last picture
+        if (!watchers(stage).isEmpty()) {
+            // A phone watches this run: its frame loop owns the surface, so the thumbnail is made from the last picture
             // it grabbed, or there is none (an H.264 or session picture never leaves the encoder as pixels).
             img = System.nanoTime() - stage.lastImageAt > LAST_IMAGE_NANOS ? null : stage.lastImage;
         } else {
@@ -1646,7 +1660,7 @@ public final class PilotServer implements AutoCloseable {
     }
 
     private void pushFrame(PilotStage stage) {
-        List<Client> viewing = viewers(stage);
+        List<Client> viewing = watchers(stage);
         if (viewing.isEmpty()) {
             followVideo(stage, null);   // nobody to encode for; let the ffmpeg go rather than heat a GPU for no one
             stage.pushed = stage.pushed.withoutFrame(); // the next phone was shown nothing yet, so it may touch nothing yet

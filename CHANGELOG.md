@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A phone on another page of the app is sent no picture** (the pilot's `watch` command): it stays connected and hears
+  its runs, and nothing is grabbed or encoded for it until its live screen is back.
+- `BotValues.writtenAt()`: when each of a bot's kept values was last written, for a window that shows them.
+
 ### Fixed
 
 - **A bot on an older plugin version reads that plugin's values of this PC** (`HostFolders.opening`): once a newer
