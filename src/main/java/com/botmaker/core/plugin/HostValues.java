@@ -33,6 +33,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.io.Writer;
+import java.lang.reflect.Type;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -105,6 +106,8 @@ public final class HostValues implements PluginValues {
     private final HostFolderHistory history;
     /** Each class's last parse, by file ({@link #values}); the text is compared, so another process's write is seen. */
     private final Map<Path, Parsed> parsed = new ConcurrentHashMap<>();
+    /** The same, read with the last asker's grammar when it is not the serving one ({@link #form}). */
+    private final Map<Path, Parsed> parsedForAsker = new ConcurrentHashMap<>();
 
     /** Whether this instance has made the folder a project, or tried to ({@link HostProject#ready}). */
     private volatile boolean readied;
@@ -212,9 +215,12 @@ public final class HostValues implements PluginValues {
      * parse every class (2026-11-14, a second and more to show the Emulators window's Accounts tab).
      */
     List<ManagedMethod> values() {
+        return values(grammar(), parsed);
+    }
+
+    private List<ManagedMethod> values(ValueGrammar now, Map<Path, Parsed> parsed) {
         List<ManagedMethod> out = new ArrayList<>();
         List<Path> files = sources();
-        ValueGrammar now = grammar();
         for (Path file : files) {
             String source;
             try {
@@ -271,9 +277,21 @@ public final class HostValues implements PluginValues {
         if (found.isEmpty() || !found.get().editable()) return Optional.empty();
         ManagedMethod method = found.get();
         ValueGrammar asker = opened.get();
-        return Optional.of(HostValueContext.of(method.form(), asker == null ? grammar() : asker, method.expression(),
-                services,
+        ValueGrammar reads = asker == null ? grammar() : asker;
+        return Optional.of(HostValueContext.of(form(method, reads), reads, method.expression(), services,
                 expression -> set(method, expression).ifPresent(this::warn)));
+    }
+
+    /**
+     * {@code method}'s type as {@code reads} knows it. The type found with the serving grammar is a class of the
+     * serving copy's loader, which another loader's grammar does not declare, so the value read as nothing
+     * (2026-12-22). The serving one's when {@code reads} has no such value: it then reads as nothing, and is never
+     * mistaken for one not written yet.
+     */
+    private Type form(ManagedMethod method, ValueGrammar reads) {
+        if (reads == grammar()) return method.form();
+        return values(reads, parsedForAsker).stream().filter(value -> value.id().equals(method.id())).findFirst()
+                .map(ManagedMethod::form).orElseGet(method::form);
     }
 
     // ── writing ────────────────────────────────────────────────────────────────────────────────────────────

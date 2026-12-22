@@ -22,6 +22,8 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -31,6 +33,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A plugin's values of this PC, kept as Java in its host folder. */
@@ -278,6 +282,47 @@ public class HostValuesTest {
         bound.set(knows);
         assertEquals(Optional.of(new Spot("home", 1)), values.open(SPOT).orElseThrow().value(Spot.class),
                 "the grammar bound again reads it, the file's earlier parse not kept");
+    }
+
+    /**
+     * The copy serving the folder and the bot asking each loaded the plugin in a loader of their own (2026-12-22,
+     * GoogleSignIn on an older SDK than the home plugins): the value's type is the asker's class too, not only the
+     * grammar, or the account book reads as nothing and the bot is dealt no account.
+     */
+    @Test
+    void aValueOpensAsTheClassOfTheAskersLoader() throws Exception {
+        try (SpotLoader loader = new SpotLoader()) {
+            Class<?> askers = loader.loadClass(Spot.class.getName());
+            assertNotSame(Spot.class, askers);
+            ValueGrammar serving = ValueGrammar.of(List.of(),
+                    List.of(ComponentType.part(Spot.class).writtenAsRecord()));
+            ValueGrammar asker = ValueGrammar.of(List.of(), List.of(ComponentType.part(askers).writtenAsRecord()));
+            HostValues values = new HostValues(root, PLUGIN, "2.0.0", List.of(SPOT), () -> serving, () -> asker,
+                    null, List::of);
+            assertEquals(Optional.empty(), values.create(SPOT));
+
+            Object read = values.open(SPOT).orElseThrow().value(askers).orElseThrow();
+            assertSame(askers, read.getClass());
+            assertEquals(new Spot("home", 1).toString(), read.toString());
+        }
+    }
+
+    /** Loads {@link Spot} and its outer class itself and leaves the rest to the test's own loader. */
+    private static final class SpotLoader extends URLClassLoader {
+
+        SpotLoader() {
+            super(new URL[] {Spot.class.getProtectionDomain().getCodeSource().getLocation()},
+                    Spot.class.getClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith(HostValuesTest.class.getName())) return super.loadClass(name, resolve);
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                return loaded == null ? findClass(name) : loaded;
+            }
+        }
     }
 
     @Test
