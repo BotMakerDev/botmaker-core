@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A plugin's values are read once per change of the bot, not once per question** (in 0.7.0, unsaid there):
   `JavaManagedValues` walked the whole bot for each value asked for, which held Studio's window for up to 1.5 s about
   once a minute.
+- **The tests no longer race JGit's garbage collection** (`ForegroundGitGc`): a push or merge started it on a thread of
+  its own, whose `gc.log.lock` could keep JUnit from deleting a test's temporary folder (`PublishPushTest`, red on
+  `main` after 0.7.0). Tests only.
 
 ## [0.7.0] — 2026-12-22
 

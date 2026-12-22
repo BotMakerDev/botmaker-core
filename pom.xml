@@ -240,6 +240,8 @@
                     <argLine>-Djava.util.prefs.userRoot=${project.build.directory}/test-prefs-${surefire.forkNumber}</argLine>
                     <systemPropertyVariables>
                         <botmaker.config.dir>${project.build.directory}/test-config-${surefire.forkNumber}</botmaker.config.dir>
+                        <!-- ForegroundGitGc, for every test class. -->
+                        <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     </systemPropertyVariables>
                     <environmentVariables>
                         <XDG_CACHE_HOME>${project.build.directory}/test-cache-${surefire.forkNumber}</XDG_CACHE_HOME>
