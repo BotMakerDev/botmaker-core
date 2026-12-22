@@ -11,10 +11,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `project.params.Secrets`: whether a value may hold a secret, wherever it is in its type: a list, a plugin's type or
   the bot's own record.
+- `BotValues.replace`: writes a parameter's value only over the one its writer was shown, so a picker on a phone never
+  undoes what was set on the computer meanwhile.
 - `HostValues.refuseWrites`: a process whose user is not at this PC reads this PC's values and writes none.
 
 ### Fixed
 
+- The first value a bot is given on this PC is written under the file lock too, so two processes giving one at once lose
+  neither.
 - **A bot on an older plugin version reads that plugin's values of this PC, for real** (`HostValues.open`): 0.8.0 read
   them with the bot's own grammar but still asked for the newer version's class, so the SDK's account book still read as
   nothing and GoogleSignIn was dealt no account.

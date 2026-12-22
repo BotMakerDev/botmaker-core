@@ -69,6 +69,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -121,6 +122,9 @@ public final class BotValues {
 
     /** An edit no parameter takes: its id, where it was, its value's Java, and why. */
     public record Orphan(ParamKey key, GroupName group, String method, String java, Reason reason) {}
+
+    /** Why {@link #replace} writes nothing over a value that is not the one its writer saw. */
+    public static final String CHANGED_MEANWHILE = "It was changed on the computer meanwhile.";
 
     /** Where the values of each bot a bot calls are kept, in its own project. */
     public static final String CALLS = "calls";
@@ -220,7 +224,7 @@ public final class BotValues {
     /** The Java of the value the user gave {@code key}; empty when it follows the author's default. */
     public Optional<String> body(ParamKey key) {
         synchronized (lock) {
-            return load().live().stream().filter(entry -> entry.key().equals(key)).findFirst().map(Entry::java);
+            return load().body(key);
         }
     }
 
@@ -280,11 +284,7 @@ public final class BotValues {
     public Optional<String> write(ParamDeclaration parameter, String java, String label) {
         Expression value = SourceParser.expression(JavaLevel.LATEST, java);
         if (value == null) return Optional.of("“" + java + "” is not a value Java reads.");
-        return change(label, model -> {
-            model.live().removeIf(entry -> entry.key().equals(parameter.key()));
-            model.live().add(Entry.of(parameter, value));
-            model.owners().put(parameter.marker(), parameter.key().owner());
-        });
+        return giving(() -> changed(label, model -> put(model, parameter, Entry.of(parameter, value))));
     }
 
     /**
@@ -292,11 +292,52 @@ public final class BotValues {
      * names by simple name imported beside the declaration's own imports.
      */
     public Optional<String> write(ParamDeclaration parameter, JavaValue value, String label) {
-        return change(label, model -> {
-            model.live().removeIf(entry -> entry.key().equals(parameter.key()));
-            model.live().add(Entry.of(parameter, value.node()).importing(value.imports()));
-            model.owners().put(parameter.marker(), parameter.key().owner());
+        return giving(() -> changed(label, model -> put(model, parameter, entry(parameter, value))));
+    }
+
+    /**
+     * What became of a {@link #replace}.
+     *
+     * @param refused why it was not written, or not recorded; empty when done
+     * @param seen    what the next one is written over: the value as this one left it, never one another writer set
+     *                after it, and the value it was given when that was no longer the bot's
+     */
+    public record Replaced(Optional<String> refused, Optional<String> seen) { }
+
+    /**
+     * {@link #write(ParamDeclaration, JavaValue, String)} over the value its writer saw: {@code seen} is what
+     * {@link #body} said when it was shown. Refused with {@link #CHANGED_MEANWHILE}, nothing written, when the value is
+     * another by now; the look and the write are under one lock, so no other writer comes between them.
+     */
+    public Replaced replace(ParamDeclaration parameter, Optional<String> seen, JavaValue value, String label) {
+        AtomicReference<Optional<String>> left = new AtomicReference<>(seen);
+        Optional<String> refused = giving(() -> {
+            if (!load().body(parameter.key()).equals(seen)) return Optional.of(CHANGED_MEANWHILE);
+            Optional<String> failed = changed(label, model -> put(model, parameter, entry(parameter, value)));
+            left.set(load().body(parameter.key()));
+            return failed;
         });
+        return new Replaced(refused, left.get());
+    }
+
+    private static Entry entry(ParamDeclaration parameter, JavaValue value) {
+        return Entry.of(parameter, value.node()).importing(value.imports());
+    }
+
+    private static void put(Stored model, ParamDeclaration parameter, Entry given) {
+        model.live().removeIf(entry -> entry.key().equals(parameter.key()));
+        model.live().add(given);
+        model.owners().put(parameter.marker(), parameter.key().owner());
+    }
+
+    /** {@link #locked} for work that gives a value: the folder is made first, so the first value is under both locks too. */
+    private Optional<String> giving(Supplier<Optional<String>> work) {
+        try {
+            Files.createDirectories(project.folder());
+        } catch (IOException e) {
+            return Optional.of("Could not make " + project.folder() + ": " + e.getMessage());
+        }
+        return locked(work);
     }
 
     /** One parameter a shared edit writes: whose values, and its declaration in that bot. */
@@ -656,7 +697,13 @@ public final class BotValues {
     private static final String SOURCE = "botmaker.botValues.source";
 
     /** What the folder holds: its live edits, its orphans, and who owns each marker. */
-    private record Stored(boolean exists, List<Entry> live, List<Entry> orphans, Map<String, Coordinate> owners) {}
+    private record Stored(boolean exists, List<Entry> live, List<Entry> orphans, Map<String, Coordinate> owners) {
+
+        /** The Java of {@code key}'s value; empty when it follows the author's default. */
+        Optional<String> body(ParamKey key) {
+            return live.stream().filter(entry -> entry.key().equals(key)).findFirst().map(Entry::java);
+        }
+    }
 
     /** The folder read whole. */
     private Stored load() {
@@ -713,32 +760,35 @@ public final class BotValues {
      * {@code label}. The folder is made a project on its first change. Empty when done or nothing changed.
      */
     private Optional<String> change(String label, Consumer<Stored> change) {
-        return locked(() -> {
-            Stored model = load();
-            Map<Path, String> before = files(model);
-            change.accept(model);
-            Map<Path, String> after = files(model);
-            if (before.equals(after) && model.owners().equals(readOwners())) return Optional.empty();
-            Optional<String> made = project.ready(this::writePom, IGNORED);
-            if (made.isPresent()) return made;
-            try {
-                for (Path gone : before.keySet()) {
-                    if (!after.containsKey(gone)) Files.deleteIfExists(gone);
-                }
-                for (Map.Entry<Path, String> each : after.entrySet()) {
-                    if (each.getValue().equals(before.get(each.getKey()))) continue;
-                    Files.createDirectories(each.getKey().getParent());
-                    Files.writeString(each.getKey(), each.getValue());
-                }
-                writeOwners(model.owners());
-            } catch (IOException | UncheckedIOException e) {
-                return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
+        return locked(() -> changed(label, change));
+    }
+
+    /** {@link #change}, by a caller that holds the lock. */
+    private Optional<String> changed(String label, Consumer<Stored> change) {
+        Stored model = load();
+        Map<Path, String> before = files(model);
+        change.accept(model);
+        Map<Path, String> after = files(model);
+        if (before.equals(after) && model.owners().equals(readOwners())) return Optional.empty();
+        Optional<String> made = project.ready(this::writePom, IGNORED);
+        if (made.isPresent()) return made;
+        try {
+            for (Path gone : before.keySet()) {
+                if (!after.containsKey(gone)) Files.deleteIfExists(gone);
             }
-            Optional<String> committed = history.batching() ? Optional.empty()
-                    : project.commit(VersionOrigin.SAVE, label);
-            history.changed();
-            return committed;
-        });
+            for (Map.Entry<Path, String> each : after.entrySet()) {
+                if (each.getValue().equals(before.get(each.getKey()))) continue;
+                Files.createDirectories(each.getKey().getParent());
+                Files.writeString(each.getKey(), each.getValue());
+            }
+            writeOwners(model.owners());
+        } catch (IOException | UncheckedIOException e) {
+            return Optional.of("Could not write " + project.whose() + ": " + e.getMessage());
+        }
+        Optional<String> committed = history.batching() ? Optional.empty()
+                : project.commit(VersionOrigin.SAVE, label);
+        history.changed();
+        return committed;
     }
 
     /** Each file the model is, by path: one class per group, its edits' imports and methods. */

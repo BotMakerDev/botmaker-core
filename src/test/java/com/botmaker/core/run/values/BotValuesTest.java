@@ -86,6 +86,42 @@ class BotValuesTest {
         assertFalse(once.equals(values.writtenAt()));
     }
 
+    /** A picker on a phone writes over the value it was drawn from, never over one the computer set meanwhile. */
+    @Test
+    void replaceWritesOverWhatWasSeenOnly() throws IOException {
+        ProjectConfig config = project("tries");
+        BotValues values = values();
+        ParamDeclaration tries = declared(config, TRIES);
+        JavaValue nine = JavaValue.parse("9").orElseThrow();
+
+        assertEquals(replaced(Optional.empty(), "9"),
+                values.replace(tries, Optional.empty(), nine, "Set tries from the phone"));
+        assertEquals(Optional.of("9"), values.body(TRIES), "seen following the default, and it still did");
+        assertTrue(Files.exists(values.folder().resolve(".lock")), "the first value is under the file lock too");
+        assertEquals(replaced(Optional.empty(), "10"), values.replace(tries, Optional.of("9"),
+                JavaValue.parse("10").orElseThrow(), "Set tries from the phone"));
+        assertEquals(Optional.of("10"), values.body(TRIES));
+
+        assertEquals(Optional.empty(), values().write(tries, "7", "Set tries"));
+        var last = new ProjectVcs(values.folder()).history().getFirst();
+        for (Optional<String> seen : List.of(Optional.<String>empty(), Optional.of("10"))) {
+            assertEquals(new BotValues.Replaced(Optional.of(BotValues.CHANGED_MEANWHILE), seen),
+                    values.replace(tries, seen, nine, "Set tries from the phone"));
+        }
+        assertEquals("It was changed on the computer meanwhile.", BotValues.CHANGED_MEANWHILE);
+        assertEquals(Optional.of("7"), values.body(TRIES));
+        assertEquals(last, new ProjectVcs(values.folder()).history().getFirst(), "a refusal commits nothing");
+
+        values.forget(TRIES, "Reset tries");
+        assertEquals(replaced(Optional.of(BotValues.CHANGED_MEANWHILE), "7"),
+                values.replace(tries, Optional.of("7"), nine, "Set tries from the phone"), "put back meanwhile");
+        assertEquals(Optional.empty(), values.body(TRIES));
+    }
+
+    private static BotValues.Replaced replaced(Optional<String> refused, String seen) {
+        return new BotValues.Replaced(refused, Optional.of(seen));
+    }
+
     @Test
     void notAValueIsRefused() throws IOException {
         ProjectConfig config = project("tries");
