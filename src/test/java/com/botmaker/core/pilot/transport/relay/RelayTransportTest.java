@@ -5,6 +5,7 @@ package com.botmaker.core.pilot.transport.relay;
 
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PairingStore;
+import com.botmaker.core.pilot.PilotBots;
 import com.botmaker.core.pilot.PilotRuns;
 import com.botmaker.core.pilot.PilotServer;
 import com.botmaker.core.pilot.transport.PilotTransport;
@@ -115,7 +116,7 @@ class RelayTransportTest {
     private PilotServer.Endpoint pilotServer(PairingStore store, PilotRuns listing) {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
-        server = PilotServer.forProject(runs, views, dir, listing, store);
+        server = PilotServer.forProject(runs, views, dir, listing, PilotBots.NONE, store);
         return server.start("127.0.0.1");
     }
 

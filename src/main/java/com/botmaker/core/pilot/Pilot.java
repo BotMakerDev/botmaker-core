@@ -45,12 +45,12 @@ import java.util.function.Supplier;
  */
 public final class Pilot implements AutoCloseable {
 
-    /** The open project the pilot shows and drives. */
-    public record Served(Runs runs, RunViews views, Path resourcesRoot, PilotRuns runList) {
+    /** The open project the pilot shows and drives, and the bots of this PC a phone may start beside it. */
+    public record Served(Runs runs, RunViews views, Path resourcesRoot, PilotRuns runList, PilotBots bots) {
 
-        /** A project that lists no registry runs. */
+        /** A project that lists no registry runs, on a PC that offers no bots. */
         public Served(Runs runs, RunViews views, Path resourcesRoot) {
-            this(runs, views, resourcesRoot, PilotRuns.NONE);
+            this(runs, views, resourcesRoot, PilotRuns.NONE, PilotBots.NONE);
         }
     }
 
@@ -91,7 +91,7 @@ public final class Pilot implements AutoCloseable {
         this(preferences, new Outside(
                 kind -> PilotTransport.of(kind, preferences, preferences),
                 served -> PilotServer.forProject(served.runs(), served.views(), served.resourcesRoot(), served.runList(),
-                        preferences),
+                        served.bots(), preferences),
                 TailnetPhones::probe,
                 () -> FunnelTransport.clearLeftover(preferences)));
     }

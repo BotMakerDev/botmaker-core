@@ -54,6 +54,7 @@ import java.util.Set;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -146,6 +147,11 @@ public final class PilotServer implements AutoCloseable {
     private final ObjectMapper json = new ObjectMapper();
     /** The registry's live runs, which a phone lists and picks from. */
     private final PilotRuns listing;
+    /** The bots of this PC, which a phone sets up and starts. */
+    private final PilotBots bots;
+    /** What reads and sets a bot, in the order the phones asked: each may build one, too long for a socket. */
+    private final ExecutorService botJobs = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("pilot-bots").factory());
 
     /**
      * Per-connection state: its outgoing {@link SendQueue}, and whether this client has armed Interact. Both are
@@ -261,13 +267,25 @@ public final class PilotServer implements AutoCloseable {
 
     PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
                 PairingStore pairing, PilotRuns listing) {
-        this(runs, views, routes, capture, control, pairing, listing, (run, shown) -> PilotStage.side(run, shown,
+        this(runs, views, routes, capture, control, pairing, listing, PilotBots.NONE);
+    }
+
+    PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
+                PairingStore pairing, PilotRuns listing, PilotBots bots) {
+        this(runs, views, routes, capture, control, pairing, listing, bots, (run, shown) -> PilotStage.side(run, shown,
                 FRAME_FPS));
     }
 
     PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
                 PairingStore pairing, PilotRuns listing, BiFunction<String, RunViews, PilotStage> sideStage) {
+        this(runs, views, routes, capture, control, pairing, listing, PilotBots.NONE, sideStage);
+    }
+
+    PilotServer(Runs runs, RunViews views, RunRoutes routes, TargetCapture capture, PilotControlService control,
+                PairingStore pairing, PilotRuns listing, PilotBots bots,
+                BiFunction<String, RunViews, PilotStage> sideStage) {
         this.listing = listing == null ? PilotRuns.NONE : listing;
+        this.bots = bots == null ? PilotBots.NONE : bots;
         this.runs = runs == null ? Runs.NONE : runs;
         this.views = views;
         this.main = new PilotStage(null, views, routes, capture, new PilotVideo(Preview.MAX_EDGE, FRAME_FPS));
@@ -281,9 +299,9 @@ public final class PilotServer implements AutoCloseable {
      * background session the one held in this process for {@code resourcesRoot}.
      */
     public static PilotServer forProject(Runs runs, RunViews views, Path resourcesRoot, PilotRuns listing,
-                                         PairingStore pairing) {
+                                         PilotBots bots, PairingStore pairing) {
         return new PilotServer(runs, views, RunRoutes.of(resourcesRoot, views), TargetCapture.of(resourcesRoot),
-                new PilotControlService(runs), pairing, listing);
+                new PilotControlService(runs), pairing, listing, bots);
     }
 
     /**
@@ -504,6 +522,8 @@ public final class PilotServer implements AutoCloseable {
     @Override
     public synchronized void close() {
         stopFrameLoop();
+        // One already going is let end: a start cut off half way would leave its run unheld.
+        botJobs.shutdown();
         main.close();
         side.values().forEach(PilotStage::close);
         side.clear();
@@ -596,6 +616,8 @@ public final class PilotServer implements AutoCloseable {
             synchronized (runsLock) {
                 statusSent.values().forEach(client.out::text);
             }
+            // The list is what tells a phone that this host sets up and starts bots.
+            tellBots(client);
         }
 
         @Override
@@ -805,6 +827,14 @@ public final class PilotServer implements AutoCloseable {
             answer(client, node);
             return;
         }
+        if (cmd == PilotCommand.BOTS) {
+            tellBots(client);
+            return;
+        }
+        if (cmd == PilotCommand.PARAMS || cmd == PilotCommand.SET || cmd == PilotCommand.START_BOT) {
+            onBot(client, cmd, node);
+            return;
+        }
         String other = otherRunOf(client, cmd, named);
         if (other != null) {
             controlOther(client, cmd, other);
@@ -830,7 +860,52 @@ public final class PilotServer implements AutoCloseable {
             }
             case INPUT -> handleInput(client, session, node);
             case HELLO -> handleHello(client, node);
-            case SELECT, OVERVIEW, ANSWER -> { }   // answered above
+            case SELECT, OVERVIEW, ANSWER, BOTS, PARAMS, SET, START_BOT -> { }   // answered above
+        }
+    }
+
+    /** Tells {@code client} the bots of this PC; nothing when this host offers none. */
+    private void tellBots(Client client) {
+        if (bots == PilotBots.NONE) return;
+        botJob(() -> client.out.text(PilotMessages.botsJson(bots.bots())));
+    }
+
+    /** Reads, sets or starts a bot for {@code client}, which alone is told how it went. */
+    private void onBot(Client client, PilotCommand cmd, JsonNode node) {
+        String bot = node.path("bot").asText("");
+        String param = node.path("param").asText("");
+        Optional<String> value = node.hasNonNull("value") ? Optional.of(node.path("value").asText())
+                : Optional.empty();
+        Runnable job = () -> {
+            String told;
+            try {
+                told = switch (cmd) {
+                    case SET -> PilotMessages.paramsJson(bot, bots.set(bot, param, value));
+                    case START_BOT -> {
+                        String run = bots.start(bot);
+                        refreshRuns();   // the phone picks the run by its id, so its list holds it first
+                        yield PilotMessages.startedJson(bot, run);
+                    }
+                    default -> PilotMessages.paramsJson(bot, bots.params(bot));
+                };
+            } catch (RuntimeException e) {
+                String why = e instanceof IllegalArgumentException && e.getMessage() != null ? e.getMessage()
+                        : "It did not work on the computer: " + e;
+                told = cmd == PilotCommand.START_BOT ? PilotMessages.startRefusedJson(bot, why)
+                        : PilotMessages.paramsRefusedJson(bot, why);
+            }
+            client.out.text(told);
+        };
+        // A start waits for the values set before it, then goes on a thread of its own: its compile may take minutes,
+        // and another phone's list must not wait behind it.
+        botJob(cmd == PilotCommand.START_BOT ? () -> Thread.ofVirtual().name("pilot-start-bot").start(job) : job);
+    }
+
+    private void botJob(Runnable job) {
+        try {
+            botJobs.execute(job);
+        } catch (RejectedExecutionException closed) {
+            // The server closed, and its phones with it.
         }
     }
 

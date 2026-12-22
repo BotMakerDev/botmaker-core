@@ -35,8 +35,11 @@ public final class AskAnswers {
      */
     public static Optional<String> drawnAs(CoreEvent.InputAsked ask) {
         Optional<Question> asked = question(ask);
-        if (asked.isEmpty()) return Optional.of(ask.kind());
-        Question question = asked.get();
+        return asked.isEmpty() ? Optional.of(ask.kind()) : drawnAs(asked.get());
+    }
+
+    /** {@link #drawnAs(CoreEvent.InputAsked)} of {@code question} itself; empty for a kind this host does not know. */
+    public static Optional<String> drawnAs(Question question) {
         return switch (question.kind()) {
             case ONE, ORDERED -> Optional.of("choice");
             case VALUE -> !question.plain() ? Optional.empty() : Optional.of(switch (question.type()) {
@@ -45,7 +48,7 @@ public final class AskAnswers {
                 case "double", "java.lang.Double" -> "number";
                 default -> "text";
             });
-            case UNKNOWN -> Optional.of(ask.kind());
+            case UNKNOWN -> Optional.empty();
         };
     }
 

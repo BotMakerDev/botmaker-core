@@ -6,6 +6,8 @@ package com.botmaker.core.server;
 import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.edit.EditResult;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.pilot.PilotState;
+import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.project.ProjectConfig;
 import com.botmaker.core.project.ProjectState;
 import com.botmaker.core.run.claims.RunRegistry;
@@ -185,6 +187,99 @@ class SeveralProjectsTest {
         } finally {
             if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
             else System.setProperty(UserDirs.DATA_PROPERTY, before);
+        }
+    }
+
+    @Test
+    void aBotAPhoneStartsIsOpenForItsRunAndClosesWithIt(@TempDir Path cache, @TempDir Path projects)
+            throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        Files.writeString(b.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(b.resolve("loop"), "");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                studio.open(a);
+                Projects open = core.projects();
+
+                String run = open.startFromPhone(b);
+                assertEquals(List.of(a, b), open.projectDirs());
+                assertFalse(run.isBlank());
+                String again = assertThrows(IllegalArgumentException.class, () -> open.startFromPhone(b)).getMessage();
+                assertTrue(again.contains("running already"), again);
+
+                HomeRuns.ofThisPc().stopAll(b);
+                awaitTrue(() -> open.projectDirs().equals(List.of(a)), () -> "b closes at its run's end: "
+                        + open.projectDirs());
+            }
+        }
+    }
+
+    @Test
+    void aBotRunningApartIsNotStartedAgainFromAPhone(@TempDir Path cache, @TempDir Path projects, @TempDir Path data)
+            throws Exception {
+        Path b = bot(projects, "b");
+        Files.writeString(b.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(b.resolve("loop"), "");
+        String before = System.getProperty(UserDirs.DATA_PROPERTY);
+        System.setProperty(UserDirs.DATA_PROPERTY, data.toString());
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            Projects open = core.projects();
+            HomeRuns runs = new HomeRuns(dir -> List.of(), RunRegistry.ofThisPc());
+            open.homeRunsBy(runs);
+            open.startRuns(b, SeveralAsk.of(1), "home-1");
+
+            String why = assertThrows(IllegalArgumentException.class, () -> open.startFromPhone(b)).getMessage();
+            assertTrue(why.contains("running already"), why);
+            assertEquals(List.of(), open.projectDirs());
+
+            runs.stopAll(b);
+            awaitTrue(() -> liveRuns(data.resolve("live-runs")) == 0 && plans(b.resolve("target")) == 0,
+                    () -> "the run never let go of its files");
+        } finally {
+            if (before == null) System.clearProperty(UserDirs.DATA_PROPERTY);
+            else System.setProperty(UserDirs.DATA_PROPERTY, before);
+        }
+    }
+
+    @Test
+    void thePilotsBotStaysWhileABotAPhoneStartedRuns(@TempDir Path cache, @TempDir Path projects) throws Exception {
+        Path a = bot(projects, "a");
+        Path b = bot(projects, "b");
+        Files.writeString(b.resolve("src/main/java/com/mybot/Mybot.java"), RUNS);
+        Files.writeString(b.resolve("loop"), "");
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            CoreLauncher.Address at = new CoreLauncher.Address(core.server().port(), CoreLauncher.token(cache));
+            Projects open = core.projects();
+            try (CoreClient studio = CoreClient.connect(at, "1.0", event -> { }, () -> { })) {
+                studio.open(a);
+                assertEquals(PilotState.Phase.ON, open.startPilot(TransportKind.LAN).phase());
+                open.startFromPhone(b);
+
+                // Answered once the project was left, so what it closed is closed by now.
+                assertInstanceOf(EditResult.Accepted.class, studio.leave());
+                assertEquals(List.of(a, b), open.projectDirs(), "a stays: the phone follows b through its pilot");
+                assertTrue(open.pilot().busy());
+
+                HomeRuns.ofThisPc().stopAll(b);
+                awaitTrue(() -> open.projectDirs().isEmpty(), () -> "both close at b's end: " + open.projectDirs());
+                awaitTrue(() -> !open.pilot().busy(), () -> "the pilot stops with the project it serves");
+            }
+        }
+    }
+
+    @Test
+    void aBotThatDoesNotCompileIsNotStartedFromAPhoneAndIsLeftClosed(@TempDir Path cache, @TempDir Path projects)
+            throws Exception {
+        Path b = bot(projects, "b");
+        Files.writeString(b.resolve("src/main/java/com/mybot/Mybot.java"), RUNS.replace("Thread.sleep", "Nothing.at"));
+        try (CoreMain.Running core = CoreMain.serve(cache, "1.0", SLOW, CoreServerTest.TEST_LIBRARIES, () -> { })) {
+            Projects open = core.projects();
+            String why = assertThrows(IllegalArgumentException.class, () -> open.startFromPhone(b)).getMessage();
+            assertFalse(why.isBlank());
+            assertFalse(why.contains("Compiling"), why);
+            awaitTrue(() -> open.projectDirs().isEmpty(), () -> "b is left closed: " + open.projectDirs());
         }
     }
 

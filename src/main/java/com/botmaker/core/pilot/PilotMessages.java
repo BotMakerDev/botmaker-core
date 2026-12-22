@@ -13,7 +13,8 @@ import java.util.List;
 
 /**
  * Every text message the core itself sends a pilot's phone — {@code state}, {@code runs}, {@code thumb},
- * {@code status}, {@code video}, {@code trace}, {@code input}, {@code notice} and {@code ping} — as one record per shape, written by one {@link ObjectMapper}.
+ * {@code status}, {@code bots}, {@code params}, {@code started}, {@code video}, {@code trace}, {@code input},
+ * {@code notice} and {@code ping} — as one record per shape, written by one {@link ObjectMapper}.
  * What a plugin draws over the picture ({@code telemetry}) is its view's to write
  * ({@link com.botmaker.plugin.api.run.RunView#overlay}), so it has no record here.
  *
@@ -117,6 +118,26 @@ final class PilotMessages {
      */
     record Ask(long id, String kind, String prompt, List<String> choices) {}
 
+    /** The bots of this PC; {@code id} is what a command names one by. Never sent by a host that offers none. */
+    record Bots(String type, List<PilotBots.Bot> bots) {}
+
+    /**
+     * The parameters of {@code bot}, or why they cannot be told or a change of one was refused: {@code params} is
+     * null when the phone is to keep what it holds.
+     */
+    record Params(String type, String bot, List<Param> params, String refused) {}
+
+    /**
+     * One parameter. {@code kind} is a {@link PhoneParameter.Control}'s id, the words of {@link Ask}'s kinds and two
+     * the phone only shows; {@code value} the value as a person types it, null when no line of text says it, and
+     * {@code java} then what is shown.
+     */
+    record Param(String key, String group, String name, String description, String kind, List<String> choices,
+                 String value, String java, boolean changed) {}
+
+    /** What a start of {@code bot} did: the run's id, or why there is none. */
+    record Started(String type, String bot, String runId, String refused) {}
+
     /**
      * One trace line as a phone shows it: when (the bot's clock, ms), how serious ({@code TraceLine.Level}'s
      * id, {@code ""} for one the host did not know), what wrote it, what it said, and how many times.
@@ -203,6 +224,29 @@ final class PilotMessages {
     /** The {@code status} message of run {@code runId}; no cards and a {@code null} ask take it back. */
     static String statusJson(String runId, List<Card> cards, Ask ask) {
         return write(new Status("status", runId, cards, ask));
+    }
+
+    static String botsJson(List<PilotBots.Bot> bots) {
+        return write(new Bots("bots", bots));
+    }
+
+    static String paramsJson(String bot, List<PhoneParameter> params) {
+        return write(new Params("params", bot, params.stream().map(each -> new Param(each.key().toString(),
+                each.group(), each.name(), each.description(), each.control().id(), each.choices(),
+                each.typed().orElse(null), each.java(), each.changed())).toList(), null));
+    }
+
+    /** The {@code params} message of a read or a change that was refused: the phone keeps the parameters it holds. */
+    static String paramsRefusedJson(String bot, String why) {
+        return write(new Params("params", bot, null, why));
+    }
+
+    static String startedJson(String bot, String runId) {
+        return write(new Started("started", bot, runId, null));
+    }
+
+    static String startRefusedJson(String bot, String why) {
+        return write(new Started("started", bot, null, why));
     }
 
     /**

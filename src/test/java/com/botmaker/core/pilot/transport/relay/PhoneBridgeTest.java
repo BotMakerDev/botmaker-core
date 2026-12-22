@@ -4,6 +4,7 @@
 package com.botmaker.core.pilot.transport.relay;
 
 import com.botmaker.core.pilot.PairingStore;
+import com.botmaker.core.pilot.PilotBots;
 import com.botmaker.core.pilot.PilotRuns;
 import com.botmaker.core.pilot.PilotServer;
 import com.botmaker.core.pilot.account.PcAccount;
@@ -153,7 +154,7 @@ class PhoneBridgeTest {
         PairingStore store = PairingStore.inMemory();
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
-        server = PilotServer.forProject(new IdleRuns(), views, dir, PilotRuns.NONE, store);
+        server = PilotServer.forProject(new IdleRuns(), views, dir, PilotRuns.NONE, PilotBots.NONE, store);
         PilotServer.Endpoint endpoint = server.start("127.0.0.1");
         transport = new RelayTransport(relay.base(), store, FAST);
         assertTrue(transport.open(endpoint.port()).ok());

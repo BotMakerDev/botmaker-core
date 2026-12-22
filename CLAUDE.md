@@ -188,7 +188,11 @@ per user.
   app's (`pilot-wire/wire-golden.json`, byte-identical in botmaker-app); a `telemetry.` message is the view's, and
   the SDK keeps its own corpus of those. Each run's cards and open ask go out as `status` (`PilotStatuses`, from the
   registry's statuses and the project's open asks; the first picture inline, 512 KiB at most), and a phone's
-  `answer` goes through the same `Request.Answer` as Studio's (2026-11-29). Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;
+  `answer` goes through the same `Request.Answer` as Studio's (2026-11-29). The asks are those of every open bot,
+  renumbered (`server.OpenAsks`, each run counts its own from 1). A phone sets up and starts any bot of this PC through
+  `PilotBots` (2026-12-22, `server.PhoneBots`): a value crosses as `PhoneParameter`'s typed text, never Java, and is
+  checked here by the declaration's type; no secret crosses, only that it is one; a start opens the bot in the core for
+  its run (`Projects.startFromPhone`), since a Home run has no channel for a picture or a question. Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;
   another process's run gets no picture, and stop, pause and resume are a signal to its pid), each run with a view is
   a `PilotStage`, and each phone picks its own. Nothing may cross from one run to another: `tell` sets the client's
   stage before queueing `runs`, a frame or packet is queued only while the client is still on the stage it was

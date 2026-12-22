@@ -64,7 +64,7 @@ public final class SharedGroups {
      * @param bot      its coordinate
      * @param version  the version the tree runs; empty for the top, which runs as it is
      * @param declared its parameters
-     * @param shapes   the shape of each parameter's type it does not own, read with its own plugins
+     * @param shapes   the shape of each parameter's type, read with its own plugins; none for one that does not load
      * @param values   where its edits are kept: the top's own, or the top's {@link BotValues#calls} of it
      * @param plugins  the version of each plugin it was read with, by its coordinate; absent when its jar says none
      */
@@ -104,7 +104,7 @@ public final class SharedGroups {
         }
 
         /** The value it runs on: its edit, else its declaration's body; null when neither reads as one expression. */
-        Expression value() {
+        public Expression value() {
             if (body.isPresent()) return SourceParser.expression(JavaLevel.LATEST, body.get());
             Block block = declared.method().getBody();
             if (block != null && block.statements().size() == 1
@@ -170,14 +170,19 @@ public final class SharedGroups {
 
     /** {@code bot}'s own parameters, those its key names it as owner: never shared, set for it alone. */
     public static List<Member> own(Bot bot) {
+        return all(bot).stream().filter(member -> member.declared().key().owner().equals(bot.bot())).toList();
+    }
+
+    /** Every parameter of {@code bot}, its own and its plugins', in file order, each once. */
+    public static List<Member> all(Bot bot) {
         Map<ParamKey, String> bodies = bot.values().bodies();
-        List<Member> out = new ArrayList<>();
+        Map<ParamKey, Member> out = new LinkedHashMap<>();
         for (ParamDeclaration declared : bot.declared().parameters()) {
-            if (!declared.key().owner().equals(bot.bot())) continue;
-            out.add(new Member(bot.bot(), bot.version(), declared, bot.values(),
-                    Optional.ofNullable(bodies.get(declared.key())), Optional.empty()));
+            ParamKey key = declared.key();
+            out.putIfAbsent(key, new Member(bot.bot(), bot.version(), declared, bot.values(),
+                    Optional.ofNullable(bodies.get(key)), Optional.ofNullable(bot.plugins().get(key.owner()))));
         }
-        return out;
+        return List.copyOf(out.values());
     }
 
     /**
@@ -247,12 +252,10 @@ public final class SharedGroups {
      */
     public static List<Bot> bots(Path top, boolean devMode, Variants.Libraries libraries, List<String> skipped)
             throws IOException {
-        ProjectConfig config = ProjectConfig.forDirectory(top);
-        BotValues own = RunVariants.values(config)
-                .orElseThrow(() -> new IOException("The bot's pom names no coordinate, so it keeps no values."));
         CallTree tree = CallTree.of(top, devMode, CalledBots.Places.ofThisPcOffline());
         List<Bot> out = new ArrayList<>();
-        out.add(bot(top, own.bot(), "", own, libraries));
+        out.add(top(top, libraries));
+        BotValues own = out.getFirst().values();
         Set<Coordinate> read = new HashSet<>();
         for (CallTree.Node node : tree.nodes()) {
             // Every copy of a bot runs on its one set of values: the nearest copy reads them.
@@ -270,7 +273,18 @@ public final class SharedGroups {
         return out;
     }
 
-    /** The bot in {@code dir}: built, its plugins' marks found on its classpath, each foreign type's shape read. */
+    /**
+     * The bot in {@code dir} alone, as {@link #bots} reads the top: what sets one bot's parameters.
+     *
+     * @throws IOException when it does not build, or its pom names no coordinate
+     */
+    public static Bot top(Path dir, Variants.Libraries libraries) throws IOException {
+        BotValues own = RunVariants.values(ProjectConfig.forDirectory(dir))
+                .orElseThrow(() -> new IOException("The bot's pom names no coordinate, so it keeps no values."));
+        return bot(dir, own.bot(), "", own, libraries);
+    }
+
+    /** The bot in {@code dir}: built, its plugins' marks found on its classpath, each parameter type's shape read. */
     private static Bot bot(Path dir, Coordinate coordinate, String version, BotValues values,
                            Variants.Libraries libraries) throws IOException {
         Variants.Base base = Variants.base(dir, libraries);
@@ -287,7 +301,6 @@ public final class SharedGroups {
             BotMarks.Declared declared = BotMarks.declared(base.config(), markers);
             Map<ParamKey, TypeShape> shapes = new HashMap<>();
             for (ParamDeclaration parameter : declared.parameters()) {
-                if (parameter.key().owner().equals(coordinate)) continue;
                 try {
                     returned(loader, parameter).ifPresent(type -> shapes.put(parameter.key(),
                             TypeShape.of(type, grammar)));

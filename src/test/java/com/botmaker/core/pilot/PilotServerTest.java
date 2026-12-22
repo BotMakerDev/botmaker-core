@@ -32,6 +32,7 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -88,11 +89,110 @@ class PilotServerTest {
     }
 
     private PilotServer.Endpoint start(PilotRuns listing) {
+        return start(listing, PilotBots.NONE);
+    }
+
+    private PilotServer.Endpoint start(PilotRuns listing, PilotBots bots) {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> bound, null, Runnable::run, () -> { });
         server = new PilotServer(runs, views, new RunRoutes(() -> null, views::shown, serial -> null),
-                new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing);
+                new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing, bots);
         return server.start("127.0.0.1");
+    }
+
+    /** One bot, {@code farmer}, with no parameter; setting {@code bad} is refused and starting it once works. */
+    private static final class OneBot implements PilotBots {
+        private final List<String> asked = new CopyOnWriteArrayList<>();
+
+        @Override public List<Bot> bots() { return List.of(new Bot("farmer", "Farmer")); }
+
+        @Override public List<PhoneParameter> params(String bot) {
+            if (!bot.equals("farmer")) throw new IllegalArgumentException(GONE);
+            return List.of();
+        }
+
+        @Override public List<PhoneParameter> set(String bot, String param, Optional<String> typed) {
+            asked.add(param + "=" + typed.orElse("(default)"));
+            if (param.equals("bad")) throw new IllegalArgumentException("Not a value.");
+            return List.of();
+        }
+
+        @Override public String start(String bot) {
+            asked.add("start");
+            if (asked.stream().filter("start"::equals).count() > 1) throw new IllegalStateException("broken");
+            return "run-1";
+        }
+    }
+
+    @Test
+    void aPhoneSetsUpAndStartsABotOfThisPc() throws Exception {
+        OneBot bots = new OneBot();
+        PilotServer.Endpoint ep = start(PilotRuns.NONE, bots);
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        WebSocket ws = connect(ep, heard);
+        assertTrue(next(heard, "bots").contains("Farmer"), "told as it connects");
+
+        ws.sendText("{\"cmd\":\"params\",\"bot\":\"farmer\"}", true).get(5, TimeUnit.SECONDS);
+        assertTrue(next(heard, "params").contains("\"params\":[]"));
+        ws.sendText("{\"cmd\":\"params\",\"bot\":\"/etc\"}", true).get(5, TimeUnit.SECONDS);
+        assertTrue(next(heard, "params").contains(PilotBots.GONE));
+
+        ws.sendText("{\"cmd\":\"set\",\"bot\":\"farmer\",\"param\":\"good\",\"value\":\"5\"}", true)
+                .get(5, TimeUnit.SECONDS);
+        assertTrue(next(heard, "params").contains("\"refused\":null"));
+        ws.sendText("{\"cmd\":\"set\",\"bot\":\"farmer\",\"param\":\"good\"}", true).get(5, TimeUnit.SECONDS);
+        next(heard, "params");
+        ws.sendText("{\"cmd\":\"set\",\"bot\":\"farmer\",\"param\":\"bad\",\"value\":\"x\"}", true)
+                .get(5, TimeUnit.SECONDS);
+        String refused = next(heard, "params");
+        assertTrue(refused.contains("Not a value.") && refused.contains("\"params\":null"), refused);
+
+        ws.sendText("{\"cmd\":\"start-bot\",\"bot\":\"farmer\"}", true).get(5, TimeUnit.SECONDS);
+        assertTrue(next(heard, "started").contains("\"runId\":\"run-1\""));
+        ws.sendText("{\"cmd\":\"start-bot\",\"bot\":\"farmer\"}", true).get(5, TimeUnit.SECONDS);
+        assertTrue(next(heard, "started").contains("\"runId\":null"), "a failure is said, not lost");
+        assertEquals(List.of("good=5", "good=(default)", "bad=x", "start", "start"), bots.asked);
+    }
+
+    @Test
+    void aStartThatTakesLongHoldsBackNoOtherAnswer() throws Exception {
+        CountDownLatch compiled = new CountDownLatch(1);
+        PilotServer.Endpoint ep = start(PilotRuns.NONE, new PilotBots() {
+            @Override public List<Bot> bots() { return List.of(new Bot("farmer", "Farmer")); }
+            @Override public List<PhoneParameter> params(String bot) { return List.of(); }
+            @Override public List<PhoneParameter> set(String bot, String param, Optional<String> typed) {
+                return List.of();
+            }
+            @Override public String start(String bot) {
+                try {
+                    compiled.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return "run-1";
+            }
+        });
+        try {
+            BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+            WebSocket ws = connect(ep, heard);
+            ws.sendText("{\"cmd\":\"start-bot\",\"bot\":\"farmer\"}", true).get(5, TimeUnit.SECONDS);
+            ws.sendText("{\"cmd\":\"params\",\"bot\":\"farmer\"}", true).get(5, TimeUnit.SECONDS);
+            next(heard, "params");
+            compiled.countDown();
+            next(heard, "started", "run-1");
+        } finally {
+            compiled.countDown();
+        }
+    }
+
+    @Test
+    void aHostThatOffersNoBotsNeverSpeaksOfThem() throws Exception {
+        PilotServer.Endpoint ep = start();
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        WebSocket ws = connect(ep, heard);
+        ws.sendText("{\"cmd\":\"bots\"}", true).get(5, TimeUnit.SECONDS);
+        next(heard, "ping");
+        assertTrue(heard.stream().noneMatch(message -> message.contains("\"type\":\"bots\"")));
     }
 
     /** Two live runs, the first of which the open project holds. */

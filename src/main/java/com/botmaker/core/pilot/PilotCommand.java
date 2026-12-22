@@ -9,7 +9,7 @@ import java.util.Optional;
  * The control commands the phone can send over the pilot socket — the {@code cmd} field of an inbound JSON
  * frame, as a closed set.
  *
- * <p>The tokens are a wire format shared with the BotPilot app, which lives outside this repo, so they are
+ * <p>The tokens are a wire format shared with the BotMaker phone app, which lives outside this repo, so they are
  * <b>unchanged</b>: this adds a name and a total parse, not a new protocol. {@link #from(String)} returning
  * empty is the same "ignore silently" the old {@code default} arm did — an older phone build, or a newer one
  * sending something this host predates, must not drop the connection.
@@ -51,7 +51,21 @@ public enum PilotCommand {
      * The client answering an open question of a {@code status} message: {@code {"cmd":"answer","ask":7,"value":"64"}}.
      * Taken once, whichever client answers first; a later one is told why in a {@code notice}.
      */
-    ANSWER("answer");
+    ANSWER("answer"),
+    /** The client asking which bots this PC has: {@code {"cmd":"bots"}}, answered by a {@code bots} message. */
+    BOTS("bots"),
+    /**
+     * The client asking the parameters of a bot of that list: {@code {"cmd":"params","bot":id}}, answered by a
+     * {@code params} message, which may take the time of a build.
+     */
+    PARAMS("params"),
+    /**
+     * The client giving a parameter a value as a person types it: {@code {"cmd":"set","bot":id,"param":key,"value":"5"}},
+     * or no {@code value} for its author's again. Answered by a {@code params} message, which says why when refused.
+     */
+    SET("set"),
+    /** The client starting one run of a bot, {@code {"cmd":"start-bot","bot":id}}, answered by a {@code started}. */
+    START_BOT("start-bot");
 
     private final String token;
 

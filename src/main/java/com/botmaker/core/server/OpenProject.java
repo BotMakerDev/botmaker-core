@@ -26,6 +26,7 @@ import com.botmaker.core.index.TypeSummaryManager;
 import com.botmaker.core.parser.EditorOutput;
 import com.botmaker.core.pilot.Pilot;
 import com.botmaker.core.pilot.PilotBackground;
+import com.botmaker.core.pilot.PilotBots;
 import com.botmaker.core.pilot.PilotRuns;
 import com.botmaker.core.pilot.RegistryRuns;
 import com.botmaker.core.parser.refactor.FunctionRestore;
@@ -117,6 +118,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -498,15 +500,48 @@ public final class OpenProject implements AutoCloseable {
         return new PilotBackground(views, config.resourcesRoot(), changed);
     }
 
-    /** What the Remote Pilot shows and drives of this project. */
-    Pilot.Served served() {
-        return new Pilot.Served(runs, views, config.resourcesRoot(), registryRuns());
+    /**
+     * What the Remote Pilot shows and drives of this project, and what it does beside it.
+     *
+     * @param others the views of the run by this id of another open bot
+     * @param asks   what the runs of every open bot ask
+     * @param bots   the bots of this PC a phone may start
+     */
+    Pilot.Served served(Function<String, Optional<RunViews>> others, PilotRuns.Asks asks, PilotBots bots) {
+        PilotRuns live = new RegistryRuns(RunRegistry.ofThisPc(), execution::runningBotPid,
+                id -> SideViews.ofThisCore().of(id).or(() -> others.apply(id)), asks);
+        return new Pilot.Served(runs, views, config.resourcesRoot(), live, bots);
     }
 
-    /** The live runs of this PC, the open project's own named as the run the pilot holds a view for. */
-    private PilotRuns registryRuns() {
-        return new RegistryRuns(RunRegistry.ofThisPc(), execution::runningBotPid, SideViews.ofThisCore()::of, asks());
+    /** What the plugins show of the run {@code runId}, when it is this project's own. */
+    Optional<RunViews> viewsOf(String runId) {
+        return Optional.ofNullable(viewedRun()).filter(run -> run.id().equals(runId)).map(run -> views);
     }
+
+    /**
+     * Waits until the run just asked for goes, its compile included, and answers its id in the run registry.
+     *
+     * @throws IllegalArgumentException with why it does not go
+     */
+    String awaitRun() {
+        boolean ran = false;
+        while (execution.isRunning()) {
+            ViewedRun run = viewedRun();
+            if (run != null) return run.id();
+            ran |= execution.runningBotPid().isPresent();
+            try {
+                Thread.sleep(RUN_POLL.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalArgumentException("Interrupted while the bot started.");
+            }
+        }
+        throw new IllegalArgumentException(ran ? "It ended as soon as it started." : lastStatus);
+    }
+
+    private static final Duration RUN_POLL = Duration.ofMillis(50);
+    /** The last {@link CoreEvent.Status} told: why a run that was asked for does not go. */
+    private volatile String lastStatus = "It did not start.";
 
     /** What this project's run asks now, and its answer from the phone or a tool: the first answer wins. */
     PilotRuns.Asks asks() {
@@ -1481,6 +1516,7 @@ public final class OpenProject implements AutoCloseable {
     }
 
     void tell(CoreEvent event) {
+        if (event instanceof CoreEvent.Status status) lastStatus = status.message();
         String told = CoreJson.write(new Reply.Told(event));
         clients.forEach(channel -> channel.send(told));
         heardByPlugins(event);

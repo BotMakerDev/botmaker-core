@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **The phone sets up and starts any bot of this PC** (2026-12-22, `PilotBots`, `PhoneBots`): the pilot lists the bots,
+  tells one's parameters with the value a person would type (`PhoneParameter`), and takes a new value as text, checked
+  against the parameter's own type and kept like the Parameters window's, in this PC's values and never in the bot's
+  code. Text, numbers, yes or no and choices are set there; any other type is only shown, and a secret says that it is
+  set on the PC. A bot started from the phone is opened by the core for its run and closed at its end, so its picture
+  and its questions reach the phone. One that runs already, from here or apart, is not started again. While such a run
+  goes, the bot the pilot was started on stays open too, since the pilot stops with it.
+
+### Changed
+
+- **The phone sees the questions of every open bot** (2026-12-22, `OpenAsks`), not only of the one the pilot was started
+  on, each under a number of its own.
+
 ### Fixed
 
 - **A run that waits on its user wakes the phone** (2026-12-21): the Remote Pilot pushed a closed phone for a question

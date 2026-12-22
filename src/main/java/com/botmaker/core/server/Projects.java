@@ -25,12 +25,15 @@ import com.botmaker.core.plugin.PluginHost;
 import com.botmaker.core.plugin.PluginSet;
 import com.botmaker.core.plugin.UiPort;
 import com.botmaker.core.project.ProjectKind;
+import com.botmaker.core.project.ProjectManager;
 import com.botmaker.core.calls.HomeRuns;
 import com.botmaker.core.config.AppPaths;
 import com.botmaker.core.run.RunEntries;
 import com.botmaker.core.run.claims.PooledRuns;
 import com.botmaker.core.run.claims.RunRegistry;
 import com.botmaker.core.run.claims.SeveralAsk;
+import com.botmaker.core.run.claims.SeveralRuns;
+import com.botmaker.core.run.variant.Variants;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -43,6 +46,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,8 +127,10 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private volatile CoreServer server;
     /** Projects the MCP opened and no client took over. On the opener's thread, and by {@link #close}. */
     private final Set<OpenProject> held = ConcurrentHashMap.newKeySet();
-    /** Projects whose last client left keeping their run going. On the opener's thread, and by {@link #close}. */
+    /** Projects whose last client left keeping their run going, or whose run a phone started. On the opener's thread, and by {@link #close}. */
     private final Set<OpenProject> kept = ConcurrentHashMap.newKeySet();
+    /** Projects a phone is starting: kept whatever ends or leaves meanwhile. On the opener's thread. */
+    private final Set<OpenProject> starting = new HashSet<>();
     /** What each MCP session works on: where its calls naming no bot go, and who holds which. */
     private final McpSessions sessions = new McpSessions(Clock.systemUTC());
     /** The project the Remote Pilot's background follows and stops with; null with none. On the opener's thread. */
@@ -432,13 +438,64 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         });
         if (project == null) throw new IllegalArgumentException("No project is open: open_project opens one.");
         try {
-            return pilot.start(transport, project.served()).get(PILOT_START_WAIT.toSeconds(), TimeUnit.SECONDS);
+            return pilot.start(transport, served(project)).get(PILOT_START_WAIT.toSeconds(), TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("Interrupted while the Remote Pilot started.");
         } catch (ExecutionException | TimeoutException e) {
             return pilot.state();
         }
+    }
+
+    /** What the pilot started on {@code project} shows: it, and the runs of the other open bots beside it. */
+    private Pilot.Served served(OpenProject project) {
+        return project.served(id -> opened.values().stream().filter(OpenProject::runningOne)
+                        .flatMap(open -> open.viewsOf(id).stream()).findFirst(),
+                new OpenAsks(() -> opened.values().stream()
+                        .map(open -> new OpenAsks.Bot(open.directory(), open.asks(), open == project)).toList()),
+                new PhoneBots(new ProjectManager(), () -> opened.keySet(), this::startFromPhone,
+                        Variants.Libraries.MAVEN));
+    }
+
+    /**
+     * Runs the bot in {@code bot} for a phone and answers the run's id. It is opened when it is not, and closed again
+     * at the run's end unless a client or the MCP is on it by then: only an open bot's run asks its questions here and
+     * is shown, which a phone away from this PC needs.
+     *
+     * @throws IllegalArgumentException with why it does not run
+     */
+    String startFromPhone(Path bot) {
+        Path dir = bot.toAbsolutePath().normalize();
+        OpenProject project = inTurnAwaited(() -> {
+            OpenProject open = opened.get(dir);
+            // The registry knows a run started apart too, from Studio's Home page or another process.
+            if (open != null && goes(open) || !SeveralRuns.of(homeRuns.registry(), dir).isEmpty()) {
+                throw new IllegalArgumentException(dir.getFileName() + " is running already.");
+            }
+            Optional<String> refused = openedWhole(dir, kept);
+            if (refused.isPresent()) throw new IllegalArgumentException(refused.get());
+            OpenProject whole = opened.get(dir);
+            starting.add(whole);
+            return whole;
+        });
+        try {
+            if (project.ask(new Request.Run(asks.incrementAndGet(), List.of())).join()
+                    instanceof EditResult.Refused refused) {
+                throw new IllegalArgumentException(refused.reason());
+            }
+            return project.awaitRun();
+        } finally {
+            // A run refused before it began tells no end, and one already over told it while this start held the bot.
+            inTurn(() -> {
+                starting.remove(project);
+                letGo();
+            });
+        }
+    }
+
+    /** Whether {@code project} has a run, or a phone's start of one that its run has not taken over yet. */
+    private boolean goes(OpenProject project) {
+        return starting.contains(project) || project.running();
     }
 
     /** One run of an open project was asked for and has not ended: what the run log says is starting. */
@@ -850,7 +907,11 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         if (opened.get(project.directory()) == project) {
             // No client is on it, so Studio shows it no more, though it may stay open.
             if (project.directory().equals(shown)) shown = null;
-            if (held.contains(project) || kept.contains(project) && project.running()) return;
+            if (held.contains(project) || kept.contains(project) && goes(project)) return;
+            if (pilotNeeds(project)) {
+                kept.add(project);
+                return;
+            }
             close(project);
             return;
         }
@@ -937,15 +998,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                     case RUNNING -> log.started();
                     case ENDED -> {
                         log.stopped();
-                        inTurn(() -> {
-                            if (opened.get(project.directory()) != project || !kept.contains(project)
-                                    || project.running()) {
-                                return;
-                            }
-                            // The keep was for that run: a later one is closed with its client.
-                            if (project.unattended() && !held.contains(project)) close(project);
-                            else kept.remove(project);
-                        });
+                        inTurn(this::letGo);
                     }
                     case PAUSED -> {
                     }
@@ -976,6 +1029,48 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         }
     }
 
+    /**
+     * Each project kept for a run no longer, once none goes: closed when nobody is on it. All of them, as the one the
+     * pilot serves may have waited for another's run. On the opener's thread.
+     */
+    private void letGo() {
+        for (OpenProject project : List.copyOf(kept)) {
+            if (opened.get(project.directory()) != project || goes(project) || pilotNeeds(project)) continue;
+            // The keep was for that run: a later one is closed with its client.
+            if (project.unattended() && !held.contains(project)) close(project);
+            else kept.remove(project);
+        }
+    }
+
+    /**
+     * Whether closing {@code project} would cut the phones off a run they follow: the pilot stops with the project it
+     * serves, while another bot is kept for its run, which may ask its questions of nobody else. On the opener's thread.
+     */
+    private boolean pilotNeeds(OpenProject project) {
+        return project == piloted && pilot.busy()
+                && kept.stream().anyMatch(other -> other != project && goes(other));
+    }
+
+    /**
+     * {@code wanted} open and whole, in {@code keep} so that it outlives whoever else is on it; or why not. On the
+     * opener's thread.
+     */
+    private Optional<String> openedWhole(Path wanted, Set<OpenProject> keep) {
+        Opening opening = opened(wanted);
+        if (opening.refused().isPresent()) return opening.refused();
+        keep.add(opening.project());
+        if (opening.fresh()) {
+            try {
+                prepare(opening.project());
+            } catch (RuntimeException | LinkageError failed) {
+                // Half prepared is not open: no file tools would act on it.
+                close(opening.project());
+                return Optional.of(wanted.getFileName() + " could not be opened: " + said(failed));
+            }
+        }
+        return Optional.empty();
+    }
+
     // ---- the core's own home and run tools (CoreHome.Host) ----
 
     @Override
@@ -986,19 +1081,9 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
         if (plugin.isPresent()) return openPlugin(plugin.get(), session);
         Path wanted = dir.toAbsolutePath().normalize();
         Optional<String> refused = inTurnAwaited(() -> {
-            Opening opening = opened(wanted);
-            if (opening.refused().isPresent()) return opening.refused();
             // Held until the MCP closes it, whoever opened it first.
-            held.add(opening.project());
-            if (opening.fresh()) {
-                try {
-                    prepare(opening.project());
-                } catch (RuntimeException | LinkageError failed) {
-                    // Half prepared is not open: no file tools would act on it.
-                    close(opening.project());
-                    return Optional.of(wanted.getFileName() + " could not be opened: " + said(failed));
-                }
-            }
+            Optional<String> why = openedWhole(wanted, held);
+            if (why.isPresent()) return why;
             // In this turn: a close after it releases what the session holds.
             session.ifPresent(id -> sessions.opened(id, wanted));
             return Optional.<String>empty();

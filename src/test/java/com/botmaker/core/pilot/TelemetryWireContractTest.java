@@ -3,6 +3,8 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.bot.Coordinate;
+import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
 import com.botmaker.core.pilot.PilotMessages.RunState;
 import com.botmaker.core.run.claims.StoredStatus;
@@ -58,7 +60,7 @@ class TelemetryWireContractTest {
      * The corpus, byte for byte. Update this together with {@code GOLDEN_SHA256} in the pilot repo's
      * {@code wire.test.ts} — and with the copy of the file itself, which must stay byte-identical.
      */
-    private static final String GOLDEN_SHA256 = "5d018eeb882ab33826e3f34ad0f6f2c9d8b82488d6cb88642d0aad1ee5149bcf";
+    private static final String GOLDEN_SHA256 = "f4f62585d8718d6da50a2dca79f26fdd799575b72db824d8ef70f78cf601a94a";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final JsonNode CORPUS = corpus();
@@ -172,6 +174,35 @@ class TelemetryWireContractTest {
         assertWire("status.waiting", made.get(run));
         assertWire("status.cleared", PilotMessages.statusJson("20261127-101730-c3d4", List.of(), null));
     }
+
+    @Test
+    void theBotsOfThisPcAreNamedByAnIdThePhoneSendsBack() {
+        assertWire("bots", PilotMessages.botsJson(List.of(new PilotBots.Bot(FARMER, "Farmer"),
+                new PilotBots.Bot("/home/me/BotMakerProjects/Fisher", "Fisher"))));
+    }
+
+    @Test
+    void aBotsParametersCarryTheirControlAndTheirValueAsAPersonTypesIt() {
+        Coordinate farmer = Coordinate.of("com.me", "farmer");
+        assertWire("params", PilotMessages.paramsJson(FARMER, List.of(
+                new PhoneParameter(new ParamKey(farmer, "ROUNDS"), "Farming", "rounds",
+                        "How many rounds a run plays.", PhoneParameter.Control.WHOLE, List.of(), Optional.of("3"),
+                        "3", true),
+                new PhoneParameter(new ParamKey(farmer, "PACE"), "Farming", "pace", "",
+                        PhoneParameter.Control.CHOICE, List.of("FAST", "SLOW"), Optional.of("SLOW"), "Pace.SLOW",
+                        false),
+                new PhoneParameter(new ParamKey(farmer, "PLACES"), "Farming", "places", "",
+                        PhoneParameter.Control.PC_ONLY, List.of(), Optional.empty(), "List.of(\"north\")", false))));
+        assertWire("params.refused", PilotMessages.paramsRefusedJson(FARMER, "“many” is not a value of rounds."));
+    }
+
+    @Test
+    void aStartSaysTheRunOrWhyThereIsNone() {
+        assertWire("started", PilotMessages.startedJson(FARMER, "20261127-101500-a1b2"));
+        assertWire("started.refused", PilotMessages.startRefusedJson(FARMER, "Farmer is running already."));
+    }
+
+    private static final String FARMER = "/home/me/BotMakerProjects/Farmer";
 
     // --- The corpus itself ---
 
