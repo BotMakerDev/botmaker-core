@@ -5,6 +5,14 @@ All notable changes to `botmaker-core`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Fixed
+
+- **A plugin's values are read once per change of the bot, not once per question** (in 0.7.0, unsaid there):
+  `JavaManagedValues` walked the whole bot for each value asked for, which held Studio's window for up to 1.5 s about
+  once a minute.
+
 ## [0.7.0] — 2026-12-22
 
 ### Added
