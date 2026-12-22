@@ -51,6 +51,16 @@ class RegistryRunsTest {
         assertTrue(runs.viewsOf("run-1").isEmpty());
     }
 
+    /** The registry holds a run under its bot's folder, which is no name for a phone's title. */
+    @Test
+    void aRunIsListedByItsBotsNameNotItsFolder() {
+        RunRegistry registry = new RunRegistry(dir, RunRegistry.Alive.PROCESSES);
+        registry.hold(LiveRun.ofThisProcess("run-1", dir.resolve("GoogleSignIn").toString(), List.of()));
+
+        assertEquals(List.of("GoogleSignIn"),
+                over(registry, OptionalLong.empty()).live().stream().map(PilotRuns.Listed::bot).toList());
+    }
+
     @Test
     void anUnlistedRunAndAnOpenProjectsRunAreRefused() {
         RunRegistry registry = new RunRegistry(dir, RunRegistry.Alive.PROCESSES);

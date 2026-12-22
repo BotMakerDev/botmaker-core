@@ -106,12 +106,52 @@ class PilotWakesTest {
         assertEquals(1, asked);
     }
 
+    private static final NeedsUser BOTH = new NeedsUser(Set.of(1L), Map.of(TAP, "45"));
+
+    /** Reads {@code needed} each second for {@code time}, with no phone connected. */
+    private void alone(NeedsUser needed, Duration time) {
+        for (long second = 0; second < time.toSeconds(); second++) read(needed, false);
+    }
+
     @Test
-    void whatAConnectedPhoneSawWakesNobodyOnceItLeaves() {
-        NeedsUser needed = new NeedsUser(Set.of(1L), Map.of(TAP, "45"));
-        read(needed, true);
-        read(needed, false);
+    void whatAConnectedPhoneSawWakesNobodyWhenItHasJustLeft() {
+        read(BOTH, true);
+        alone(BOTH, PilotWakes.AWAY.minusSeconds(1));
 
         assertEquals(0, asked);
+    }
+
+    @Test
+    void whatAConnectedPhoneSawWakesOnceWhenItStaysAway() {
+        read(BOTH, true);
+        alone(BOTH, PilotWakes.AWAY.multipliedBy(3));
+
+        assertEquals(1, asked);
+    }
+
+    @Test
+    void aPhoneThatCameBackAndLeftAgainIsNotWokenTwice() {
+        read(BOTH, true);
+        alone(BOTH, PilotWakes.AWAY.plusSeconds(1));
+        read(BOTH, true);
+        alone(BOTH, PilotWakes.AWAY.plusSeconds(1));
+
+        assertEquals(1, asked);
+    }
+
+    @Test
+    void whatAPhoneSawAnsweredWhileItIsAwayWakesNobody() {
+        read(BOTH, true);
+        alone(NeedsUser.NOTHING, PilotWakes.AWAY.multipliedBy(2));
+
+        assertEquals(0, asked);
+    }
+
+    @Test
+    void aNumberResentWhileThePhoneIsAwayWakesAtOnce() {
+        read(BOTH, true);
+        waits("12");
+
+        assertEquals(1, asked);
     }
 }

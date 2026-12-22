@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`PilotWakes`), once per run, words and picture caption, so a resent number pushes again and a blank frame between
   two looks does not. The cap of one push a minute stays, but a push it held back, or one the relay's link lost, now
   goes once it can while the question or the wait is still open; it was dropped before.
+- **A run still waiting after the phone's app was closed wakes the phone** (2026-12-22): what a connected phone had shown
+  counted as known for good, so leaving the app with the run still waiting sent nothing. It now pushes once, a minute
+  after the last phone left.
+- **The phone names a run by its bot, not by its folder's path** (2026-12-22, `RegistryRuns`).
 - **A plugin's values of this PC follow an annotation it moved to another package** (2026-12-21, `HostUpgrade`): the
   folder's import named a class that was gone, so every value read as absent and every write was refused, the account
   book's too. It works for a folder copied from the plugin's former coordinate, which has no older jar to compare.

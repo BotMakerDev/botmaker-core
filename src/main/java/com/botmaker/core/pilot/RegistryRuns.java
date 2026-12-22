@@ -113,8 +113,14 @@ public final class RegistryRuns implements PilotRuns {
         statuses = Collections.unmodifiableMap(read);
         return live.stream()
                 .sorted(Comparator.comparingLong(LiveRun::startedMillis).thenComparing(LiveRun::runId))
-                .map(run -> new Listed(run.runId(), run.bot(), instanceOf(run), run.startedMillis()))
+                .map(run -> new Listed(run.runId(), nameOf(run), instanceOf(run), run.startedMillis()))
                 .toList();
+    }
+
+    /** The bot's name: its folder's, since the registry holds a run under its bot's whole path. */
+    private static String nameOf(LiveRun run) {
+        Path name = Path.of(run.bot()).getFileName();
+        return name == null ? run.bot() : name.toString();
     }
 
     private static final int INSTANCE_MAX = 24;
