@@ -61,7 +61,7 @@ class TelemetryWireContractTest {
      * The corpus, byte for byte. Update this together with {@code GOLDEN_SHA256} in the pilot repo's
      * {@code wire.test.ts} — and with the copy of the file itself, which must stay byte-identical.
      */
-    private static final String GOLDEN_SHA256 = "eac1cc16684910f8fd952b1016f0396055cc6185862fb56eb2ef5a04ab6d3272";
+    private static final String GOLDEN_SHA256 = "c5865c02ce5e1c5cb18ec5bbd90b3b26cc6921aab9b4816033d388b13e5dcbac";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final JsonNode CORPUS = corpus();
@@ -188,15 +188,16 @@ class TelemetryWireContractTest {
         assertWire("params", PilotMessages.paramsJson(FARMER, List.of(
                 new PhoneParameter(new ParamKey(farmer, "ROUNDS"), "Farming", "rounds",
                         "How many rounds a run plays.", PhoneParameter.Control.WHOLE, List.of(), Optional.of("3"),
-                        "3", true),
+                        Optional.empty(), "3", true),
                 new PhoneParameter(new ParamKey(farmer, "PACE"), "Farming", "pace", "",
-                        PhoneParameter.Control.CHOICE, List.of("FAST", "SLOW"), Optional.of("SLOW"), "Pace.SLOW",
-                        false),
+                        PhoneParameter.Control.CHOICE, List.of("FAST", "SLOW"), Optional.of("SLOW"), Optional.empty(),
+                        "Pace.SLOW", false),
                 new PhoneParameter(new ParamKey(farmer, "PLACES"), "Farming", "places", "",
-                        PhoneParameter.Control.PC_ONLY, List.of(), Optional.empty(), "List.of(\"north\")", false),
+                        PhoneParameter.Control.PC_ONLY, List.of(), Optional.empty(), Optional.empty(), "places()",
+                        false),
                 new PhoneParameter(new ParamKey(farmer, "ROUTE"), "Farming", "route", "",
-                        PhoneParameter.Control.PICKER, List.of(), Optional.empty(), "List.of(Stop.MINE, Stop.TOWN)",
-                        false))));
+                        PhoneParameter.Control.PICKER, List.of(), Optional.empty(), Optional.of("Mine, Town"),
+                        "List.of(Stop.MINE, Stop.TOWN)", false))));
         assertWire("params.refused", PilotMessages.paramsRefusedJson(FARMER, "“many” is not a value of rounds."));
     }
 

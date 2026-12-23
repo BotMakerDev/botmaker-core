@@ -155,7 +155,10 @@ class PhoneBotsTest {
         assertEquals(Optional.of("FAST"), params.get(1).typed());
         assertFalse(params.get(2).toString().contains("mail-key"), "a secret's name stays here");
         assertEquals("List.of(\"north\")", params.get(3).java());
+        assertEquals(Optional.of("north"), params.get(3).words());
+        assertEquals(Optional.empty(), rounds.words(), "its text says it");
         assertFalse(params.get(4).toString().contains("bank-key"));
+        assertEquals(Optional.empty(), params.get(4).words());
     }
 
     @Test

@@ -156,11 +156,12 @@ final class PilotMessages {
 
     /**
      * One parameter. {@code kind} is a {@link PhoneParameter.Control}'s id, the words of {@link Ask}'s kinds, the
-     * one opened by {@code open-picker} and two the phone only shows; {@code value} the value as a person types it, null when no line of text says it, and
-     * {@code java} then what is shown.
+     * one opened by {@code open-picker} and two the phone only shows; {@code value} the value as a person types it, null
+     * when no line of text says it, and {@code words} then what is shown, null when a few words would not say all of
+     * it. {@code java} is what an app from before {@code words} shows.
      */
     record Param(String key, String group, String name, String description, String kind, List<String> choices,
-                 String value, String java, boolean changed) {}
+                 String value, String words, String java, boolean changed) {}
 
     /** What a start of {@code bot} did: the run's id, or why there is none. */
     record Started(String type, String bot, String runId, String refused) {}
@@ -267,7 +268,7 @@ final class PilotMessages {
     static String paramsJson(String bot, List<PhoneParameter> params) {
         return write(new Params("params", bot, params.stream().map(each -> new Param(each.key().toString(),
                 each.group(), each.name(), each.description(), each.control().id(), each.choices(),
-                each.typed().orElse(null), each.java(), each.changed())).toList(), null));
+                each.typed().orElse(null), each.words().orElse(null), each.java(), each.changed())).toList(), null));
     }
 
     /** The {@code params} message of a read or a change that was refused: the phone keeps the parameters it holds. */

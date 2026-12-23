@@ -42,11 +42,15 @@ import java.util.Optional;
  * @param control     how it is asked
  * @param choices     what a {@link Control#CHOICE} offers; else empty
  * @param typed       its value as a person types it; empty when no line of text says it
- * @param java        its value's Java, for showing; blank when a secret is in it, when its type did not load, or when it reads as none
+ * @param words       what a phone says of its value where {@code typed} says nothing; empty when a few words would not say
+ *                    all of it, and whenever {@code java} is blank
+ * @param java        its value's Java, for an app that does not know {@code words}; blank when a secret is in it, when
+ *                    its type did not load, or when it reads as none
  * @param changed     whether the user gave it a value, so it no longer follows its author's
  */
 public record PhoneParameter(ParamKey key, String group, String name, String description, Control control,
-                             List<String> choices, Optional<String> typed, String java, boolean changed) {
+                             List<String> choices, Optional<String> typed, Optional<String> words, String java,
+                             boolean changed) {
 
     /**
      * How a parameter is asked: {@link AskAnswers#drawnAs}'s kinds, the one a phone sees drawn, and the two no client
@@ -119,9 +123,10 @@ public record PhoneParameter(ParamKey key, String group, String name, String des
             case SECRET, PC_ONLY, PICKER, UNKNOWN -> Optional.empty();
         };
         List<String> choices = shape instanceof TypeShape.OfEnum of ? List.copyOf(of.constants()) : List.of();
+        boolean tellable = tellable(shape, member.value());
         return new PhoneParameter(declared.key(), declared.group().simpleName(), declared.name(), description(declared),
-                control, choices, typed, tellable(shape, member.value()) ? member.java().orElse("") : "",
-                member.body().isPresent());
+                control, choices, typed, tellable && typed.isEmpty() ? ValueWords.of(member.value()) : Optional.empty(),
+                tellable ? member.java().orElse("") : "", member.body().isPresent());
     }
 
     /**

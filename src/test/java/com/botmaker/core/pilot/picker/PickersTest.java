@@ -15,6 +15,7 @@ import com.botmaker.core.pilot.picker.PickerMessage.Picture;
 import com.botmaker.core.pilot.picker.PickerMessage.Refused;
 import com.botmaker.core.pilot.picker.PickerMessage.Saved;
 import com.botmaker.core.pilot.picker.PickerMessage.ToPhone;
+import com.botmaker.shared.tools.UserDirs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -55,6 +56,23 @@ class PickersTest {
     @AfterEach
     void close() {
         pickers.close();
+    }
+
+    /**
+     * A core whose folder comes from its environment says it too: its program reads {@code BOTMAKER_HOME} first, so left
+     * to itself it kept a phone's values where that core never looked.
+     */
+    @Test
+    void theProgramKeepsValuesWhereThisProcessDoes() {
+        String was = System.clearProperty(UserDirs.CONFIG_PROPERTY);
+        try {
+            List<String> command = Pickers.command(FakePicker.PROGRAM);
+            assertTrue(command.contains("-D" + UserDirs.CONFIG_PROPERTY + "=" + UserDirs.config()), command::toString);
+            assertTrue(command.contains("-D" + UserDirs.CACHE_PROPERTY + "=" + UserDirs.cache()), command::toString);
+            assertTrue(command.contains("-D" + UserDirs.DATA_PROPERTY + "=" + UserDirs.data()), command::toString);
+        } finally {
+            if (was != null) System.setProperty(UserDirs.CONFIG_PROPERTY, was);
+        }
     }
 
     /** One opened parameter, as its phone hears it. */

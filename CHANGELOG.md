@@ -20,8 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the core is gone.
 - **A phone opens a parameter in its own editor** (the pilot's `open-picker`): one it cannot type is of kind `picker`
   where this PC can draw it, and `pc-only` elsewhere as before. Its pictures go to that phone alone, told from a run's
-  by their first byte, the next only once the phone shows the last. A secret is never opened, at any depth. The app's
-  screen for it comes next.
+  by their first byte, the next only once the phone shows the last. A secret is never opened, at any depth.
+- `pilot.ValueWords`: a parameter's value in a few words (*Tap yes*), sent to the phone beside its Java, which the app no
+  longer shows.
 - `run.JavaCommand`: the command line of a program of this same Java and class path, the core's own and the picker's.
 - `HostValues.refuseWrites`: a process whose user is not at this PC reads this PC's values and writes none.
 

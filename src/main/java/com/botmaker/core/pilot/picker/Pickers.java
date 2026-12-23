@@ -342,12 +342,12 @@ public final class Pickers implements AutoCloseable {
     }
 
     /** The program's command: where this process keeps the user's values is where it writes them. */
-    private static List<String> command(PickerProgram program) {
+    static List<String> command(PickerProgram program) {
         List<String> options = new ArrayList<>(program.options());
-        for (String property : List.of(UserDirs.CONFIG_PROPERTY, UserDirs.CACHE_PROPERTY, UserDirs.DATA_PROPERTY)) {
-            String set = System.getProperty(property);
-            if (set != null && !set.isBlank()) options.add("-D" + property + "=" + set);
-        }
+        // Always said, never left to its own reading: a sandbox's variable moves its folders and not a core's.
+        options.add("-D" + UserDirs.CONFIG_PROPERTY + "=" + UserDirs.config());
+        options.add("-D" + UserDirs.CACHE_PROPERTY + "=" + UserDirs.cache());
+        options.add("-D" + UserDirs.DATA_PROPERTY + "=" + UserDirs.data());
         return JavaCommand.of(options, program.mainClass(), List.of());
     }
 
