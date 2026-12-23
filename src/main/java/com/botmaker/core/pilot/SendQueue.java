@@ -32,7 +32,11 @@ final class SendQueue {
 
     static final int MAX_TEXTS = 500;
 
+    /** A parameter's picture, which is no frame: a run's must not be refused for it, nor it for theirs. */
+    private record Picture(byte[] bytes) {}
+
     private final Link link;
+    /** Texts, frames as their bytes, and pictures. */
     private final ArrayDeque<Object> waiting = new ArrayDeque<>();
     private int texts;
     /** Frames offered and not yet written, the one in flight included. */
@@ -98,6 +102,19 @@ final class SendQueue {
         return true;
     }
 
+    /**
+     * Queues a parameter's picture, whatever waits: another is made only once the phone says it shows this one, so they
+     * do not pile up, and refusing one would leave the phone waiting for it. Refused unless {@code wanted} holds, as a
+     * {@link #frame(byte[], int, BooleanSupplier)} is.
+     */
+    void picture(byte[] payload, BooleanSupplier wanted) {
+        synchronized (this) {
+            if (dead || !wanted.getAsBoolean()) return;
+            waiting.add(new Picture(payload));
+        }
+        pump();
+    }
+
     private void pump() {
         Object next;
         synchronized (this) {
@@ -112,7 +129,7 @@ final class SendQueue {
                 synchronized (SendQueue.this) {
                     sending = false;
                     if (next instanceof String) texts--;
-                    else frames--;
+                    else if (next instanceof byte[]) frames--;
                 }
                 pump();
             }
@@ -124,6 +141,7 @@ final class SendQueue {
         };
         try {
             if (next instanceof String text) link.text(text, done);
+            else if (next instanceof Picture picture) link.binary(ByteBuffer.wrap(picture.bytes()), done);
             else link.binary(ByteBuffer.wrap((byte[]) next), done);
         } catch (Exception e) {
             die();

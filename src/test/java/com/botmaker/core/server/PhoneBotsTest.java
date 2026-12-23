@@ -6,7 +6,15 @@ package com.botmaker.core.server;
 import com.botmaker.bot.params.Param;
 import com.botmaker.core.pilot.PhoneParameter;
 import com.botmaker.core.pilot.PhoneParameter.Control;
+import com.botmaker.core.pilot.PilotBots;
+import com.botmaker.core.pilot.picker.PickerMessage.Page;
+import com.botmaker.core.pilot.picker.PickerMessage.Picture;
+import com.botmaker.core.pilot.picker.PickerMessage.ToPhone;
+import com.botmaker.core.pilot.picker.Pickers;
+import com.botmaker.core.pilot.picker.TestPickers;
 import com.botmaker.core.project.ProjectManager;
+import com.botmaker.core.run.variant.Variants;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,9 +26,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +44,8 @@ class PhoneBotsTest {
 
     private Path farmer;
     private PhoneBots bots;
+    private Pickers open;
+    private Variants.Libraries libraries;
     private final List<Path> started = new ArrayList<>();
 
     @BeforeEach
@@ -60,7 +74,7 @@ class PhoneBotsTest {
                 public @interface Own {
                     Id value();
 
-                    enum Id { ROUNDS, PACE, KEY, PLACES }
+                    enum Id { ROUNDS, PACE, KEY, PLACES, KEYS }
                 }
                 """);
         write("src/main/java/com/me/params/bot/Pace.java", """
@@ -88,13 +102,28 @@ class PhoneBotsTest {
 
                     @Own(Own.Id.PLACES)
                     public List<String> places() { return List.of("north"); }
+
+                    @Own(Own.Id.KEYS)
+                    public List<Secret> keys() { return List.of(Secret.of("bank-key")); }
                 }
                 """);
         String api = Path.of(Param.class.getProtectionDomain().getCodeSource().getLocation().getPath()).toString();
-        bots = new PhoneBots(new ProjectManager(root.resolve("projects"), root.resolve("archive")), List::of, dir -> {
+        libraries = dir -> List.of(api);
+        // A core's tests offer no program that draws.
+        bots = with(new Pickers(libraries));
+    }
+
+    private PhoneBots with(Pickers pickers) {
+        open = pickers;
+        return new PhoneBots(new ProjectManager(root.resolve("projects"), root.resolve("archive")), List::of, dir -> {
             started.add(dir);
             return "run-1";
-        }, dir -> List.of(api));
+        }, libraries, pickers);
+    }
+
+    @AfterEach
+    void close() {
+        open.close();
     }
 
     @Test
@@ -115,7 +144,7 @@ class PhoneBotsTest {
     @Test
     void eachParameterIsShownByItsType() {
         List<PhoneParameter> params = bots.params(id());
-        assertEquals(List.of(Control.WHOLE, Control.CHOICE, Control.SECRET, Control.PC_ONLY),
+        assertEquals(List.of(Control.WHOLE, Control.CHOICE, Control.SECRET, Control.PC_ONLY, Control.PC_ONLY),
                 params.stream().map(PhoneParameter::control).toList());
         PhoneParameter rounds = params.getFirst();
         assertEquals("Farming", rounds.group());
@@ -126,6 +155,27 @@ class PhoneBotsTest {
         assertEquals(Optional.of("FAST"), params.get(1).typed());
         assertFalse(params.get(2).toString().contains("mail-key"), "a secret's name stays here");
         assertEquals("List.of(\"north\")", params.get(3).java());
+        assertFalse(params.get(4).toString().contains("bank-key"));
+    }
+
+    @Test
+    void whereItsEditorCanBeShownAListIsPickedAndASecretStaysHere() throws Exception {
+        PhoneBots drawing = with(TestPickers.fake(libraries));
+        assertEquals(List.of(Control.WHOLE, Control.CHOICE, Control.SECRET, Control.PICKER, Control.PC_ONLY),
+                drawing.params(id()).stream().map(PhoneParameter::control).toList());
+
+        BlockingQueue<ToPhone> told = new LinkedBlockingQueue<>();
+        Page page = new Page(360, 640, 2, false);
+        drawing.openPicker("phone", id(), key("places"), page, told::add);
+        assertInstanceOf(Picture.class, told.poll(20, TimeUnit.SECONDS));
+
+        for (String refused : List.of(key("key"), key("keys"), key("rounds"), "com.me:other#X")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> drawing.openPicker("phone", id(), refused, page, told::add), refused);
+        }
+        assertEquals(PilotBots.GONE, assertThrows(IllegalArgumentException.class,
+                () -> drawing.openPicker("phone", root.toString(), key("places"), page, told::add)).getMessage());
+        assertTrue(told.isEmpty());
     }
 
     @Test

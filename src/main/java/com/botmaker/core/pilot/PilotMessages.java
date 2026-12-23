@@ -13,8 +13,8 @@ import java.util.List;
 
 /**
  * Every text message the core itself sends a pilot's phone — {@code state}, {@code runs}, {@code thumb},
- * {@code status}, {@code bots}, {@code params}, {@code started}, {@code video}, {@code trace}, {@code input},
- * {@code notice} and {@code ping} — as one record per shape, written by one {@link ObjectMapper}.
+ * {@code status}, {@code bots}, {@code params}, {@code started}, {@code picker}, {@code video}, {@code trace},
+ * {@code input}, {@code notice} and {@code ping} — as one record per shape, written by one {@link ObjectMapper}.
  * What a plugin draws over the picture ({@code telemetry}) is its view's to write
  * ({@link com.botmaker.plugin.api.run.RunView#overlay}), so it has no record here.
  *
@@ -45,6 +45,33 @@ final class PilotMessages {
         }
 
         /** The token on the wire; the phone client switches on exactly these three strings. */
+        String id() {
+            return id;
+        }
+    }
+
+    /** What the {@code picker} message says of a parameter open in its own editor. */
+    enum PickerState {
+        /** Nothing shows yet: the bot's plugins may take some seconds to load. */
+        OPENING("opening"),
+        /** Its first picture comes next. */
+        OPEN("open"),
+        /** What was picked is kept. */
+        SAVED("saved"),
+        /** What was picked is not kept, and why; it is still open. */
+        REFUSED("refused"),
+        /** A line the plugin says about what it does. */
+        SAID("said"),
+        /** It is closed, and why unless the phone or a press in it closed it. */
+        ENDED("ended");
+
+        private final String id;
+
+        PickerState(String id) {
+            this.id = id;
+        }
+
+        /** The token on the wire; a phone ignores one it does not know. */
         String id() {
             return id;
         }
@@ -128,8 +155,8 @@ final class PilotMessages {
     record Params(String type, String bot, List<Param> params, String refused) {}
 
     /**
-     * One parameter. {@code kind} is a {@link PhoneParameter.Control}'s id, the words of {@link Ask}'s kinds and two
-     * the phone only shows; {@code value} the value as a person types it, null when no line of text says it, and
+     * One parameter. {@code kind} is a {@link PhoneParameter.Control}'s id, the words of {@link Ask}'s kinds, the
+     * one opened by {@code open-picker} and two the phone only shows; {@code value} the value as a person types it, null when no line of text says it, and
      * {@code java} then what is shown.
      */
     record Param(String key, String group, String name, String description, String kind, List<String> choices,
@@ -137,6 +164,13 @@ final class PilotMessages {
 
     /** What a start of {@code bot} did: the run's id, or why there is none. */
     record Started(String type, String bot, String runId, String refused) {}
+
+    /**
+     * Where the parameter {@code param} of {@code bot} is in its own editor, a {@link PickerState}'s id. {@code why} is a
+     * sentence, null when there is nothing to say; the plugin's line when it is {@code said}. It may be about a
+     * parameter the phone has left since: its last pick was kept, or not.
+     */
+    record Picker(String type, String bot, String param, String state, String why) {}
 
     /**
      * One trace line as a phone shows it: when (the bot's clock, ms), how serious ({@code TraceLine.Level}'s
@@ -247,6 +281,10 @@ final class PilotMessages {
 
     static String startRefusedJson(String bot, String why) {
         return write(new Started("started", bot, null, why));
+    }
+
+    static String pickerJson(String bot, String param, PickerState state, String why) {
+        return write(new Picker("picker", bot, param, state.id(), why));
     }
 
     /**

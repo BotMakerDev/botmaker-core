@@ -71,7 +71,34 @@ public enum PilotCommand {
      */
     SET("set"),
     /** The client starting one run of a bot, {@code {"cmd":"start-bot","bot":id}}, answered by a {@code started}. */
-    START_BOT("start-bot");
+    START_BOT("start-bot"),
+    /**
+     * The client opening the own editor of a parameter whose {@code kind} is {@code picker}:
+     * {@code {"cmd":"open-picker","bot":id,"param":key,"width":360,"height":640,"scale":2.6,"dark":true}}, its page in its
+     * own points and how many pixels make one. Answered by {@code picker} messages, and by pictures of it behind
+     * {@link PhonePicker#BINARY_PICKER}. A {@code phone}, any words of its own up to 64 characters, stands for the same
+     * phone when its line drops and it opens the parameter again; without one, each connection is a phone.
+     */
+    OPEN_PICKER("open-picker"),
+    /**
+     * The client's finger on the picker, in its page's points: {@code {"cmd":"finger","do":"down","x":10,"y":20}}, or
+     * {@code move}, {@code up} and {@code cancel}. Nothing with no picker open.
+     */
+    FINGER("finger"),
+    /** The whole text of a field, by its id in the last picture: {@code {"cmd":"typed","field":2,"text":"Farm"}}. */
+    TYPED("typed"),
+    /** The phone's back button: the picker's topmost window closes, or with none over it the picker. */
+    PICKER_BACK("picker-back"),
+    /**
+     * The client showing a picture, by its number: {@code {"cmd":"seen-picture","picture":17}}. The next one is sent only
+     * after it, once something else shows.
+     */
+    SEEN_PICTURE("seen-picture"),
+    /**
+     * The client leaving the picker: {@code {"cmd":"close-picker"}}. With {@code "done":true} it left the bot's page too,
+     * so what draws ends rather than wait for the next parameter.
+     */
+    CLOSE_PICKER("close-picker");
 
     private final String token;
 

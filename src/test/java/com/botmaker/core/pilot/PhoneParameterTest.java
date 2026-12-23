@@ -3,6 +3,7 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.pilot.PhoneParameter.Control;
 import com.botmaker.java.grammar.JavaValue;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.grammar.TypeShape;
@@ -80,6 +81,26 @@ class PhoneParameterTest {
         assertFalse(tellable(new TypeShape.Named("com.me.Login"), "new Login(Secret.of(\"bank\"))"),
                 "a type nothing declares says no parts: its value does");
         assertFalse(tellable(null, "Secret.of(\"bank\")"), "a type that did not load");
+    }
+
+    @Test
+    void whatNoLineOfTextSaysIsPickedWhereThisPcCanShowItsEditor() {
+        TypeShape text = new TypeShape.Named("java.lang.String");
+        TypeShape secret = new TypeShape.Named("com.botmaker.bot.secrets.Secret");
+        TypeShape list = new TypeShape.Named("java.util.List");
+        TypeShape names = new TypeShape.Generic(list, List.of(text));
+        assertEquals(Control.PICKER, control(names, "List.of(\"north\")", true));
+        assertEquals(Control.PC_ONLY, control(names, "List.of(\"north\")", false));
+        for (boolean pickers : List.of(true, false)) {
+            assertEquals(Control.PC_ONLY, control(new TypeShape.Generic(list, List.of(secret)), "keys()", pickers));
+            assertEquals(Control.PC_ONLY, control(null, "Secret.of(\"bank\")", pickers));
+            assertEquals(Control.SECRET, control(secret, "Secret.of(\"bank\")", pickers));
+            assertEquals(Control.WHOLE, control(new TypeShape.Named("int"), "3", pickers));
+        }
+    }
+
+    private static Control control(TypeShape shape, String java, boolean pickers) {
+        return PhoneParameter.control(shape, SourceParser.expression(JavaLevel.LATEST, java), pickers);
     }
 
     private static boolean tellable(TypeShape shape, String java) {

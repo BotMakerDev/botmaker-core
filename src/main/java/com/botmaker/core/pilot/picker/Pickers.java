@@ -92,7 +92,10 @@ public final class Pickers implements AutoCloseable {
         private final BlockingQueue<Optional<ToProgram>> out = new LinkedBlockingQueue<>();
         private final CountDownLatch gone = new CountDownLatch(1);
         private Open open;
+        /** Who hears of the last row asked for. */
         private Consumer<ToPhone> told;
+        /** Who hears of each row, by its {@link Open}: the one before may say its last pick was kept, or not. */
+        private final Map<Integer, Consumer<ToPhone>> rows = new HashMap<>();
         private ServerSocket server;
         private Process process;
         private PickerLink link;
@@ -180,6 +183,7 @@ public final class Pickers implements AutoCloseable {
                 number = same ? mine.open.number() + 1 : 1;
                 mine.open = new Open(number, parameter, page);
                 mine.told = told;
+                mine.rows.put(number, told);
                 mine.away = OptionalLong.empty();
                 if (mine.ready) mine.send(mine.open);
                 if (!same) {
@@ -212,6 +216,7 @@ public final class Pickers implements AutoCloseable {
                     if (!there()) return;
                     mine.away = OptionalLong.of(millis.getAsLong());
                     mine.told = message -> {};
+                    mine.rows.clear();
                     if (mine.ready) mine.send(new Finger(Move.CANCEL, 0, 0));
                 }
             }
@@ -379,11 +384,14 @@ public final class Pickers implements AutoCloseable {
                     mine.send(mine.open);
                 }
                 case Pong ignored -> mine.pinged = OptionalLong.empty();
-                case Opened now -> mine.opened = now.number();
+                case Opened now -> {
+                    mine.opened = now.number();
+                    mine.rows.keySet().removeIf(number -> number < now.number());
+                }
                 case Picture ignored -> mine.drawn = mine.opened;
                 default -> { }
             }
-            told = mine.told;
+            told = mine.opened == 0 ? mine.told : mine.rows.getOrDefault(mine.opened, nobody -> {});
             // The row before still says whether its last pick was kept, and shows or closes nothing any more. One that
             // never showed was not picked in: its refusal is that it could not be drawn, which matters no more.
             boolean stale = mine.opened != mine.open.number();

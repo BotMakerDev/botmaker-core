@@ -17,7 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   this PC, and ends it when the phone leaves, stays away for a minute or opens another bot's. One that hangs, stops or
   does not start is ended and said in a sentence. The program is the client's (`PickerProgram`, found by
   `ServiceLoader`), reached over a socket of this PC with a one-time token given on its input, and ends by itself when
-  the core is gone. No phone can ask for it yet.
+  the core is gone.
+- **A phone opens a parameter in its own editor** (the pilot's `open-picker`): one it cannot type is of kind `picker`
+  where this PC can draw it, and `pc-only` elsewhere as before. Its pictures go to that phone alone, told from a run's
+  by their first byte, the next only once the phone shows the last. A secret is never opened, at any depth. The app's
+  screen for it comes next.
 - `run.JavaCommand`: the command line of a program of this same Java and class path, the core's own and the picker's.
 - `HostValues.refuseWrites`: a process whose user is not at this PC reads this PC's values and writes none.
 

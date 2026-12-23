@@ -35,6 +35,7 @@ final class FakePicker {
     static final String HANGS = "hangs";
     static final String NEVER_ENDS = "never-ends";
     static final String SAVES_SLOWLY = "saves-slowly";
+    static final String KEEPS_LATE = "keeps-late";
 
     /** The id of a parameter that cannot be drawn, whatever the bot. */
     static final String UNDRAWN = "UNDRAWN";
@@ -86,6 +87,7 @@ final class FakePicker {
                     case Back ignored -> link.send(new Closed());
                     case Next ignored -> {
                         if (behaves.equals(EXITS_ON_NEXT)) System.exit(3);
+                        if (behaves.equals(KEEPS_LATE)) Thread.sleep(300);
                         link.send(new Saved());
                     }
                     case Finger finger -> heard.append(finger.move()).append('\n');

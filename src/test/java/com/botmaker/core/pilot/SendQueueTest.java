@@ -59,6 +59,23 @@ class SendQueueTest {
         assertTrue(queue.frame(new byte[1], 1));
     }
 
+    /** The phone waits for that very one: a run's frames neither keep it out nor are kept out by it. */
+    @Test
+    void aParametersPictureIsNeverRefusedForTheFramesThatWait() {
+        HeldLink link = new HeldLink();
+        SendQueue queue = new SendQueue(link);
+
+        assertTrue(queue.frame(new byte[1], 1));
+        queue.picture(new byte[1], () -> true);
+        queue.picture(new byte[1], () -> false);
+        assertFalse(queue.frame(new byte[1], 1));
+        link.complete();
+        assertEquals(List.of("binary", "binary"), link.written);
+        assertTrue(queue.frame(new byte[1], 1), "the picture on its way is no frame");
+        link.complete();
+        assertFalse(queue.frame(new byte[1], 1), "nor is it one once written");
+    }
+
     @Test
     void aFrameNoLongerWantedIsRefusedAndTakesNoPlace() {
         HeldLink link = new HeldLink();

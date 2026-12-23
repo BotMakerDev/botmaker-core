@@ -5,6 +5,9 @@ package com.botmaker.core.server;
 
 import com.botmaker.core.pilot.PhoneParameter;
 import com.botmaker.core.pilot.PilotBots;
+import com.botmaker.core.pilot.picker.PickerMessage.Page;
+import com.botmaker.core.pilot.picker.PickerMessage.ToPhone;
+import com.botmaker.core.pilot.picker.Pickers;
 import com.botmaker.core.project.ProjectInfo;
 import com.botmaker.core.project.ProjectKind;
 import com.botmaker.core.project.ProjectManager;
@@ -20,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -30,21 +34,26 @@ import java.util.function.Supplier;
  */
 final class PhoneBots implements PilotBots {
 
+    private static final String NO_SUCH = "The bot has no such parameter any more.";
+
     private final ProjectManager projects;
     private final Supplier<? extends Collection<Path>> open;
     private final Function<Path, String> starts;
     private final Variants.Libraries libraries;
+    private final Pickers pickers;
 
     /**
-     * @param open   the folders of the bots open now
-     * @param starts starts one run of the bot in a folder and answers its id, or throws {@link IllegalArgumentException} with why not
+     * @param open    the folders of the bots open now
+     * @param starts  starts one run of the bot in a folder and answers its id, or throws {@link IllegalArgumentException} with why not
+     * @param pickers what draws a parameter's own editor for a phone; its owner closes it
      */
     PhoneBots(ProjectManager projects, Supplier<? extends Collection<Path>> open,
-              Function<Path, String> starts, Variants.Libraries libraries) {
+              Function<Path, String> starts, Variants.Libraries libraries, Pickers pickers) {
         this.projects = projects;
         this.open = open;
         this.starts = starts;
         this.libraries = libraries;
+        this.pickers = pickers;
     }
 
     @Override
@@ -70,7 +79,11 @@ final class PhoneBots implements PilotBots {
 
     @Override
     public List<PhoneParameter> params(String bot) {
-        return PhoneParameter.of(read(folder(bot)));
+        return shown(read(folder(bot)));
+    }
+
+    private List<PhoneParameter> shown(SharedGroups.Bot read) {
+        return PhoneParameter.of(read, pickers.offered());
     }
 
     @Override
@@ -78,7 +91,7 @@ final class PhoneBots implements PilotBots {
         SharedGroups.Bot read = read(folder(bot));
         ParamDeclaration declared = read.declared().parameters().stream()
                 .filter(each -> each.key().toString().equals(param)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("The bot has no such parameter any more."));
+                .orElseThrow(() -> new IllegalArgumentException(NO_SUCH));
         Optional<String> refused;
         if (typed.isEmpty()) {
             refused = read.values().forget(declared.key(), "Put " + declared.name() + " back from the phone");
@@ -91,7 +104,23 @@ final class PhoneBots implements PilotBots {
         refused.ifPresent(why -> {
             throw new IllegalArgumentException(why);
         });
-        return PhoneParameter.of(read);
+        return shown(read);
+    }
+
+    @Override
+    public Pickers.Session openPicker(Object phone, String bot, String param, Page page, Consumer<ToPhone> told) {
+        Path folder = folder(bot);
+        PhoneParameter asked = shown(read(folder)).stream().filter(each -> each.key().toString().equals(param))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException(NO_SUCH));
+        if (asked.control() != PhoneParameter.Control.PICKER) {
+            throw new IllegalArgumentException(asked.name() + " has no editor this computer can show a phone.");
+        }
+        return pickers.open(phone, folder, asked.key(), page, told);
+    }
+
+    @Override
+    public void pickerDone(Object phone) {
+        pickers.done(phone);
     }
 
     private SharedGroups.Bot read(Path dir) {

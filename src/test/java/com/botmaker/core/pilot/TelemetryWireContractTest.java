@@ -6,6 +6,7 @@ package com.botmaker.core.pilot;
 import com.botmaker.bot.Coordinate;
 import com.botmaker.bot.params.ParamKey;
 import com.botmaker.core.event.CoreEvent;
+import com.botmaker.core.pilot.PilotMessages.PickerState;
 import com.botmaker.core.pilot.PilotMessages.RunState;
 import com.botmaker.core.run.claims.StoredStatus;
 import com.botmaker.plugin.api.TraceLine;
@@ -60,7 +61,7 @@ class TelemetryWireContractTest {
      * The corpus, byte for byte. Update this together with {@code GOLDEN_SHA256} in the pilot repo's
      * {@code wire.test.ts} — and with the copy of the file itself, which must stay byte-identical.
      */
-    private static final String GOLDEN_SHA256 = "f4f62585d8718d6da50a2dca79f26fdd799575b72db824d8ef70f78cf601a94a";
+    private static final String GOLDEN_SHA256 = "eac1cc16684910f8fd952b1016f0396055cc6185862fb56eb2ef5a04ab6d3272";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final JsonNode CORPUS = corpus();
@@ -192,7 +193,10 @@ class TelemetryWireContractTest {
                         PhoneParameter.Control.CHOICE, List.of("FAST", "SLOW"), Optional.of("SLOW"), "Pace.SLOW",
                         false),
                 new PhoneParameter(new ParamKey(farmer, "PLACES"), "Farming", "places", "",
-                        PhoneParameter.Control.PC_ONLY, List.of(), Optional.empty(), "List.of(\"north\")", false))));
+                        PhoneParameter.Control.PC_ONLY, List.of(), Optional.empty(), "List.of(\"north\")", false),
+                new PhoneParameter(new ParamKey(farmer, "ROUTE"), "Farming", "route", "",
+                        PhoneParameter.Control.PICKER, List.of(), Optional.empty(), "List.of(Stop.MINE, Stop.TOWN)",
+                        false))));
         assertWire("params.refused", PilotMessages.paramsRefusedJson(FARMER, "“many” is not a value of rounds."));
     }
 
@@ -200,6 +204,20 @@ class TelemetryWireContractTest {
     void aStartSaysTheRunOrWhyThereIsNone() {
         assertWire("started", PilotMessages.startedJson(FARMER, "20261127-101500-a1b2"));
         assertWire("started.refused", PilotMessages.startRefusedJson(FARMER, "Farmer is running already."));
+    }
+
+    @Test
+    void aParameterOpenInItsOwnEditorSaysWhereItIs() {
+        String route = "com.me:farmer#ROUTE";
+        assertWire("picker.opening", PilotMessages.pickerJson(FARMER, route, PickerState.OPENING, null));
+        assertWire("picker.open", PilotMessages.pickerJson(FARMER, route, PickerState.OPEN, null));
+        assertWire("picker.saved", PilotMessages.pickerJson(FARMER, route, PickerState.SAVED, null));
+        assertWire("picker.refused", PilotMessages.pickerJson(FARMER, route, PickerState.REFUSED,
+                "route was changed on the computer meanwhile."));
+        assertWire("picker.said", PilotMessages.pickerJson(FARMER, route, PickerState.SAID,
+                "That opens on the computer only."));
+        assertWire("picker.ended", PilotMessages.pickerJson(FARMER, route, PickerState.ENDED,
+                "Two pickers are already open on this computer."));
     }
 
     private static final String FARMER = "/home/me/BotMakerProjects/Farmer";

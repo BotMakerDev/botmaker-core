@@ -16,6 +16,7 @@ import com.botmaker.core.pilot.Pilot;
 import com.botmaker.core.pilot.PilotPreferences;
 import com.botmaker.core.pilot.PilotState;
 import com.botmaker.core.pilot.account.AccountNote;
+import com.botmaker.core.pilot.picker.Pickers;
 import com.botmaker.core.pilot.transport.TransportKind;
 import com.botmaker.core.plugin.HomePlugins;
 import com.botmaker.core.plugin.HomeServices;
@@ -141,6 +142,8 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
     private volatile boolean servesHome;
     /** Whether {@link #home}'s plugins are the ones bound now. On the opener's thread. */
     private boolean homeBound;
+    /** What draws a parameter's own editor for a phone, on whatever project the pilot was started. */
+    private final Pickers pickers = new Pickers(Variants.Libraries.MAVEN);
     /** What {@link #home} bound and left out, for {@code core_status}. */
     private volatile List<String> homeSaid = List.of();
 
@@ -454,7 +457,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
                 new OpenAsks(() -> opened.values().stream()
                         .map(open -> new OpenAsks.Bot(open.directory(), open.asks(), open == project)).toList()),
                 new PhoneBots(new ProjectManager(), () -> opened.keySet(), this::startFromPhone,
-                        Variants.Libraries.MAVEN));
+                        Variants.Libraries.MAVEN, pickers));
     }
 
     /**
@@ -1566,6 +1569,7 @@ public final class Projects implements AutoCloseable, CoreHome.Host, PilotPort {
             PluginHost.unbind();
         }
         pilot.close();
+        pickers.close();
         log.close();
     }
 }

@@ -3,6 +3,13 @@
 
 package com.botmaker.core.pilot;
 
+import com.botmaker.core.pilot.picker.PickerMessage.Back;
+import com.botmaker.core.pilot.picker.PickerMessage.FromPhone;
+import com.botmaker.core.pilot.picker.PickerMessage.Next;
+import com.botmaker.core.pilot.picker.PickerMessage.Page;
+import com.botmaker.core.pilot.picker.PickerMessage.Picture;
+import com.botmaker.core.pilot.picker.PickerMessage.ToPhone;
+import com.botmaker.core.pilot.picker.Pickers;
 import com.botmaker.core.runview.PilotFakes;
 import com.botmaker.core.runview.RunViewsTest;
 import com.botmaker.core.runview.RunRoutes;
@@ -17,11 +24,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -185,6 +194,108 @@ class PilotServerTest {
         }
     }
 
+    /** Shows {@code picture} of whatever is opened, and keeps what the phone did and who left. */
+    private static final class Drawing implements PilotBots {
+        private static final byte[] FACTS = "{\"picture\":7}".getBytes(StandardCharsets.UTF_8);
+        private final BlockingQueue<Object> did = new LinkedBlockingQueue<>();
+
+        @Override public List<Bot> bots() { return List.of(new Bot("farmer", "Farmer")); }
+        @Override public List<PhoneParameter> params(String bot) { return List.of(); }
+        @Override public List<PhoneParameter> set(String bot, String param, Optional<String> typed) {
+            return List.of();
+        }
+        @Override public String start(String bot) { return "run-1"; }
+
+        @Override public Pickers.Session openPicker(Object phone, String bot, String param, Page page,
+                                                    Consumer<ToPhone> told) {
+            if (!bot.equals("farmer")) throw new IllegalArgumentException(GONE);
+            told.accept(new Picture(FACTS, new byte[] {1, 2}));
+            return new Pickers.Session() {
+                @Override public void send(FromPhone message) { did.add(message); }
+                @Override public void left() { did.add("left"); }
+            };
+        }
+
+        @Override public void pickerDone(Object phone) { did.add("done " + phone); }
+
+        private Object next() throws InterruptedException {
+            return did.poll(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private static final String OPEN = "{\"cmd\":\"open-picker\",\"bot\":\"farmer\",\"param\":\"ROUTE\",\"width\":360,"
+            + "\"height\":640,\"scale\":2,\"dark\":true,\"phone\":\"p1\"}";
+
+    @Test
+    void aParametersPictureGoesToThePhoneThatOpenedItAlone() throws Exception {
+        Drawing bots = new Drawing();
+        PilotServer.Endpoint ep = start(PilotRuns.NONE, bots);
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        BlockingQueue<byte[]> pictures = new LinkedBlockingQueue<>();
+        BlockingQueue<String> other = new LinkedBlockingQueue<>();
+        BlockingQueue<byte[]> others = new LinkedBlockingQueue<>();
+        WebSocket ws = connect(ep, heard, pictures);
+        WebSocket watching = connect(ep, other, others);
+        next(other, "bots");
+
+        ws.sendText("{\"cmd\":\"finger\",\"do\":\"down\",\"x\":1,\"y\":2}", true).get(5, TimeUnit.SECONDS);
+        ws.sendText(OPEN, true).get(5, TimeUnit.SECONDS);
+        assertContains("\"state\":\"opening\"", next(heard, "picker"));
+        assertContains("\"state\":\"open\"", next(heard, "picker"));
+        byte[] picture = pictures.poll(5, TimeUnit.SECONDS);
+        assertNotNull(picture);
+        assertEquals(PhonePicker.BINARY_PICKER, picture[0]);
+        assertEquals(1 + 4 + Drawing.FACTS.length + 2, picture.length);
+
+        ws.sendText("{\"cmd\":\"seen-picture\",\"picture\":7}", true).get(5, TimeUnit.SECONDS);
+        assertEquals(new Next(), bots.next(), "the finger before anything was open did nothing");
+        ws.abort();
+        assertEquals("left", bots.next(), "a dropped line keeps what draws a while");
+        assertTrue(others.isEmpty());
+        assertTrue(other.stream().noneMatch(message -> message.contains("\"picker\"")), other.toString());
+        watching.abort();
+    }
+
+    @Test
+    void anUnlistedBotIsRefusedAndARevokedPhoneEndsItsPicker() throws Exception {
+        Drawing bots = new Drawing();
+        PilotServer.Endpoint ep = start(PilotRuns.NONE, bots);
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        WebSocket ws = connect(ep, heard, new LinkedBlockingQueue<>());
+        ws.sendText(OPEN.replace("farmer", "/etc"), true).get(5, TimeUnit.SECONDS);
+        assertContains(PilotBots.GONE, next(heard, "picker", "ended"));
+
+        ws.sendText(OPEN, true).get(5, TimeUnit.SECONDS);
+        next(heard, "picker", "\"open\"");
+        // Its opening answers a moment after its picture: a command that runs after it says it has.
+        ws.sendText("{\"cmd\":\"picker-back\"}", true).get(5, TimeUnit.SECONDS);
+        assertEquals(new Back(), bots.next());
+        server.resetToken();
+        assertEquals("done p1", bots.next());
+    }
+
+    @Test
+    void aPhoneShownARunsPictureTellsAParametersFromItByItsMarker() throws Exception {
+        PilotServer.Endpoint ep = startWithPicturedSideRun(new AtomicInteger(), new Drawing());
+        BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        BlockingQueue<byte[]> pictures = new LinkedBlockingQueue<>();
+        WebSocket ws = connect(ep, heard, pictures);
+        next(heard, "runs", "run-s");
+        ws.sendText("{\"cmd\":\"select\",\"run\":\"run-s\"}", true).get(5, TimeUnit.SECONDS);
+        assertNotNull(pictures.poll(5, TimeUnit.SECONDS));
+        ws.sendText(OPEN, true).get(5, TimeUnit.SECONDS);
+        next(heard, "picker", "\"open\"");
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        byte[] picture = pictures.poll(5, TimeUnit.SECONDS);
+        // A run's starts by where it is on the screen, four numbers of four bytes.
+        while (picture != null && picture[0] == 0 && System.nanoTime() < until) {
+            picture = pictures.poll(5, TimeUnit.SECONDS);
+        }
+        assertNotNull(picture);
+        assertEquals(PhonePicker.BINARY_PICKER, picture[0]);
+        ws.abort();
+    }
+
     @Test
     void aHostThatOffersNoBotsNeverSpeaksOfThem() throws Exception {
         PilotServer.Endpoint ep = start();
@@ -206,11 +317,29 @@ class PilotServerTest {
     }
 
     private static WebSocket connect(PilotServer.Endpoint ep, BlockingQueue<String> heard) throws Exception {
+        return connect(ep, heard, new LinkedBlockingQueue<>());
+    }
+
+    private static WebSocket connect(PilotServer.Endpoint ep, BlockingQueue<String> heard,
+                                     BlockingQueue<byte[]> pictures) throws Exception {
         return HttpClient.newHttpClient().newWebSocketBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .buildAsync(URI.create("ws://127.0.0.1:" + ep.port() + "/ws?token=" + ep.token()),
                         new WebSocket.Listener() {
                             private final StringBuilder part = new StringBuilder();
+                            private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+
+                            @Override public CompletionStage<?> onBinary(WebSocket w, ByteBuffer data, boolean last) {
+                                byte[] some = new byte[data.remaining()];
+                                data.get(some);
+                                bytes.writeBytes(some);
+                                if (last) {
+                                    pictures.add(bytes.toByteArray());
+                                    bytes.reset();
+                                }
+                                w.request(1);
+                                return null;
+                            }
 
                             @Override public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
                                 part.append(data);
@@ -421,6 +550,10 @@ class PilotServerTest {
 
     /** A listing of one side run, "run-s" of the instance "Pixel 5", with the views its stage is built from. */
     private PilotServer.Endpoint startWithPicturedSideRun(AtomicInteger grabs) {
+        return startWithPicturedSideRun(grabs, PilotBots.NONE);
+    }
+
+    private PilotServer.Endpoint startWithPicturedSideRun(AtomicInteger grabs, PilotBots bots) {
         List<StudioPlugin> bound = List.of(new RunViewsTest.Plugin());
         RunViews sideViews = new RunViews(() -> bound, null, Runnable::run, () -> { });
         PilotRuns listing = new PilotRuns() {
@@ -442,7 +575,7 @@ class PilotServerTest {
         List<StudioPlugin> idleBound = List.of(new RunViewsTest.Plugin());
         RunViews views = new RunViews(() -> idleBound, null, Runnable::run, () -> { });
         server = new PilotServer(runs, views, new RunRoutes(() -> null, views::shown, serial -> null),
-                new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing,
+                new TargetCapture(null), new PilotControlService(runs), PairingStore.inMemory(), listing, bots,
                 (run, shown) -> new PilotStage(run, shown, RunRoutes.sideOf(shown), picture,
                         new PilotVideo(160, 24)));
         return server.start("127.0.0.1");

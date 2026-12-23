@@ -38,9 +38,12 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -77,8 +80,11 @@ class PickerLinkTest {
         return PickerLink.join(new PickerStart(server.getLocalPort(), TOKEN, "/bot", List.of()));
     }
 
+    /** One who joined; a read on it fails in time, as no interrupt ends one. */
     private Socket stranger() throws IOException {
-        return new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
+        Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
+        socket.setSoTimeout(5_000);
+        return socket;
     }
 
     @Test
@@ -138,6 +144,55 @@ class PickerLinkTest {
                 program.send(new Ready());
                 assertEquals(new Ready(), here.read());
             }
+        }
+    }
+
+    /** A timeout on each read would let one who sends a byte now and then keep the program out for good. */
+    @Test
+    void whoSaysLittleHoldsNobodyBackAndIsLetGoOfInTime() throws Exception {
+        try (Socket slow = stranger(); Socket silent = stranger()) {
+            slow.getOutputStream().write(0);
+            long asked = System.nanoTime();
+            Thread dribble = Thread.startVirtualThread(() -> {
+                try {
+                    while (true) {
+                        Thread.sleep(500);
+                        slow.getOutputStream().write(0);
+                    }
+                } catch (IOException | InterruptedException let) {
+                    // Let go of.
+                }
+            });
+            assertEquals(-1, silent.getInputStream().read());
+            assertTrue(dribble.join(Duration.ofSeconds(3)), "it is let go of however often it says something");
+            assertTrue(System.nanoTime() - asked < TimeUnit.SECONDS.toNanos(6));
+            assertFalse(core.isDone());
+        }
+        try (Socket slow = stranger()) {
+            slow.getOutputStream().write(0);
+            long asked = System.nanoTime();
+            try (PickerLink program = program(); PickerLink here = core.join()) {
+                assertTrue(System.nanoTime() - asked < TimeUnit.SECONDS.toNanos(1), "the program waits for no stranger");
+                program.send(new Ready());
+                assertEquals(new Ready(), here.read());
+            }
+        }
+    }
+
+    @Test
+    void howeverManyStrangersAreThereTheProgramJoins() throws IOException {
+        List<Socket> strangers = new ArrayList<>();
+        try {
+            for (int each = 0; each < 40; each++) strangers.add(stranger());
+            strangers.getFirst().setSoTimeout(1_000);
+            assertEquals(-1, strangers.getFirst().getInputStream().read(), "too many: gone before its time is up");
+            try (PickerLink program = program(); PickerLink here = core.join()) {
+                program.send(new Ready());
+                assertEquals(new Ready(), here.read());
+                assertEquals(-1, strangers.getLast().getInputStream().read(), "none is left once it joined");
+            }
+        } finally {
+            for (Socket each : strangers) each.close();
         }
     }
 

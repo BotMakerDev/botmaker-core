@@ -48,7 +48,10 @@ import java.util.Optional;
 public record PhoneParameter(ParamKey key, String group, String name, String description, Control control,
                              List<String> choices, Optional<String> typed, String java, boolean changed) {
 
-    /** How a parameter is asked: {@link AskAnswers#drawnAs}'s kinds, and the two no client but this PC's changes. */
+    /**
+     * How a parameter is asked: {@link AskAnswers#drawnAs}'s kinds, the one a phone sees drawn, and the two no client
+     * but this PC's changes.
+     */
     public enum Control {
         TEXT("text", "Text"),
         WHOLE("whole", "Whole number"),
@@ -59,6 +62,8 @@ public record PhoneParameter(ParamKey key, String group, String name, String des
         SECRET("secret", "Secret"),
         /** A value only this PC's own editors change. */
         PC_ONLY("pc-only", "Set on the PC"),
+        /** A value its own editor changes, drawn by this PC and shown to the phone as pictures. */
+        PICKER("picker", "Its own editor"),
         UNKNOWN("", "Other");
 
         private final String id;
@@ -91,23 +96,27 @@ public record PhoneParameter(ParamKey key, String group, String name, String des
         choices = List.copyOf(choices);
     }
 
-    /** Every parameter of {@code bot} with its value as it is kept now, in file order. */
-    public static List<PhoneParameter> of(SharedGroups.Bot bot) {
+    /**
+     * Every parameter of {@code bot} with its value as it is kept now, in file order.
+     *
+     * @param pickers whether this PC can draw a parameter's own editor for a phone
+     */
+    public static List<PhoneParameter> of(SharedGroups.Bot bot, boolean pickers) {
         List<PhoneParameter> out = new ArrayList<>();
         for (SharedGroups.Member member : SharedGroups.all(bot)) {
-            out.add(of(member, bot.shapes().get(member.declared().key())));
+            out.add(of(member, bot.shapes().get(member.declared().key()), pickers));
         }
         return out;
     }
 
-    private static PhoneParameter of(SharedGroups.Member member, TypeShape shape) {
+    private static PhoneParameter of(SharedGroups.Member member, TypeShape shape, boolean pickers) {
         ParamDeclaration declared = member.declared();
-        Control control = control(shape);
+        Control control = control(shape, member.value(), pickers);
         Optional<String> typed = switch (control) {
             case CHOICE -> constant(member.value())
                     .filter(name -> shape instanceof TypeShape.OfEnum of && of.constants().contains(name));
             case TEXT, WHOLE, NUMBER, YES_NO -> plain(shape, member.java()).startTyped();
-            case SECRET, PC_ONLY, UNKNOWN -> Optional.empty();
+            case SECRET, PC_ONLY, PICKER, UNKNOWN -> Optional.empty();
         };
         List<String> choices = shape instanceof TypeShape.OfEnum of ? List.copyOf(of.constants()) : List.of();
         return new PhoneParameter(declared.key(), declared.group().simpleName(), declared.name(), description(declared),
@@ -147,7 +156,7 @@ public record PhoneParameter(ParamKey key, String group, String name, String des
             // As typed: an empty text is a text here, though it answers no question, and a separator keeps its spaces.
             case TEXT -> literal(shape, typed);
             case WHOLE, NUMBER, YES_NO -> read(shape, typed);
-            case SECRET, PC_ONLY, UNKNOWN -> Optional.empty();
+            case SECRET, PC_ONLY, PICKER, UNKNOWN -> Optional.empty();
         };
     }
 
@@ -162,6 +171,12 @@ public record PhoneParameter(ParamKey key, String group, String name, String des
         return JdkLiterals.named(nameOf(shape))
                 .flatMap(type -> JdkLiterals.node(JavaLevel.LATEST.newAst(), type, value))
                 .map(node -> JavaValue.built(node, List.of()));
+    }
+
+    /** How a parameter that has {@code value} is asked. Nothing with a secret anywhere in it is ever drawn for a phone. */
+    static Control control(TypeShape shape, Expression value, boolean pickers) {
+        Control control = control(shape);
+        return control == Control.PC_ONLY && pickers && tellable(shape, value) ? Control.PICKER : control;
     }
 
     private static Control control(TypeShape shape) {

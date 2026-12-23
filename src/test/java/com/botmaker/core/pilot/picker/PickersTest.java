@@ -125,6 +125,18 @@ class PickersTest {
         delay.nothingMore();
     }
 
+    /** Told to the row it was picked in: the next one's phone would take it for its own. */
+    @Test
+    void aPickKeptAfterThePhoneOpenedAnotherIsToldAsTheFirstRows() throws Exception {
+        Heard delay = new Heard(ONE, FakePicker.KEEPS_LATE, "DELAY");
+        delay.shows("DELAY");
+        delay.session.send(new Next());
+        Heard place = new Heard(ONE, FakePicker.KEEPS_LATE, "PLACE");
+        assertEquals(new Saved(), delay.next());
+        place.shows("PLACE");
+        place.nothingMore();
+    }
+
     @Test
     void aRowThatCannotBeDrawnIsSaidUnlessAnotherIsOpenByThen() throws Exception {
         new Heard(ONE, "farm", "DELAY").shows("DELAY");

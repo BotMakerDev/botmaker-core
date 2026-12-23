@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.Locale;
@@ -54,6 +55,7 @@ import java.util.Set;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -72,6 +74,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li><b>binary</b> server→client, <em>instead of</em> the above for a client that asked: one H.264 access
  *       unit behind a {@link #BINARY_H264} tag byte, at the encoder's own pace rather than the frame loop's —
  *       see {@link #followVideo}.</li>
+ *   <li><b>binary</b> server→client, to the one phone that opened a parameter's own editor: a picture of it behind a
+ *       {@link PhonePicker#BINARY_PICKER} tag byte, the length of its facts (big-endian int32), the facts (JSON:
+ *       its number, size, title and text fields) and a JPEG, empty while nothing of it may leave this PC.</li>
  *   <li><b>text</b> server→client: what the run's views draw over the picture ({@code {"type":"telemetry",…}},
  *       written by {@link RunViews#overlay}), run-state
  *       ({@code {"type":"state","run":"running|stopped|paused","backgroundInput":true}}, plus a
@@ -181,10 +186,13 @@ public final class PilotServer implements AutoCloseable {
         volatile boolean told;
         /** The connection, so a change of view can release what this phone holds. */
         volatile Session session;
+        /** The parameter it has open in its own editor. */
+        final PhonePicker picker;
 
-        Client(SendQueue out, String address) {
+        Client(SendQueue out, String address, PilotBots bots, Executor botJobs) {
             this.out = out;
             this.address = address;
+            this.picker = new PhonePicker(bots, out, botJobs, id);
         }
 
         /** Whether this client said hello and named H.264 — false for every build that predates {@code hello}. */
@@ -529,6 +537,7 @@ public final class PilotServer implements AutoCloseable {
         main.close();
         side.values().forEach(PilotStage::close);
         side.clear();
+        clients.values().forEach(client -> client.picker.left());
         clients.clear();
         for (AutoCloseable subscription : subscriptions) {
             try {
@@ -555,9 +564,11 @@ public final class PilotServer implements AutoCloseable {
     }
 
     private void drop(Session session) {
-        boolean was = clients.remove(session) != null;
+        Client was = clients.remove(session);
         releaseHeldBy(session);
-        if (was) phonesChanged.run();
+        if (was == null) return;
+        was.picker.left();
+        phonesChanged.run();
     }
 
     /**
@@ -598,7 +609,8 @@ public final class PilotServer implements AutoCloseable {
                 sendStatusOnce(opened);
                 return;
             }
-            Client client = new Client(new SendQueue(linkTo(opened)), addressOf(opened));
+            Client client = new Client(new SendQueue(linkTo(opened)), addressOf(opened), bots,
+                    PilotServer.this::botJob);
             client.session = opened;
             synchronized (pairingLock) {
                 if (!authorized(provided)) {
@@ -735,7 +747,8 @@ public final class PilotServer implements AutoCloseable {
             token = newToken();
             pairing.token(token);
             for (Session session : clients.keySet()) {
-                clients.remove(session);
+                Client revoked = clients.remove(session);
+                if (revoked != null) revoked.picker.done();
                 try {
                     session.close(BAD_TOKEN, BAD_TOKEN_REASON, Callback.NOOP);
                 } catch (Exception ignored) {
@@ -844,6 +857,10 @@ public final class PilotServer implements AutoCloseable {
             onBot(client, cmd, node);
             return;
         }
+        if (PICKERS.contains(cmd)) {
+            client.picker.command(cmd, node);
+            return;
+        }
         String other = otherRunOf(client, cmd, named);
         if (other != null) {
             controlOther(client, cmd, other);
@@ -869,9 +886,14 @@ public final class PilotServer implements AutoCloseable {
             }
             case INPUT -> handleInput(client, session, node);
             case HELLO -> handleHello(client, node);
-            case SELECT, OVERVIEW, ANSWER, BOTS, PARAMS, SET, START_BOT -> { }   // answered above
+            case SELECT, OVERVIEW, WATCH, ANSWER, BOTS, PARAMS, SET, START_BOT, OPEN_PICKER, FINGER, TYPED, PICKER_BACK,
+                 SEEN_PICTURE, CLOSE_PICKER -> { }   // answered above
         }
     }
+
+    /** What a phone says of the parameter it has open in its own editor. */
+    private static final Set<PilotCommand> PICKERS = EnumSet.of(PilotCommand.OPEN_PICKER, PilotCommand.FINGER,
+            PilotCommand.TYPED, PilotCommand.PICKER_BACK, PilotCommand.SEEN_PICTURE, PilotCommand.CLOSE_PICKER);
 
     /** Tells {@code client} the bots of this PC; nothing when this host offers none. */
     private void tellBots(Client client) {
@@ -898,8 +920,7 @@ public final class PilotServer implements AutoCloseable {
                     default -> PilotMessages.paramsJson(bot, bots.params(bot));
                 };
             } catch (RuntimeException e) {
-                String why = e instanceof IllegalArgumentException && e.getMessage() != null ? e.getMessage()
-                        : "It did not work on the computer: " + e;
+                String why = PilotBots.why(e);
                 told = cmd == PilotCommand.START_BOT ? PilotMessages.startRefusedJson(bot, why)
                         : PilotMessages.paramsRefusedJson(bot, why);
             }
