@@ -192,7 +192,10 @@ per user.
   renumbered (`server.OpenAsks`, each run counts its own from 1). A phone sets up and starts any bot of this PC through
   `PilotBots` (2026-12-22, `server.PhoneBots`): a value crosses as `PhoneParameter`'s typed text, never Java, and is
   checked here by the declaration's type; no secret crosses, only that it is one; a start opens the bot in the core for
-  its run (`Projects.startFromPhone`), since a Home run has no channel for a picture or a question. Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;
+  its run (`Projects.startFromPhone`), since a Home run has no channel for a picture or a question. A
+  parameter the phone has no control for opens in its own editor (2026-12-23, umbrella `docs/display-pipeline.md` §11):
+  `PhonePicker` carries touches and pictures, `picker.Pickers` starts and ends the client's `PickerProgram`, found by
+  `ServiceLoader`, so no JavaFX and no Studio type is named here; its writes go through `BotValues`. Several runs: the list is `PilotRuns`/`RegistryRuns` (the run registry;
   another process's run gets no picture, and stop, pause and resume are a signal to its pid), each run with a view is
   a `PilotStage`, and each phone picks its own. Nothing may cross from one run to another: `tell` sets the client's
   stage before queueing `runs`, a frame or packet is queued only while the client is still on the stage it was
