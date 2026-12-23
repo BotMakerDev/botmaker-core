@@ -68,7 +68,7 @@ class PickerLinkTest {
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
-        });
+        }, Thread::startVirtualThread);   // not the common pool: accept's own timeouts run there
     }
 
     @AfterEach

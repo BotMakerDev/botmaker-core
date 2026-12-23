@@ -225,10 +225,11 @@ class CoreServerTest {
                 assertInstanceOf(EditResult.Accepted.class, a.show(FILE));
 
                 CyclicBarrier together = new CyclicBarrier(2);
+                // A thread each: on 2 processors the common pool has one, and the two would wait for each other.
                 CompletableFuture<EditResult> byA = CompletableFuture.supplyAsync(
-                        () -> deleteTogether(a, second, together));
+                        () -> deleteTogether(a, second, together), Thread::startVirtualThread);
                 CompletableFuture<EditResult> byB = CompletableFuture.supplyAsync(
-                        () -> deleteTogether(b, first, together));
+                        () -> deleteTogether(b, first, together), Thread::startVirtualThread);
                 List<EditResult> results = List.of(byA.get(30, TimeUnit.SECONDS), byB.get(30, TimeUnit.SECONDS));
 
                 long accepted = results.stream().filter(EditResult.Accepted.class::isInstance).count();
