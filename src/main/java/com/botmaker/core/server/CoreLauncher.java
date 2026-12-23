@@ -6,7 +6,7 @@ package com.botmaker.core.server;
 import com.botmaker.cli.mcp.CoreProcess;
 import com.botmaker.core.assist.McpConfig;
 import com.botmaker.core.assist.McpEndpoint;
-import com.botmaker.core.config.AppPaths;
+import com.botmaker.core.run.JavaCommand;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.File;
@@ -197,18 +197,7 @@ public final class CoreLauncher {
 
     /** The core's command line: this Java, the native access the bot's capture needs, both paths, its cache dir. */
     static List<String> command(Path dir) {
-        List<String> command = new ArrayList<>();
-        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-        command.add("--enable-native-access=ALL-UNNAMED");
-        String modules = System.getProperty("jdk.module.path");
-        if (modules != null && !modules.isBlank()) {
-            command.addAll(List.of("--module-path", modules, "--add-modules", "ALL-MODULE-PATH"));
-        }
-        String sandbox = System.getProperty(AppPaths.HOME_PROPERTY);
-        if (sandbox != null && !sandbox.isBlank()) command.add("-D" + AppPaths.HOME_PROPERTY + "=" + sandbox);
-        command.addAll(List.of("-cp", System.getProperty("java.class.path"), CoreMain.class.getName(),
-                CoreMain.DIR, dir.toString()));
-        return command;
+        return JavaCommand.of(List.of(), CoreMain.class.getName(), List.of(CoreMain.DIR, dir.toString()));
     }
 
     /**

@@ -3,6 +3,7 @@
 
 package com.botmaker.core;
 
+import com.botmaker.bot.Coordinate;
 import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.Member;
 import com.botmaker.cli.engine.Point;
@@ -15,8 +16,10 @@ import com.botmaker.java.edit.palette.BlockType;
 import com.botmaker.java.edit.palette.ExpressionType;
 import com.botmaker.java.edit.palette.Initializer;
 import com.botmaker.java.edit.palette.SignatureType;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -53,6 +56,18 @@ public final class CoreJson {
         boolean isType();
     }
 
+    /** A coordinate crosses as {@code groupId:artifactId}; {@code botmaker-bot-api} holds no Jackson. */
+    private abstract static class CoordinateText {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static Coordinate parse(String text) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        @JsonValue
+        public abstract String toString();
+    }
+
     private CoreJson() {
     }
 
@@ -69,6 +84,7 @@ public final class CoreJson {
         List<Class<?>> engined = List.of(GlueEdit.class, Point.class);
         engined.forEach(type -> builder.addMixIn(type, Engined.class));
         builder.addMixIn(Member.class, MemberParts.class);
+        builder.addMixIn(Coordinate.class, CoordinateText.class);
         ObjectMapper mapper = builder.build();
         kinded.forEach(type -> register(mapper, type));
         engined.forEach(type -> register(mapper, type));

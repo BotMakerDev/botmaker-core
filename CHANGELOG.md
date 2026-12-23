@@ -13,6 +13,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the bot's own record.
 - `BotValues.replace`: writes a parameter's value only over the one its writer was shown, so a picker on a phone never
   undoes what was set on the computer meanwhile.
+- `pilot.picker.Pickers`: starts the program that draws a bot's parameters for a phone, one per phone and two at most on
+  this PC, and ends it when the phone leaves, stays away for a minute or opens another bot's. One that hangs, stops or
+  does not start is ended and said in a sentence. The program is the client's (`PickerProgram`, found by
+  `ServiceLoader`), reached over a socket of this PC with a one-time token given on its input, and ends by itself when
+  the core is gone. No phone can ask for it yet.
+- `run.JavaCommand`: the command line of a program of this same Java and class path, the core's own and the picker's.
 - `HostValues.refuseWrites`: a process whose user is not at this PC reads this PC's values and writes none.
 
 ### Fixed
