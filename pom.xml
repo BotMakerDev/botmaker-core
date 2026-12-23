@@ -36,12 +36,12 @@
         <javafx.version>27</javafx.version>
         <!-- Each upstream's main version; a release commit sets the released one (doc 43). -->
         <botmaker.studioapi.version>0.24.1-SNAPSHOT</botmaker.studioapi.version>
-        <botmaker.java.version>0.7.1-SNAPSHOT</botmaker.java.version>
-        <botmaker.pluginhost.version>0.17.1-SNAPSHOT</botmaker.pluginhost.version>
+        <botmaker.java.version>0.8.1-SNAPSHOT</botmaker.java.version>
+        <botmaker.pluginhost.version>0.17.2-SNAPSHOT</botmaker.pluginhost.version>
         <botmaker.runlog.version>0.2.1-SNAPSHOT</botmaker.runlog.version>
         <botmaker.cli.version>0.17.2-SNAPSHOT</botmaker.cli.version>
-        <botmaker.shared.version>0.14.1-SNAPSHOT</botmaker.shared.version>
-        <botmaker.session.version>0.12.1-SNAPSHOT</botmaker.session.version>
+        <botmaker.shared.version>0.14.2-SNAPSHOT</botmaker.shared.version>
+        <botmaker.session.version>0.12.2-SNAPSHOT</botmaker.session.version>
         <mcp.version>2.1.0</mcp.version>
         <jetty.version>12.1.14</jetty.version>
     </properties>
