@@ -175,21 +175,31 @@ final class FakeRelay implements AutoCloseable {
 
     /** Closes {@code pcId}'s control socket as a relay restart would (1001). */
     void kick(String pcId) {
-        Control control;
-        synchronized (this) {
-            control = controls.get(pcId);
-        }
-        if (control != null) control.session.close(StatusCode.SHUTDOWN, "Restarting", Callback.NOOP);
+        control(pcId).session.close(StatusCode.SHUTDOWN, "Restarting", Callback.NOOP);
     }
 
     /** Sends {@code text} on {@code pcId}'s control socket, as the relay's account messages come. */
     void tell(String pcId, String text) {
-        Control control;
-        synchronized (this) {
-            control = controls.get(pcId);
+        control(pcId).session.sendText(text, Callback.NOOP);
+    }
+
+    /**
+     * {@code pcId}'s control socket, waited for up to 10 s: the PC takes its socket as open on the upgrade's answer,
+     * which can come before this side has kept it.
+     */
+    private synchronized Control control(String pcId) {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!controls.containsKey(pcId)) {
+            long left = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime());
+            if (left <= 0) throw new IllegalStateException("no control socket for " + pcId);
+            try {
+                wait(left);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("stopped waiting for the control socket of " + pcId, stopped);
+            }
         }
-        if (control == null) throw new IllegalStateException("no control socket for " + pcId);
-        control.session.sendText(text, Callback.NOOP);
+        return controls.get(pcId);
     }
 
     /** The next account message of {@code type} a control socket sent, skipping others, waiting up to 10 s; or null. */
@@ -316,6 +326,7 @@ final class FakeRelay implements AutoCloseable {
             List<Phone> orphans;
             synchronized (FakeRelay.this) {
                 old = controls.put(pcId, this);
+                FakeRelay.this.notifyAll();
                 orphans = old == null ? List.of() : release(old);
             }
             controlOpens.computeIfAbsent(pcId, k -> new AtomicInteger()).incrementAndGet();

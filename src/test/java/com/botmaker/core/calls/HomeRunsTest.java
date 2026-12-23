@@ -47,6 +47,7 @@ class HomeRunsTest {
         assertEquals("mine", Files.readString(bot.resolve("seen.txt")), "the runner's value, not the starting one");
         assertFalse(Files.exists(bot.resolve("target/classes")), "the bot's own compile is untouched");
         assertTrue(Files.isRegularFile(SeveralRuns.log(bot, started.runs().getFirst().runId())), "its own log");
+        awaitEnd(started);
     }
 
     @Test
@@ -54,10 +55,11 @@ class HomeRunsTest {
         Path bot = bot("""
                 java.nio.file.Files.writeString(java.nio.file.Path.of("seen.txt"), new Login().name());
                 """, null);
-        runs().start(bot, SeveralAsk.of(1), "t-2");
+        CoreEvent.RunsStarted started = runs().start(bot, SeveralAsk.of(1), "t-2");
 
         await(() -> Files.isRegularFile(bot.resolve("seen.txt")), "the run wrote what it was given");
         assertEquals("starter", Files.readString(bot.resolve("seen.txt")));
+        awaitEnd(started);
     }
 
     @Test
@@ -145,6 +147,16 @@ class HomeRunsTest {
         } catch (URISyntaxException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * Until the run's process has ended and its entry is freed, which its end does: a run still writing into its bot's
+     * folder races JUnit's delete of {@link #root}.
+     */
+    private void awaitEnd(CoreEvent.RunsStarted started) throws InterruptedException {
+        Path entry = root.resolve("live").resolve(started.runs().getFirst().runId() + ".json");
+        await(() -> Files.notExists(entry), "the run ended");
+        runs().registry().live();   // Behind the freeing, which holds the registry's lock while it goes on.
     }
 
     private static void await(BooleanSupplier done, String what) throws InterruptedException {

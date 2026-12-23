@@ -138,12 +138,14 @@ class RelayTransportTest {
     /** A transport open onto a real server, and the link a phone scans. */
     private record Paired(RelayTransport transport, PilotServer.Endpoint endpoint, String pcId, String link) {}
 
-    private Paired openPilot(PairingStore store) {
+    /** Open on both sides: a phone that comes before the relay has kept the PC's socket is told the PC is offline. */
+    private Paired openPilot(PairingStore store) throws InterruptedException {
         PilotServer.Endpoint endpoint = pilotServer(store);
         RelayTransport transport = transport(store);
         assertEquals("127.0.0.1", transport.bindHost());
         PilotTransport.Opened opened = transport.open(endpoint.port());
         assertTrue(opened.ok(), "opened: " + opened.error());
+        await(() -> relay.connected(store.relayId()), "the relay has the PC's socket");
         return new Paired(transport, endpoint, store.relayId(), transport.pairingLink(opened.baseUrl(), endpoint.token()));
     }
 
@@ -495,6 +497,7 @@ class RelayTransportTest {
         RelayClient client = new RelayClient(relay.base(), store, FAST);
         closing.add(client::close);
         String pcId = client.open(endpoint.port());
+        await(() -> relay.connected(pcId), "the relay has the PC's socket");
         byte[] key = Base64.getUrlDecoder().decode(client.key());
         TestPhone phone = TestPhone.connect(phones, relay.base(), pcId, wrongKey ? new byte[32] : key);
         phone.keyed.get(10, TimeUnit.SECONDS);
@@ -619,6 +622,7 @@ class RelayTransportTest {
             RelayClient client = new RelayClient(relay.base(), store, FAST);
             closing.add(client::close);
             String pcId = client.open(flood.port());
+            await(() -> relay.connected(pcId), "the relay has the PC's socket");
             TestPhone phone = TestPhone.connect(phones, relay.base(), pcId, Base64.getUrlDecoder().decode(client.key()));
             phone.sendToken("any");
             assertNotNull(phone.nextText("runs"), "the flood started");
